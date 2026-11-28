@@ -108,6 +108,15 @@ const MOD_PRIORITY: Record<string, number> = {
   KEY_RIGHTMETA: 7,
 };
 
+/** Browser modifier codes as an evdev combo in canonical order, or ''. */
+function sortMods(codes: string[]): string {
+  return codes
+    .map(c => CODE_TO_EVDEV[c])
+    .filter(Boolean)
+    .sort((a, b) => (MOD_PRIORITY[a] ?? 99) - (MOD_PRIORITY[b] ?? 99))
+    .join('+');
+}
+
 function displayCombo(
   evdev: string | null | undefined,
   fallback: string
@@ -129,23 +138,23 @@ export function KeyRecorder({
   const [listening, setListening] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
   const heldRef = useRef<Set<string>>(new Set());
-  const modTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Every modifier pressed since the last release of all of them, so that
+  // letting go of Ctrl a moment before Alt still saves Ctrl+Alt.
+  const peakRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!listening) {
       heldRef.current = new Set();
+      peakRef.current = new Set();
       return;
     }
     keyCapture.active = true;
 
     const done = (combo: string) => {
-      if (modTimerRef.current) {
-        clearTimeout(modTimerRef.current);
-        modTimerRef.current = null;
-      }
       onChange(combo);
       setListening(false);
       heldRef.current = new Set();
+      peakRef.current = new Set();
     };
 
     const handleDown = (e: KeyboardEvent) => {
@@ -153,40 +162,30 @@ export function KeyRecorder({
       e.stopPropagation();
 
       if (MODIFIER_CODES.has(e.code)) {
+        // Wait for the rest of the combo for as long as a modifier is held:
+        // reaching from Alt to F1 easily takes longer than any fixed delay,
+        // and a timer that fired first used to save "Left Alt" on its own.
+        // A modifier-only shortcut is saved when every modifier is let go.
         heldRef.current.add(e.code);
-        // Wait briefly for a non-modifier key; if none comes, record modifier(s) alone
-        if (modTimerRef.current) clearTimeout(modTimerRef.current);
-        modTimerRef.current = setTimeout(() => {
-          modTimerRef.current = null;
-          const parts = [...heldRef.current]
-            .map(m => CODE_TO_EVDEV[m])
-            .filter(Boolean) as string[];
-          parts.sort(
-            (a, b) => (MOD_PRIORITY[a] ?? 99) - (MOD_PRIORITY[b] ?? 99)
-          );
-          if (parts.length > 0) done(parts.join('+'));
-        }, 500);
+        peakRef.current.add(e.code);
         return;
       }
 
       // Non-modifier key: record modifiers currently held + this key immediately
-      if (modTimerRef.current) {
-        clearTimeout(modTimerRef.current);
-        modTimerRef.current = null;
-      }
       const evdev = CODE_TO_EVDEV[e.code];
       if (!evdev) return;
-      const modParts = [...heldRef.current]
-        .map(m => CODE_TO_EVDEV[m])
-        .filter(Boolean) as string[];
-      modParts.sort(
-        (a, b) => (MOD_PRIORITY[a] ?? 99) - (MOD_PRIORITY[b] ?? 99)
-      );
-      done([...modParts, evdev].join('+'));
+      const mods = sortMods([...heldRef.current]);
+      done(mods ? `${mods}+${evdev}` : evdev);
     };
 
     const handleUp = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
       heldRef.current.delete(e.code);
+      if (heldRef.current.size > 0 || peakRef.current.size === 0) return;
+      // Every modifier released with no other key: the modifiers alone are
+      // the shortcut (e.g. Right Alt), as many as were down at once.
+      done(sortMods([...peakRef.current]));
     };
 
     window.addEventListener('keydown', handleDown, true);
@@ -194,10 +193,6 @@ export function KeyRecorder({
     return () => {
       window.removeEventListener('keydown', handleDown, true);
       window.removeEventListener('keyup', handleUp, true);
-      if (modTimerRef.current) {
-        clearTimeout(modTimerRef.current);
-        modTimerRef.current = null;
-      }
       keyCapture.active = false;
     };
   }, [listening, onChange]);
