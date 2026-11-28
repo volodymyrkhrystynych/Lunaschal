@@ -40,6 +40,7 @@ import sounddevice as sd
 from ulid import ULID
 import soundfile as sf
 from screenshots import ScreenshotJournal
+from shortcut_settings import resolve_keys, wait_for_settings
 
 logging.basicConfig(
     level=logging.INFO,
@@ -89,27 +90,15 @@ def _notify_state(recording: bool, transcribing: bool, mode: str | None = None) 
         pass  # never block the listener for a UI notification
 
 
-def _fetch_shortcut_settings() -> tuple[str | None, str | None, str | None, str | None]:
-    """Fetch global shortcut bindings from the settings API on startup."""
-    try:
-        import json as _json
-        r = _SESSION.get(LUNASCHAL_URL + '/api/settings', timeout=3)
-        data = _json.loads(r.content)
-        if data:
-            return (data.get('sttPasteKey'), data.get('sttVoiceKey'),
-                    data.get('sttJournalKey'), data.get('sttScreenshotKey'))
-    except Exception:
-        pass
-    return None, None, None, None
-
-
-_api_paste, _api_voice, _api_journal, _api_screenshot = _fetch_shortcut_settings()
-SCREENSHOT_KEY = (_api_screenshot if _api_screenshot is not None
-                  else os.environ.get('STT_SCREENSHOT_KEY'))
+# Blocks until the server answers: Flask spawns this process before it is
+# listening, and a refused first request used to mean "no shortcuts" until the
+# next restart. See shortcut_settings.py.
+_keys = resolve_keys(wait_for_settings(_SESSION, LUNASCHAL_URL), os.environ)
+SCREENSHOT_KEY = _keys['screenshot']
 _screenshots = ScreenshotJournal(_SESSION, LUNASCHAL_URL)
-PASTE_KEY   = _api_paste   or os.environ.get("STT_PASTE_KEY")    # None if not configured; may be a combo "KEY_LEFTCTRL+KEY_F1"
-VOICE_KEY   = _api_voice   or os.environ.get("STT_VOICE_KEY")    # None if not configured; may be a combo
-JOURNAL_KEY = _api_journal or os.environ.get("STT_JOURNAL_KEY")  # None if not configured; record → journal entry
+PASTE_KEY   = _keys['paste']    # None if not configured; may be a combo "KEY_LEFTALT+KEY_F1"
+VOICE_KEY   = _keys['voice']    # None if not configured; may be a combo
+JOURNAL_KEY = _keys['journal']  # None if not configured; record → journal entry
 
 
 _EVDEV_DISPLAY = {
@@ -836,7 +825,9 @@ def main() -> None:
         print("  Run: sudo usermod -a -G input $USER  then log out/in")
         sys.exit(1)
     else:
-        print("  No keyboard shortcuts configured — keyboard monitoring disabled")
+        # Logged, not printed: under systemd stdout is block-buffered, so a
+        # print here never reached the journal and this state was invisible.
+        logger.warning("No keyboard shortcuts configured — keyboard monitoring disabled")
     print()
 
     try:
