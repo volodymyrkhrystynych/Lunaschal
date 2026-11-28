@@ -63,8 +63,9 @@ jobs:
 
   iphone:
     runs-on: macos-26
-    # Each shard is ~8 min of build and ~16 of tests; room for a retried test.
-    timeout-minutes: 40
+    # Each shard is ~16 min of build and ~23 of tests (Apple app run
+    # 45999906647); room for a couple of retried tests and a slow runner.
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
