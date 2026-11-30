@@ -1346,10 +1346,11 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 2))
         XCTAssertEqual(progress.label, "Worth a look: 3 left · then 2 more")
 
-        // Right queues.
+        // Right queues, and only queues: the system's swipe back to More is off.
         title.swipeRight()
         XCTAssertTrue(title.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Backend Developer (Python)"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars["More"].exists)
         XCTAssertEqual(progress.label, "Worth a look: 2 left · then 2 more")
         XCTAssertTrue(app.staticTexts["1 decision waiting to reach the server."].exists)
 
@@ -1366,6 +1367,13 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Full-Stack Engineer"].waitForExistence(timeout: 5))
         XCTAssertEqual(progress.label, "Worth a look: 1 left · then 2 more")
         XCTAssertTrue(app.staticTexts["2 decisions waiting to reach the server."].exists)
+
+        // Nor does a swipe from the very left edge leave the deck.
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssertFalse(app.navigationBars["More"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.segmentedControls["jobs-sort"].exists)
     }
 
     // The fixture's one project: a pinned character note, and a discussion
