@@ -64,6 +64,37 @@ def no_open_meteo():
 
 
 @pytest.fixture(autouse=True)
+def no_llama_server():
+    """No test reaches a real llama-server, even on a machine running one.
+
+    A test that stubs one model call and not another used to send the other to
+    whatever was listening on :8080 — nothing on CI, so the call failed and the
+    test passed, but the developer's own model on a workstation, so the result
+    depended on what it happened to write. That is how the tailoring tests went
+    flaky: they stub `tailor.chat_json`, and the reviewer pass in
+    `draft_review` made a real call whose output replaced the stubbed draft
+    about half the time. Now every machine behaves like CI: the client points
+    at a port nothing listens on and does not retry, so an unstubbed call
+    fails at once with a connection error.
+
+    Patched in each module that imports the factory by name, since patching
+    `provider` alone would not reach those copies. A test that stubs the client
+    itself still wins: its patch is applied after this autouse one.
+    """
+    import openai
+
+    def offline_client(config=None):
+        return openai.OpenAI(base_url='http://127.0.0.1:9/v1', api_key='llama', max_retries=0)
+
+    patch = pytest.MonkeyPatch()
+    for module in ('backend.ai.provider', 'backend.ai.llm',
+                   'backend.ai.embeddings', 'backend.ai.audio_description'):
+        patch.setattr(f'{module}.get_llama_client', offline_client)
+    yield
+    patch.undo()
+
+
+@pytest.fixture(autouse=True)
 def isolated_db(tmp_path, _schema_template):
     """No test touches ./data/lunaschal.db, whether it asks for a DB or not.
 
