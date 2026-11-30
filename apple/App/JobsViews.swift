@@ -218,6 +218,8 @@ private struct JobsDeckView: View {
         .padding(.horizontal)
         .padding(.bottom, 8)
         .sensoryFeedback(.impact(weight: .medium), trigger: decided)
+        // A swipe right queues; it must not also go back to More.
+        .disablesSwipeBack()
     }
 
     @ViewBuilder private var notices: some View {
