@@ -74,10 +74,12 @@ struct JobsFeedView: View {
     @ObservedObject var capture: CaptureModel
     @StateObject private var feed: JobsFeedModel
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @StateObject private var profile: JobProfileModel
 
     init(capture: CaptureModel) {
         self.capture = capture
         _feed = StateObject(wrappedValue: JobsFeedModel(capture: capture))
+        _profile = StateObject(wrappedValue: JobProfileModel(capture: capture))
     }
 
     private var groups: (promising: [FeedJob], rest: [FeedJob]) {
@@ -86,7 +88,7 @@ struct JobsFeedView: View {
 
     var body: some View {
         Group {
-            if sizeClass == .compact { JobsDeckView(capture: capture, feed: feed) }
+            if sizeClass == .compact { JobsDeckView(capture: capture, feed: feed, profile: profile) }
             else { list }
         }
         .navigationTitle("Jobs")
@@ -97,9 +99,25 @@ struct JobsFeedView: View {
                         .accessibilityIdentifier("jobs-undo")
                 }
             }
+            ToolbarItem(placement: .primaryAction) {
+                NavigationLink { JobProfileView(model: profile) } label: {
+                    Label("Profile", systemImage: "person.text.rectangle")
+                }
+                .accessibilityIdentifier("jobs-profile")
+            }
         }
-        .refreshable { await feed.refresh() }
+        .refreshable {
+            async let jobs: Void = feed.refresh()
+            async let mine: Void = profile.refresh()
+            _ = await (jobs, mine)
+        }
         .task(id: feed.sort) { await feed.refresh() }
+        .task {
+            // The first time Jobs is opened is when the reminder makes sense
+            // to ask about, rather than at launch.
+            await JobProfileReminders.askIfUndecided()
+            await profile.refresh()
+        }
     }
 
     private var list: some View {
@@ -112,6 +130,9 @@ struct JobsFeedView: View {
             }
             if let error = feed.error {
                 Section { Text(error).font(.footnote).foregroundStyle(.secondary) }
+            }
+            if StaleProfileBanner.shows(profile) {
+                Section { StaleProfileBanner(profile: profile) }
             }
             Section {
                 Picker("Sort", selection: $feed.sort) {
@@ -152,11 +173,33 @@ struct JobsFeedView: View {
     }
 }
 
+/// "Your profile is N days old", once the profile passes the reminder's
+/// threshold — in the iPad list and above the iPhone deck alike.
+private struct StaleProfileBanner: View {
+    @ObservedObject var profile: JobProfileModel
+
+    static func shows(_ profile: JobProfileModel) -> Bool {
+        !profile.paused && ProfileReminder.isStale(profile.profile?.editedAt)
+    }
+
+    var body: some View {
+        if let days = ProfileReminder.daysSince(profile.profile?.editedAt) {
+            NavigationLink { JobProfileView(model: profile) } label: {
+                Label("Your profile is \(days) days old. Add what you've done since.",
+                      systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.orange)
+            }
+            .accessibilityIdentifier("job-profile-stale")
+        }
+    }
+}
+
 // MARK: The deck
 
 private struct JobsDeckView: View {
     @ObservedObject var capture: CaptureModel
     @ObservedObject var feed: JobsFeedModel
+    @ObservedObject var profile: JobProfileModel
     @State private var drag: CGFloat = 0
     @State private var leaving = false
     @State private var decided = 0
@@ -165,6 +208,11 @@ private struct JobsDeckView: View {
         let deck = JobDeck.cards(feed.jobs, capture.jobQueue)
         VStack(spacing: 10) {
             notices
+            if StaleProfileBanner.shows(profile) {
+                StaleProfileBanner(profile: profile)
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             Picker("Sort", selection: $feed.sort) {
                 ForEach(JobSort.allCases) { Text($0.label).tag($0) }
             }

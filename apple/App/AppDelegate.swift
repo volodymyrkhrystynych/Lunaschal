@@ -113,10 +113,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate, ObservableObject, UNUs
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse) async {
-        if let id = CodePushPayload.taskID(from: response.notification.request.content.userInfo) {
+        let userInfo = response.notification.request.content.userInfo
+        if let id = CodePushPayload.taskID(from: userInfo) {
             await MainActor.run { PushRouter.shared.openTaskID = id }
         } else if let route = EmailRoute(userInfo: response.notification.request.content.userInfo) {
             await MainActor.run { PushRouter.shared.emailRoute = route }
+        } else if JobProfileReminders.isReminder(userInfo) {
+            guard response.actionIdentifier != UNNotificationDismissActionIdentifier,
+                  let url = URL(string: "lunaschal://job-profile") else { return }
+            await MainActor.run { UIApplication.shared.open(url) }
         } else {
             await CoachReminders.shared.handle(response)
         }

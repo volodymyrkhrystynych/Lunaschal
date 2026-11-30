@@ -1945,6 +1945,31 @@ def _ensure_job_settings(db: sqlite3.Connection) -> None:
     # mean "nothing posted before today" and would empty the feed.
     if 'max_posting_age_days' not in profile_cols:
         db.execute('ALTER TABLE job_profile ADD COLUMN max_posting_age_days INTEGER')
+    # When the resume half of the profile last changed, which is what the
+    # phone's monthly "update your profile" reminder counts from. `updated_at`
+    # cannot be it: it moves for a feed-preference edit, which says nothing
+    # about whether the resume is current, and never for a role, bullet, skill
+    # or deletion, which live in other tables. NULL means never edited.
+    if 'edited_at' not in profile_cols:
+        db.execute('ALTER TABLE job_profile ADD COLUMN edited_at INTEGER')
+        # Best available guess for an existing profile: its newest child row,
+        # or the contact block if it was ever saved after being created.
+        # Deletions left no trace, so this can only be early, never late.
+        db.execute(
+            """
+            UPDATE job_profile SET edited_at = (
+                SELECT MAX(t) FROM (
+                    SELECT MAX(updated_at) AS t FROM profile_roles
+                    UNION ALL SELECT MAX(updated_at) FROM profile_bullets
+                    UNION ALL SELECT MAX(updated_at) FROM profile_skills
+                    UNION ALL SELECT MAX(updated_at) FROM profile_education
+                    UNION ALL SELECT MAX(updated_at) FROM profile_answers
+                    UNION ALL SELECT updated_at FROM job_profile
+                        WHERE id = 1 AND updated_at > created_at
+                )
+            ) WHERE id = 1
+            """
+        )
     db.commit()
 
     app_cols = {r[1] for r in db.execute('PRAGMA table_info(applications)')}

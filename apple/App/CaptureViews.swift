@@ -45,6 +45,7 @@ struct CaptureRoot: View {
     @State private var tab = Tab.capture
     @State private var capturePage = CaptureTab.Page.entry
     @State private var showQuickCamera = false
+    @State private var showJobProfile = false
     @State private var today = DayKey.of(Date())
 
     private func dailyRemaining(_ contextToday: [JournalContextToday.Item]) -> Int {
@@ -161,7 +162,11 @@ struct CaptureRoot: View {
             else if let route = EmailRoute(url: url) { push.emailRoute = route }
             else if url.scheme == "lunaschal" && url.host == "chat" { tab = .chat }
             else if url.scheme == "lunaschal" && url.host == "daily" { tab = .capture; capturePage = .daily }
+            // The monthly job-profile reminder: the profile over whatever
+            // was open, since Jobs sits inside More on a phone.
+            else if url.scheme == "lunaschal" && url.host == "job-profile" { showJobProfile = true }
         }
+        .sheet(isPresented: $showJobProfile) { JobProfileSheet(capture: model) }
         .alert("Lunaschal", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
             Button("OK") { model.message = nil }
         } message: { Text(model.message ?? "") }

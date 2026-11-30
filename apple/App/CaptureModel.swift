@@ -1184,6 +1184,16 @@ final class CaptureModel: ObservableObject {
         return op
     }
 
+    /// Keeps the monthly profile reminder in step with edits made anywhere —
+    /// the desktop included — without opening Jobs: a full pass reads the
+    /// profile and moves the scheduled notification to match.
+    private func refreshJobProfileReminder(using api: JournalAPI) async {
+        guard JobProfileReminders.enabled, let profile = try? await api.jobProfile() else { return }
+        let paused = (try? await api.jobsPaused()) ?? false
+        try? jobStore.saveProfile(profile)
+        await JobProfileReminders.reschedule(profile: profile, paused: paused)
+    }
+
     /// Like a to-do change, a decision the server can't take right now waits
     /// for the next pass without holding up the uploads after it.
     private func sendJobDecisions(using api: JournalAPI) async throws {
@@ -1634,6 +1644,7 @@ final class CaptureModel: ObservableObject {
             if full || hadDaily { await timed("daily status") { await refreshDaily(using: api) } }
             await timed("weather") { await refreshWeather(using: api) }
             if full { await timed("places") { await refreshPlaces(using: api) } }
+            if full { await timed("job profile") { await refreshJobProfileReminder(using: api) } }
 
             // Pull.
             let caps = try await timed("capabilities") { try await serverCapabilities(api) }
