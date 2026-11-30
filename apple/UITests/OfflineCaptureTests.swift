@@ -2729,6 +2729,66 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Fixture arrival"].exists)
     }
 
+    /// An entry and its photos can leave the app: Copy and Share on a press of
+    /// the card or a thumbnail, and in the photo viewer and the entry screen.
+    func testJournalEntriesAndPhotosCanBeCopiedAndShared() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-journalFeedFixture")
+        app.launch()
+        selectTab(app, "Journal")
+        let pages = app.segmentedControls["journal-page"]
+        XCTAssertTrue(pages.waitForExistence(timeout: 5))
+        pages.buttons["Journal"].tap()
+
+        let walk = app.staticTexts["Fixture walk"]
+        XCTAssertTrue(walk.waitForExistence(timeout: 10))
+        walk.press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["Copy Text"].waitForExistence(timeout: 5), "a pressed card offers Copy")
+        XCTAssertTrue(app.buttons["Share…"].exists)
+        attach(app, "entry press menu")
+        app.buttons["Share…"].tap()
+        let sheet = app.otherElements["ActivityListView"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10), "Share opens the share sheet")
+        attach(app, "entry share sheet")
+        dismissShareSheet(app)
+
+        let river = app.buttons.matching(identifier: "journal-photo")
+            .matching(NSPredicate(format: "label == %@", "River")).firstMatch
+        XCTAssertTrue(river.waitForExistence(timeout: 5))
+        river.press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["Copy Photo"].waitForExistence(timeout: 5), "a pressed photo offers Copy")
+        XCTAssertTrue(app.buttons["Share…"].exists)
+        app.buttons["Copy Photo"].tap()
+
+        river.tap()
+        XCTAssertTrue(app.buttons["photo-copy"].waitForExistence(timeout: 5), "the viewer can copy")
+        XCTAssertTrue(app.buttons["photo-share"].waitForExistence(timeout: 5), "and share")
+        app.buttons["photo-share"].tap()
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+        dismissShareSheet(app)
+        app.buttons["Done"].tap()
+
+        let hittable = NSPredicate(format: "hittable == true")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: walk)],
+                                      timeout: 10), .completed, "the viewer closed")
+        walk.tap()
+        let menu = app.buttons["entry-share-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), "the entry screen has a Share menu")
+        menu.tap()
+        XCTAssertTrue(app.buttons["Copy Text"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Share…"].exists)
+    }
+
+    private func dismissShareSheet(_ app: XCUIApplication) {
+        let sheet = app.otherElements["ActivityListView"]
+        let close = sheet.buttons["Close"]
+        // The sheet sits at the top of the screen; a tap below it closes it.
+        if close.exists { close.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap() }
+        let gone = NSPredicate(format: "exists == false")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: sheet)], timeout: 5),
+                       .completed, "the share sheet closed")
+    }
+
     /// The feed reads like the desktop's: the event's border around what was
     /// written during it, and the entry's photo, clip and video on its card.
     func testJournalFeedShowsMediaInsideTheCalendarBorder() {

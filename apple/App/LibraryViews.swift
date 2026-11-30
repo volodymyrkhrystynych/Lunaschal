@@ -659,6 +659,7 @@ struct JournalRecordView: View {
     @State private var attachments: [SyncChange] = []
     @State private var links: [String] = []
     @State private var typedLink = ""
+    @State private var sharing: SharePayload?
     @FocusState private var typing: Bool
     @Environment(\.dismiss) private var dismiss
 
@@ -727,8 +728,17 @@ struct JournalRecordView: View {
         }
         .navigationTitle(record.title).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !editing { ToolbarItem(placement: .primaryAction) { Button("Edit") { startEditing() } } }
+            if !editing {
+                ToolbarItem(placement: .primaryAction) { Button("Edit") { startEditing() } }
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        EntryShareButtons(model: model, record: record, sharing: $sharing)
+                    } label: { Label("Share", systemImage: "square.and.arrow.up") }
+                        .accessibilityIdentifier("entry-share-menu")
+                }
+            }
         }
+        .sheet(item: $sharing) { ShareSheet(payload: $0) }
         // An edit left with something staged (the app was closed mid-edit)
         // opens where it was rather than hiding the staged clips.
         .onAppear { if !editing && !staged.isEmpty { startEditing() } }

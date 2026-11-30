@@ -320,6 +320,7 @@ enum Thumbnails {
 private struct EntryCard: View {
     @ObservedObject var model: CaptureModel
     let record: SyncChange
+    @State private var sharing: SharePayload?
 
     private var attachments: [JournalAttachmentItem] { model.journalAttachments[record.id] ?? [] }
     private var created: Date? { JournalTimestamp.parse(record.data?["createdAt"]?.string) }
@@ -359,6 +360,8 @@ private struct EntryCard: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("journal-entry")
+            .contextMenu { EntryShareButtons(model: model, record: record, sharing: $sharing) }
+            .sheet(item: $sharing) { ShareSheet(payload: $0) }
 
             let photos = attachments.filter { $0.media == .image }
             if !photos.isEmpty { PhotoStrip(model: model, photos: photos, entryDate: created) }
@@ -739,6 +742,7 @@ struct PhotoStrip: View {
     /// The entry's own time, so a photo taken on another day can say so.
     var entryDate: Date? = nil
     @State private var shown: JournalAttachmentItem?
+    @State private var sharing: SharePayload?
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -752,10 +756,12 @@ struct PhotoStrip: View {
                         .accessibilityLabel(photo.description ?? (photo.name.isEmpty ? "Photo" : photo.name))
                         .accessibilityValue(photo.isLivePhoto ? "Live Photo" : "")
                         .accessibilityIdentifier("journal-photo")
+                        .contextMenu { PhotoShareButtons(model: model, photo: photo, sharing: $sharing) }
                 }
             }
         }
         .fullScreenCover(item: $shown) { photo in PhotoViewer(model: model, item: photo, entryDate: entryDate) }
+        .sheet(item: $sharing) { ShareSheet(payload: $0) }
     }
 }
 
@@ -815,6 +821,8 @@ private struct PhotoViewer: View {
     @State private var image: UIImage?
     @State private var live: PHLivePhoto?
     @State private var missing = false
+    @State private var shareURL: URL?
+    @State private var copied = false
     @State private var zoom: CGFloat = 1
     @GestureState private var pinch: CGFloat = 1
 
@@ -855,6 +863,17 @@ private struct PhotoViewer: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        Task { copied = await model.copyPhoto(item) }
+                    } label: { Label(copied ? "Copied" : "Copy Photo", systemImage: copied ? "checkmark" : "doc.on.doc") }
+                        .disabled(image == nil)
+                        .accessibilityIdentifier("photo-copy")
+                    if let shareURL {
+                        ShareLink(item: shareURL) { Label("Share", systemImage: "square.and.arrow.up") }
+                            .accessibilityIdentifier("photo-share")
+                    }
+                }
             }
             .toolbarBackground(.black, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
@@ -865,6 +884,7 @@ private struct PhotoViewer: View {
                 image = await Task.detached { UIImage(contentsOfFile: file.path) }.value
             }
             missing = image == nil
+            if image != nil { shareURL = await model.shareableFile(item) }
             // The still shows at once; the clip, when it arrives, turns it into
             // a Live Photo. Offline with no clip fetched, the still is all there is.
             if item.isLivePhoto, let still = await model.journalMediaFile(item),
