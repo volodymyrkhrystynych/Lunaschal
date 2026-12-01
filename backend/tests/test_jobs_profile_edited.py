@@ -154,7 +154,7 @@ def test_the_migration_ignores_a_feed_preference_edit(client, role_id):
     # must not make an old profile look freshly edited.
     db = get_db()
     db.execute('UPDATE profile_roles SET updated_at=? WHERE id=?', (1_600_000_000, role_id))
-    db.execute('UPDATE job_profile SET created_at=100, updated_at=1_700_000_000 WHERE id=1')
+    db.execute('UPDATE job_profile SET created_at=100, updated_at=? WHERE id=1', (1_700_000_000,))
     db.execute('ALTER TABLE job_profile DROP COLUMN edited_at')
     db.commit()
 
