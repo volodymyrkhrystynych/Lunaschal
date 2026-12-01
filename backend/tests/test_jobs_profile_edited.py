@@ -102,6 +102,27 @@ def test_a_missing_child_moves_nothing(client):
     assert _edited_at() == OLD
 
 
+def test_a_missing_child_leaves_no_transaction_open(client):
+    # The connection is shared by every thread: a 404 that left its no-op
+    # UPDATE's transaction open would hand it to whoever commits next.
+    client.patch('/api/jobs/profile/skills/nope', json={'name': 'x'})
+    assert not get_db().in_transaction
+    client.delete('/api/jobs/profile/skills/nope')
+    assert not get_db().in_transaction
+
+
+def test_a_reorder_alone_does_not_move_it(client, role_id):
+    skill = client.post('/api/jobs/profile/skills', json={'name': 'Swift'}).get_json()['id']
+    _age_it()
+    client.patch(f'/api/jobs/profile/skills/{skill}', json={'ord': 3})
+    client.patch(f'/api/jobs/profile/roles/{role_id}', json={'ord': 1})
+    assert _edited_at() == OLD
+
+    # Content that comes with a new position still counts.
+    client.patch(f'/api/jobs/profile/skills/{skill}', json={'ord': 0, 'name': 'SwiftUI'})
+    assert _edited_at() > OLD
+
+
 def test_an_import_that_adds_something_moves_it(client):
     _age_it()
     client.post('/api/jobs/profile/import/commit', json={'skills': ['Python']})
@@ -126,6 +147,20 @@ def test_the_migration_backfills_from_the_newest_child_row(client, role_id):
     _ensure_job_settings(db)
 
     assert _edited_at() == 1_700_000_000
+
+
+def test_the_migration_ignores_a_feed_preference_edit(client, role_id):
+    # The contact row's updated_at moves for a commute-radius change, so it
+    # must not make an old profile look freshly edited.
+    db = get_db()
+    db.execute('UPDATE profile_roles SET updated_at=? WHERE id=?', (1_600_000_000, role_id))
+    db.execute('UPDATE job_profile SET created_at=100, updated_at=1_700_000_000 WHERE id=1')
+    db.execute('ALTER TABLE job_profile DROP COLUMN edited_at')
+    db.commit()
+
+    _ensure_job_settings(db)
+
+    assert _edited_at() == 1_600_000_000
 
 
 def test_the_migration_leaves_a_never_touched_profile_unedited(client):

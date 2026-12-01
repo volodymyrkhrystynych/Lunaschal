@@ -81,7 +81,10 @@ enum JobsFixture {
         contact.fullName = "Jordan Rivera"
         contact.email = "jordan@example.com"
         contact.noticePeriod = "2 weeks"
-        contact.editedAt = daysAgo(40)
+        // Forty calendar days, not 40 × 86,400 seconds: across a daylight-saving
+        // change late in the evening the latter lands on the day after, and the
+        // screen correctly says 39.
+        contact.editedAt = iso.string(from: Calendar.current.date(byAdding: .day, value: -40, to: Date())!)
         try JobStore(root: folder).saveProfile(JobProfile(
             contact: contact,
             roles: [JobProfile.Role(id: "01K7ZZZZZZZZZZZZZZZZZZZZR1", company: "Acme", title: "Senior Engineer",

@@ -1952,9 +1952,13 @@ def _ensure_job_settings(db: sqlite3.Connection) -> None:
     # or deletion, which live in other tables. NULL means never edited.
     if 'edited_at' not in profile_cols:
         db.execute('ALTER TABLE job_profile ADD COLUMN edited_at INTEGER')
-        # Best available guess for an existing profile: its newest child row,
-        # or the contact block if it was ever saved after being created.
-        # Deletions left no trace, so this can only be early, never late.
+        # Best available guess for an existing profile: its newest child row.
+        # Not `job_profile.updated_at`, which a feed-preference edit moves —
+        # counting it would make a profile whose experience is six months old
+        # look fresh because the commute radius changed yesterday, the very
+        # thing this column exists to avoid. Deletions and contact-only edits
+        # left no trace here either, so this errs early (or NULL, no reminder
+        # until the next edit), never late.
         db.execute(
             """
             UPDATE job_profile SET edited_at = (
@@ -1964,8 +1968,6 @@ def _ensure_job_settings(db: sqlite3.Connection) -> None:
                     UNION ALL SELECT MAX(updated_at) FROM profile_skills
                     UNION ALL SELECT MAX(updated_at) FROM profile_education
                     UNION ALL SELECT MAX(updated_at) FROM profile_answers
-                    UNION ALL SELECT updated_at FROM job_profile
-                        WHERE id = 1 AND updated_at > created_at
                 )
             ) WHERE id = 1
             """

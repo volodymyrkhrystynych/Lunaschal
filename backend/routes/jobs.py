@@ -42,8 +42,8 @@ def _now() -> int:
 def _mark_profile_edited(db, now: int) -> None:
     """Record that the resume half of the profile changed.
 
-    Every write to it goes through here — contact block, the four child
-    tables, import — because `job_profile.edited_at` is what the phone's
+    Every content write goes through here — contact block, the five child
+    tables, import (a reorder alone does not) — because `job_profile.edited_at` is what the phone's
     monthly reminder counts from, and a write that skipped it would leave the
     reminder nagging about a profile that was just updated. The caller commits.
     """
@@ -372,8 +372,16 @@ def update_profile_child(kind, item_id):
     db = get_db()
     cursor = build_update(db, table, updates, 'id=?', (item_id,))
     if cursor.rowcount == 0:
+        # The UPDATE opened a transaction even though it matched nothing.
+        # Commit, as this route always did, rather than leave it open: not a
+        # rollback, because the connection's transaction is shared between
+        # threads and a rollback could discard another thread's writes.
+        db.commit()
         return jsonify({'error': 'Not found'}), 404
-    _mark_profile_edited(db, updates['updated_at'])
+    # Dragging rows into a new order changes no content, so it must not tell
+    # the monthly reminder the profile is up to date.
+    if set(body) - {'ord'}:
+        _mark_profile_edited(db, updates['updated_at'])
     db.commit()
     return jsonify({'success': True})
 
@@ -387,6 +395,7 @@ def delete_profile_child(kind, item_id):
     db = get_db()
     cursor = db.execute(f'DELETE FROM {table} WHERE id=?', (item_id,))
     if cursor.rowcount == 0:
+        db.commit()  # close the no-op transaction; see update_profile_child
         return jsonify({'error': 'Not found'}), 404
     _mark_profile_edited(db, _now())
     db.commit()

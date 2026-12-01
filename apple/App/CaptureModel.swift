@@ -1189,8 +1189,11 @@ final class CaptureModel: ObservableObject {
     /// profile and moves the scheduled notification to match.
     private func refreshJobProfileReminder(using api: JournalAPI) async {
         guard JobProfileReminders.enabled, let profile = try? await api.jobProfile() else { return }
-        let paused = (try? await api.jobsPaused()) ?? false
         try? jobStore.saveProfile(profile)
+        // Not knowing whether the search is paused is not "not paused":
+        // rescheduling on a guess could bring the reminder back mid-pause.
+        // Whatever is scheduled stays until a pass that can read both.
+        guard let paused = try? await api.jobsPaused() else { return }
         await JobProfileReminders.reschedule(profile: profile, paused: paused)
     }
 

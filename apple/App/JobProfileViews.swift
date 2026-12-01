@@ -86,7 +86,10 @@ final class JobProfileModel: ObservableObject {
         Task { await JobProfileReminders.reschedule(profile: fresh, paused: paused) }
     }
 
-    /// Runs one write, then re-reads the profile. False when it didn't land.
+    /// Runs one write, then re-reads the profile. False only when the write
+    /// itself failed: a write that landed is saved, even if the re-read after
+    /// it doesn't come back — reporting that as "Not saved" invites a second
+    /// tap, and adding a row is not safe to repeat.
     @discardableResult
     func perform(_ write: (JournalAPI) async throws -> Void) async -> Bool {
         guard let api = capture.chatAPI() else {
@@ -95,15 +98,23 @@ final class JobProfileModel: ObservableObject {
         }
         busy = true
         defer { busy = false }
+        let saved: Bool
         do {
             try await write(api)
-            keep(try await api.jobProfile())
+            saved = true
             error = nil
-            return true
         } catch {
+            saved = false
             self.error = "Not saved: \(error.localizedDescription)"
-            return false
         }
+        // Re-read either way: a role save or a reorder is several writes,
+        // and one that failed partway has still changed what the server holds.
+        do {
+            keep(try await api.jobProfile())
+        } catch {
+            if saved { self.error = "Saved, but couldn't reload the profile. Pull to refresh." }
+        }
+        return saved
     }
 
     func role(_ id: String?) -> JobProfile.Role? { profile?.roles.first { $0.id == id } }
@@ -310,8 +321,14 @@ struct JobProfileView: View {
                     let name = newSkill.trimmingCharacters(in: .whitespaces)
                     guard !name.isEmpty else { return }
                     let ord = model.profile?.skills.count ?? 0
-                    newSkill = ""
-                    Task { await model.perform { _ = try await $0.createProfileItem(.skills, ["name": name, "ord": ord]) } }
+                    // Cleared only once it has landed, so a failed add
+                    // leaves the text there to try again.
+                    Task {
+                        if await model.perform({ _ = try await $0.createProfileItem(.skills, ["name": name, "ord": ord]) }),
+                           newSkill.trimmingCharacters(in: .whitespaces) == name {
+                            newSkill = ""
+                        }
+                    }
                 }
                 .submitLabel(.done)
         }
@@ -482,10 +499,14 @@ struct RoleEditorView: View {
     private func addBullet() {
         let text = newBullet.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let roleID, !text.isEmpty else { return }
-        newBullet = ""
         let ord = bullets.count
+        // Cleared only once it has landed: an accomplishment can be a long
+        // thing to type twice.
         Task {
-            await model.perform { _ = try await $0.createProfileItem(.bullets, ["roleId": roleID, "text": text, "ord": ord]) }
+            if await model.perform({ _ = try await $0.createProfileItem(.bullets, ["roleId": roleID, "text": text, "ord": ord]) }),
+               newBullet.trimmingCharacters(in: .whitespacesAndNewlines) == text {
+                newBullet = ""
+            }
         }
     }
 

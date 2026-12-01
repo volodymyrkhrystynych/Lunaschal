@@ -119,9 +119,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, ObservableObject, UNUs
         } else if let route = EmailRoute(userInfo: response.notification.request.content.userInfo) {
             await MainActor.run { PushRouter.shared.emailRoute = route }
         } else if JobProfileReminders.isReminder(userInfo) {
-            guard response.actionIdentifier != UNNotificationDismissActionIdentifier,
-                  let url = URL(string: "lunaschal://job-profile") else { return }
-            await MainActor.run { UIApplication.shared.open(url) }
+            // A flag rather than opening our own URL: on a cold launch this
+            // runs before the main view's onOpenURL exists, and the URL is lost.
+            guard response.actionIdentifier != UNNotificationDismissActionIdentifier else { return }
+            await MainActor.run { PushRouter.shared.showJobProfile = true }
         } else {
             await CoachReminders.shared.handle(response)
         }

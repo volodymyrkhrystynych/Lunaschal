@@ -35,7 +35,8 @@ phone's monthly "update your profile" reminder counts from it
 that can change a resume goes through `_mark_profile_edited` in the route
 file — the contact block, all five child tables (deletes included, which leave
 no row whose `updated_at` could be read), and an import that added something.
-A feed-preference edit deliberately does not: tightening the commute radius
+A reorder (a PATCH carrying only `ord`) does not, since no content changed;
+nor does a feed-preference edit, deliberately: tightening the commute radius
 says nothing about whether the experience listed is current, and it must not
 silence the reminder. `updated_at` could not serve, since it moves for exactly
 those preference edits and never for a bullet. The column is `edited_at`
