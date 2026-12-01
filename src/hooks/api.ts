@@ -864,8 +864,11 @@ export interface DelegateProposalRecord {
     | 'screenshot_titles'
     | 'habit_plan'
     | 'habit'
-    // The end-of-work card that lifts the gaming lock (backend/gaming/).
+    // The gaming cards (backend/gaming/): unlock after work, start on a day
+    // off, and an hour more for a finished to-do.
     | 'unlock_gaming'
+    | 'start_gaming'
+    | 'extend_gaming'
     | 'writing_chapter_update'
     // "You keep skipping this — keep it or let it go?" (backend/briefing_job.py).
     | 'todo_review';
@@ -885,6 +888,9 @@ export interface DelegateProposalRecord {
     skipped?: { entryId: string; reason: string }[];
     rating?: number | null;
     pausedInference?: boolean;
+    // A gaming card: when play stops, and the day's play budget after it.
+    stopAt?: string | null;
+    budgetMinutes?: number | null;
     // A resolved todo_review card: what was done with the item.
     choice?: 'drop' | 'snooze' | 'breakdown';
     steps?: string[];
@@ -3546,17 +3552,41 @@ export interface CoachSettings {
   behaviors: { weight: boolean; calories: boolean; habits: boolean };
 }
 
-/** `GET /api/gaming` (backend/gaming/lock.py). `days` are Python
- *  weekdays: 0 is Monday. */
+/** One open to-do a gaming card offers; finishing it buys the next step. */
+export interface GamingChoice {
+  kind: 'todo' | 'chat_todo';
+  id: string;
+  title: string;
+}
+
+/** The session a review or start unlock opened (backend/gaming/session.py). */
+export interface GamingSession {
+  stopAt: string | null;
+  playedMinutes: number;
+  budgetMinutes: number;
+  capMinutes: number;
+  remainingMinutes: number;
+  limitedBy: 'time' | 'stop';
+  over: boolean;
+  overReason: 'time' | 'stop' | null;
+  canExtend: boolean;
+  extensions: number;
+}
+
+/** `GET /api/gaming` (backend/gaming/lock.py). `days` are the workdays, as
+ *  Python weekdays: 0 is Monday. */
 export interface GamingStatus {
   day: string;
   applies: boolean;
+  workday?: boolean;
   locked: boolean;
   unlockedAt: number | null;
-  method: 'review' | 'override' | null;
+  method: 'review' | 'override' | 'start' | null;
   reason: string | null;
   ratingAtUnlock: number | null;
   workEnd: string | null;
+  session?: GamingSession | null;
+  choices?: GamingChoice[];
   settings: { enabled: boolean; days: number[]; patterns: string[] };
 }
 
@@ -3601,6 +3631,12 @@ export const api = {
       patch<GamingStatus>('/api/gaming/settings', changes),
     override: (reason: string, pauseInference: boolean) =>
       post<GamingStatus>('/api/gaming/override', { reason, pauseInference }),
+    /** An hour for a to-do finished since the session last grew. */
+    extend: (choice?: GamingChoice) =>
+      post<GamingStatus>(
+        '/api/gaming/extend',
+        choice ? { kind: choice.kind, id: choice.id } : {}
+      ),
   },
   goals: {
     list: () => get<Goal[]>('/api/goals'),

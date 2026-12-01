@@ -26,8 +26,8 @@ final class GamingLockTests: XCTestCase {
     func testSummaryWhenOffOrNotALockDay() throws {
         let off = try status(#"{"day": "2026-11-14", "applies": false, "locked": false, "settings": {"enabled": false, "days": [], "patterns": []}}"#)
         XCTAssertEqual(off.summary(), "Off")
-        let weekend = try status(#"{"day": "2026-11-14", "applies": false, "locked": false, "# + settings + "}")
-        XCTAssertEqual(weekend.summary(), "Not a lock day — games are open")
+        let weekend = try status(#"{"day": "2026-11-14", "applies": true, "workday": false, "locked": true, "# + settings + "}")
+        XCTAssertEqual(weekend.summary(), "Locked until you tell the chat you want to play")
     }
 
     func testOverrideReasonNeedsTenCharacters() {
@@ -41,6 +41,44 @@ final class GamingLockTests: XCTestCase {
         XCTAssertEqual(pending.acceptLabel, "Unlock gaming")
         let done = ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "unlock_gaming", "data": {"rating": 4}, "status": "accepted", "result": {"rating": 3, "pausedInference": true}}"#)!)!
         XCTAssertEqual(done.resolvedLabel, "Games unlocked · today ★★★ · GPU freed")
+        let stopped = ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "unlock_gaming", "data": {"stopAt": "23:00"}, "status": "accepted", "result": {"rating": 3, "stopAt": "23:00"}}"#)!)!
+        XCTAssertEqual(stopped.resolvedLabel, "Games unlocked · today ★★★ · until 23:00")
+    }
+
+    private let session = #""session": {"stopAt": "23:00", "playedMinutes": 40, "budgetMinutes": 120, "capMinutes": 300, "remainingMinutes": 80, "limitedBy": "time", "over": false, "overReason": null, "canExtend": true, "extensions": 0}"#
+
+    func testDecodesASessionAndItsChoices() throws {
+        let s = try status(#"{"day": "2026-11-11", "applies": true, "workday": true, "locked": false, "method": "review", "# + session
+            + #", "choices": [{"kind": "todo", "id": "t1", "title": "Dishes"}, {"kind": "chat_todo", "id": "c1", "title": "Stretch"}], "# + settings + "}")
+        XCTAssertEqual(s.session?.budgetMinutes, 120)
+        XCTAssertEqual(s.choices, [GamingChoice(kind: "todo", id: "t1", title: "Dishes"),
+                                   GamingChoice(kind: "chat_todo", id: "c1", title: "Stretch")])
+        XCTAssertEqual(s.summary(), "1 h 20 m left · stop at 23:00")
+    }
+
+    func testSessionSummaryOnceItIsOver() throws {
+        let used = try status(#"{"day": "2026-11-11", "applies": true, "locked": true, "method": "review", "session": {"stopAt": "23:00", "playedMinutes": 120, "budgetMinutes": 120, "capMinutes": 300, "remainingMinutes": 0, "limitedBy": "time", "over": true, "overReason": "time", "canExtend": true, "extensions": 0}, "# + settings + "}")
+        XCTAssertEqual(used.summary(), "Game time used up (2 h)")
+        XCTAssertEqual(GamingSession.duration(45), "45 m")
+        XCTAssertEqual(GamingSession.duration(180), "3 h")
+    }
+
+    func testAServerWithoutSessionsStillDecodes() throws {
+        let s = try status(#"{"day": "2026-11-11", "applies": true, "locked": true, "# + settings + "}")
+        XCTAssertNil(s.session)
+        XCTAssertNil(s.choices)
+    }
+
+    func testGamingCardsCarryTheirChoicesAndStopTime() {
+        let unlock = ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "unlock_gaming", "data": {"rating": 4, "stopAt": null, "choices": [{"kind": "todo", "id": "t1", "title": "Dishes"}]}}"#)!)!
+        XCTAssertTrue(unlock.isGamingCard)
+        XCTAssertEqual(unlock.gamingChoices, [GamingChoice(kind: "todo", id: "t1", title: "Dishes")])
+        let started = ChatProposal(JSONValue.parse(#"{"id": "2", "kind": "start_gaming", "data": {"stopAt": "23:00"}, "status": "accepted", "result": {"stopAt": "23:00"}}"#)!)!
+        XCTAssertEqual(started.headline, "Start gaming?")
+        XCTAssertEqual(started.resolvedLabel, "Games unlocked · until 23:00")
+        let more = ChatProposal(JSONValue.parse(#"{"id": "3", "kind": "extend_gaming", "data": {}, "status": "accepted", "result": {"budgetMinutes": 180}}"#)!)!
+        XCTAssertEqual(more.acceptLabel, "Another hour")
+        XCTAssertEqual(more.resolvedLabel, "Another hour · 3 h today")
     }
 
     func testRefusalCarriesTheServersMessage() {

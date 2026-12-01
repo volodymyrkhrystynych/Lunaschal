@@ -8,6 +8,8 @@ import { DelegateProposals } from './DelegateProposals';
 vi.mock('../../hooks/api', () => ({
   api: {
     chat: { resolveProposal: vi.fn() },
+    todos: { update: vi.fn() },
+    chatTodos: { update: vi.fn() },
   },
 }));
 
@@ -542,6 +544,7 @@ describe('unlock_gaming', () => {
           rating: 3,
           open: ['Stretch'],
           pauseInference: true,
+          stopAt: '23:00',
         },
       },
     ]);
@@ -551,7 +554,98 @@ describe('unlock_gaming', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Unlock gaming' }));
     await waitFor(() => expect(resolveProposal()).toHaveBeenCalled());
     const [, , , data] = resolveProposal().mock.calls[0];
-    expect(data).toMatchObject({ pauseInference: false, rating: 3 });
+    expect(data).toMatchObject({
+      pauseInference: false,
+      rating: 3,
+      stopAt: '23:00',
+    });
+  });
+
+  it('needs a stop time, and ticks off a to-do from the card', async () => {
+    vi.mocked(api.todos.update).mockResolvedValue({ success: true });
+    vi.mocked(api.chatTodos.update).mockResolvedValue({ success: true });
+    resolveProposal().mockResolvedValue({
+      proposal: {
+        id: 'g1',
+        kind: 'unlock_gaming',
+        status: 'accepted',
+        data: {},
+      },
+    });
+    renderProposals([
+      {
+        id: 'g1',
+        kind: 'unlock_gaming',
+        status: 'pending',
+        data: {
+          day: '2026-11-11',
+          stopAt: null,
+          choices: [
+            { kind: 'todo', id: 't1', title: 'Dishes' },
+            { kind: 'chat_todo', id: 'c1', title: 'Stretch' },
+          ],
+        },
+      },
+    ]);
+    const unlock = screen.getByRole('button', { name: 'Unlock gaming' });
+    expect((unlock as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('Finish one of these first:')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Stretch/ }));
+    await waitFor(() =>
+      expect(api.chatTodos.update).toHaveBeenCalledWith('c1', { done: true })
+    );
+    expect(api.todos.update).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Stop playing at'), {
+      target: { value: '22:30' },
+    });
+    expect((unlock as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(unlock);
+    await waitFor(() => expect(resolveProposal()).toHaveBeenCalled());
+    expect(resolveProposal().mock.calls[0][3]).toMatchObject({
+      stopAt: '22:30',
+    });
+  });
+
+  it('offers another hour without asking for a stop time', () => {
+    renderProposals([
+      {
+        id: 'e1',
+        kind: 'extend_gaming',
+        status: 'pending',
+        data: {
+          day: '2026-11-11',
+          choices: [{ kind: 'todo', id: 't1', title: 'Dishes' }],
+        },
+      },
+    ]);
+    expect(screen.getByText('Another hour?')).toBeTruthy();
+    expect(screen.queryByLabelText('Stop playing at')).toBeNull();
+    expect(
+      screen.getByText('Finish one of these for another hour:')
+    ).toBeTruthy();
+    const accept = screen.getByRole('button', { name: 'Another hour' });
+    expect((accept as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('says what the start and extend cards did', () => {
+    renderProposals([
+      {
+        id: 's1',
+        kind: 'start_gaming',
+        status: 'accepted',
+        data: { stopAt: '23:00' },
+        result: { stopAt: '23:00' },
+      },
+      {
+        id: 'e1',
+        kind: 'extend_gaming',
+        status: 'accepted',
+        data: {},
+        result: { budgetMinutes: 180 },
+      },
+    ]);
+    expect(screen.getByText('Games unlocked · until 23:00')).toBeTruthy();
+    expect(screen.getByText('Another hour · 3 h today')).toBeTruthy();
   });
 
   it('collapses to what happened', () => {

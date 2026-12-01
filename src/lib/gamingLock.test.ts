@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { GamingStatus } from '../hooks/api';
-import { acceptableReason, gamingSummary, toggleDay } from './gamingLock';
+import {
+  acceptableReason,
+  duration,
+  gamingSummary,
+  toggleDay,
+} from './gamingLock';
 
 function status(over: Partial<GamingStatus> = {}): GamingStatus {
   return {
@@ -17,6 +22,37 @@ function status(over: Partial<GamingStatus> = {}): GamingStatus {
   };
 }
 
+const session = {
+  stopAt: '23:00',
+  playedMinutes: 40,
+  budgetMinutes: 120,
+  capMinutes: 300,
+  remainingMinutes: 80,
+  limitedBy: 'time' as const,
+  over: false,
+  overReason: null,
+  canExtend: true,
+  extensions: 0,
+};
+
+describe('sessions', () => {
+  it('reads time left and the stop time, as the phone does', () => {
+    expect(
+      gamingSummary(status({ locked: false, method: 'review', session }))
+    ).toBe('1 h 20 m left · stop at 23:00');
+    expect(
+      gamingSummary(
+        status({
+          method: 'review',
+          session: { ...session, over: true, overReason: 'time' },
+        })
+      )
+    ).toBe('Game time used up (2 h)');
+    expect(duration(45)).toBe('45 m');
+    expect(duration(180)).toBe('3 h');
+  });
+});
+
 describe('gamingSummary', () => {
   it('says off, not a lock day, or locked with the work end', () => {
     expect(
@@ -25,7 +61,10 @@ describe('gamingSummary', () => {
       )
     ).toBe('Off');
     expect(gamingSummary(status({ applies: false, locked: false }))).toBe(
-      'Not a lock day — games are open'
+      'Games are open'
+    );
+    expect(gamingSummary(status({ workday: false }))).toBe(
+      'Locked until you tell the chat you want to play'
     );
     expect(gamingSummary(status({ workEnd: '17:30' }))).toBe(
       "Locked until you tell the chat you're done with work (work ends 17:30)"

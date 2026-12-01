@@ -319,12 +319,28 @@ def _gaming_lines(db, now: int) -> list[str]:
     state = lock.status(db, now)
     if not state['applies']:
         return []
-    if not state['locked']:
-        return [f"Games: already unlocked today ({state['method']}).", '']
+    current = state['session']
+    if state['method'] == 'override':
+        return ['Games: already unlocked today (override, no time limit).', '']
+    if current is not None and not current['over']:
+        line = (f"Games: unlocked today ({state['method']}); {current['remainingMinutes']} minutes of play left"
+                f" of {current['budgetMinutes']}, stop time {current['stopAt']}.")
+        if current['canExtend']:
+            line += (' Another hour costs one finished to-do: call end_workday when they ask for more time '
+                     'and it puts an Another hour card in front of them.')
+        return [line, '']
+    if current is not None:
+        return ["Games: today's session is over"
+                + (f" (stop time {current['stopAt']})." if current['overReason'] == 'stop' else ' (time used up).')
+                + (' Call end_workday if they ask for more time.' if current['canExtend'] else ''), '']
+    if not state['workday']:
+        return ['Games: locked until a session is started. Call end_workday when they ask to play and it '
+                'puts a Start gaming card in front of them, where they pick when they will stop.', '']
     return ['Games: locked until work is closed out. You can unlock them: call end_workday whenever '
             'they say work is done or ask to play or unlock games, even if an earlier card is still '
-            'showing, and it puts an Unlock gaming card in front of them. Encourage what is still open, '
-            'but never make the card conditional on it.', '']
+            'showing, and it puts an Unlock gaming card in front of them. The card asks for a stop time '
+            'and one finished to-do from its list. Encourage what is still open, but add no conditions '
+            'of your own.', '']
 
 
 def format_email_context(now: int | None = None) -> str:

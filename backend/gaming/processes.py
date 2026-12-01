@@ -21,6 +21,11 @@ WINE_COMPANIONS = ('wineserver',)
 # A game Steam launched runs as its own process, outliving the client. Native
 # and Proton games alike carry their install path in their arguments.
 PATH_MARKERS = ('/steamapps/common/',)
+# Wine's own processes, present whenever any Windows program runs: none of
+# them is a game, so none of them uses up play time.
+WINE_SYSTEM = ('wineserver', 'winedevice.exe', 'services.exe', 'explorer.exe', 'plugplay.exe',
+               'rpcss.exe', 'svchost.exe', 'conhost.exe', 'start.exe', 'winedbg', 'wine', 'wine64',
+               'wine64-preloader', 'wine-preloader', 'tabtip.exe', 'rundll32.exe')
 GRACE_S = 3.0
 
 
@@ -87,6 +92,29 @@ def find(patterns: list[str], *, proc: Path = PROC, uid: int | None = None,
         elif any(_matches(names, c) for c in WINE_COMPANIONS):
             companions.append((int(entry.name), 'wineserver'))
     return found + (companions if wine else [])
+
+
+def playing(patterns: list[str], *, proc: Path = PROC, uid: int | None = None) -> bool:
+    """Whether a game, not just a launcher, is running: a process under a
+    Steam library, or a Windows program that is neither a launcher pattern
+    nor part of Wine itself. An idle Steam client spends no play time."""
+    uid = os.getuid() if uid is None else uid
+    try:
+        entries = list(proc.iterdir())
+    except OSError:
+        return False
+    for entry in entries:
+        if not entry.name.isdigit() or _owner(entry) != uid:
+            continue
+        names, path = _names(entry)
+        if not names:
+            continue
+        if any(m in path for m in PATH_MARKERS):
+            return True
+        if any(n.endswith('.exe') for n in names) and not any(_matches(names, p) for p in patterns) \
+                and not any(_matches(names, w) for w in WINE_SYSTEM):
+            return True
+    return False
 
 
 def close(pids: list[int], *, kill=os.kill, sleep=time.sleep, alive=None) -> list[int]:

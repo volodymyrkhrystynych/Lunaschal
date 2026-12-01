@@ -45,12 +45,13 @@ TOOLS = [
         'habit': {'type': 'string'}, 'cue': {'type': 'string'},
     }, ['habit', 'cue']),
     _tool('end_workday', 'Call when the user says they are done with work for the day ("done for the '
-          'day", "finished work", "logging off"), asks to play or unlock games, or answers the message '
-          'saying games were closed. Call it again on every such message, even when an earlier card is '
-          'still showing: it re-reads the day, so habits done since then count. Drafts today\'s review and '
-          'returns the rating today will get if nothing else changes, with what is still open. When games '
-          'are locked it also puts an Unlock gaming card in front of them; nothing unlocks until they '
-          'accept it.', {}),
+          'day", "finished work", "logging off"), asks to play or unlock games, asks for more game time, '
+          'or answers a message about games being closed or time running out. Call it again on every such '
+          'message, even when an earlier card is still showing: it re-reads the day, so habits and to-dos '
+          'done since then count. Drafts today\'s review and returns the rating today will get if nothing '
+          'else changes, with what is still open. It puts the right gaming card in front of them — Unlock '
+          'gaming on a workday, Start gaming on a day off, Another hour once a session is running — and '
+          'nothing changes until they accept it.', {}),
 ]
 TOOL_NAMES = {t['function']['name'] for t in TOOLS}
 
@@ -59,9 +60,9 @@ DECISION_NOTE = (
     'call record_excuse before answering, so the review and their streaks reflect it. Be kind about '
     'it: an excuse is context, not a confession. Use get_day_review for how a day went, '
     'adjust_day_rating only with a reason they gave, and set_habit_cue when they agree to an if-then plan. '
-    'When they say they are done with work for the day, ask to play or unlock games, or reply to the '
-    'message saying games were closed, call end_workday before answering — every time, even if you '
-    'called it earlier today.')
+    'When they say they are done with work for the day, ask to play or unlock games, ask for more game '
+    'time, or reply to a message about games being closed or time running out, call end_workday before '
+    'answering — every time, even if you called it earlier today.')
 
 
 def replies_to_lock_message(conversation_id: str | None, now: int | None = None) -> bool:
@@ -86,7 +87,8 @@ def replies_to_lock_message(conversation_id: str | None, now: int | None = None)
         coach = json.loads(before['metadata'] or '{}').get('coach') or {} if before else {}
     except (TypeError, ValueError, AttributeError):
         return False
-    return coach.get('kind') == 'gaming_lock' and coach.get('day') == day_key_for(now)
+    return (coach.get('kind') in ('gaming_lock', 'gaming_warning', 'gaming_session_end')
+            and coach.get('day') == day_key_for(now))
 
 
 _WORK_DONE = re.compile(
@@ -135,20 +137,25 @@ def should_stage_unlock(conversation_id: str | None, user_text: str | None,
     return bool(lock.status(get_db(), now)['locked'])
 
 
-def _waiting_unlock_card(db, conversation_id: str | None, day: str) -> bool:
-    """Whether an unlock card for `day` is still pending in this chat."""
+GAMING_CARDS = ('unlock_gaming', 'start_gaming', 'extend_gaming')
+CARD_LABELS = {'unlock_gaming': 'Unlock gaming', 'start_gaming': 'Start gaming', 'extend_gaming': 'Another hour'}
+
+
+def _waiting_unlock_card(db, conversation_id: str | None, day: str) -> str | None:
+    """The label of a gaming card for `day` still pending in this chat."""
     if not conversation_id:
-        return False
+        return None
     for row in db.execute("SELECT metadata FROM messages WHERE conversation_id=? AND role='assistant'"
-                          " AND metadata LIKE '%unlock_gaming%'", (conversation_id,)):
+                          " AND metadata LIKE '%_gaming%'", (conversation_id,)):
         try:
             proposals = json.loads(row['metadata']).get('proposals') or []
         except (TypeError, ValueError, AttributeError):
             continue
-        if any(isinstance(p, dict) and p.get('kind') == 'unlock_gaming' and p.get('status') == 'pending'
-               and (p.get('data') or {}).get('day') == day for p in proposals):
-            return True
-    return False
+        for p in proposals:
+            if (isinstance(p, dict) and p.get('kind') in GAMING_CARDS and p.get('status') == 'pending'
+                    and (p.get('data') or {}).get('day') == day):
+                return CARD_LABELS[p['kind']]
+    return None
 
 
 def answer_note(proposals: list[dict], conversation_id: str | None = None,
@@ -164,7 +171,7 @@ def answer_note(proposals: list[dict], conversation_id: str | None = None,
     certain, so the reply turn — the one writing the text — is told the truth
     either way, from the lock's own state.
     """
-    card = next((p for p in proposals if p.get('kind') == 'unlock_gaming'), None)
+    card = next((p for p in proposals if p.get('kind') in GAMING_CARDS), None)
     if card is None:
         from backend.gaming import lock
         db = get_db()
@@ -172,20 +179,39 @@ def answer_note(proposals: list[dict], conversation_id: str | None = None,
         if not state['locked']:
             return ''
         note = ('\n\nGames are still locked: nothing unlocked them this turn, so never say or imply '
-                'that games are unlocked. ')
-        if _waiting_unlock_card(db, conversation_id, state['day']):
-            return note + ('An Unlock gaming card from earlier in this chat is still waiting; if they '
-                           'want to play, tell them to tap Unlock gaming on it.')
+                'that games are unlocked or that time was added. ')
+        waiting = _waiting_unlock_card(db, conversation_id, state['day'])
+        if waiting:
+            return note + (f'A {waiting} card from earlier in this chat is still waiting; if they '
+                           f'want to play, tell them to tap {waiting} on it.')
+        if state['session'] is not None:
+            return note + "Today's game time is used up; if they ask for more, tell them to ask again."
+        if not state['workday']:
+            return note + 'If they want to play, ask them to tell you so.'
         return note + 'If they want to play, ask them to tell you when work is done.'
     data = card.get('data') or {}
+    label = CARD_LABELS[card['kind']]
+    todos = ', '.join(c.get('title', '') for c in data.get('choices') or [])
+    todo_line = (f' Before it works they have to finish one of these to-dos: {todos}. Name them and say '
+                 'that ticking one off is what makes the card work.' if todos else '')
+    stop_line = (' The card asks when they will stop playing; they pick that on the card.'
+                 if card['kind'] != 'extend_gaming' else '')
+    rules = (f'Games stay locked until they tap {label}, so do not call them unlocked or say time was '
+             'added, and never say you cannot unlock games.')
+    if card['kind'] == 'extend_gaming':
+        return (f'\n\nAn {label} card is showing under this reply: it buys one more hour of play.'
+                f'{todo_line} Tell them to tap {label} once one is done. {rules}')
+    if card['kind'] == 'start_gaming':
+        return (f'\n\nA {label} card is showing under this reply. It opens a session of two hours, '
+                f'and more hours can be bought with to-dos later.{stop_line} Tell them to tap {label} '
+                f'when ready. {rules}')
     rating = f"{data['rating']}/5" if data.get('rating') else 'no rating yet'
     still_open = ', '.join(data.get('open') or []) or 'nothing'
     return ('\n\nAn Unlock gaming card is showing under this reply. Today stands at '
             f'{rating}; still open: {still_open}. Say the rating and what is open in a sentence or '
-            'two, then tell them to tap Unlock gaming on the card when they are ready. Games stay locked '
-            'until they tap it, so do not call them unlocked. You may nudge '
-            'toward an easy open item, but the card is theirs to tap now: do not question them about '
-            'their day or make unlocking wait on anything, and never say you cannot unlock games.')
+            f'two, then tell them to tap Unlock gaming on the card when they are ready.{todo_line}{stop_line} '
+            'It opens two hours of play. You may nudge toward an easy open item, but do not question them '
+            f'about their day or add conditions of your own. {rules}')
 
 
 def _day(value: str) -> str:
@@ -237,11 +263,15 @@ def run_tool(name, args):
 
 
 def end_workday(event: dict, now: int | None = None):
-    """Today's provisional review, and — on a locked day — the card that
-    lifts the gaming lock. The card carries the rating as it stands, so what
-    the user accepts is what they were told."""
+    """Today's provisional review, and the gaming card that fits the day: the
+    unlock (workday, review stamped on it), the start (any other day), or an
+    hour more once a session is running. The card carries what it costs —
+    the stop time to pick and the to-dos one of which must be finished — so
+    what the user accepts is what they were told."""
+    import time as _time
     from backend.gaming import lock
     db = get_db()
+    now = int(now if now is not None else _time.time())
     day = day_key_for(now)
     today = review.draft(day, now)
     result = {'review': _compact(today),
@@ -251,14 +281,41 @@ def end_workday(event: dict, now: int | None = None):
     if not state['applies']:
         result['gaming'] = 'The gaming lock is not on today; nothing to unlock.'
         return json.dumps(result), event
-    if not state['locked']:
-        result['gaming'] = 'Games are already unlocked today.'
+    current = state['session']
+    if state['method'] == 'override':
+        result['gaming'] = 'Games are already unlocked today, with no time limit.'
         return json.dumps(result), event
-    result['gaming'] = 'An Unlock gaming card is now in front of the user. Nothing is unlocked until they accept it.'
-    event['title'] = 'Unlock gaming'
-    event['proposal'] = {'kind': 'unlock_gaming', 'data': {
-        'day': day, 'rating': today['rating'], 'done': today['done'], 'missed': today['missed'],
-        'open': result['openItems'][:10], 'workEnd': state['workEnd'], 'pauseInference': True}}
+    if current is not None:
+        result['session'] = current
+        if not current['canExtend']:
+            why = (f"the stop time {current['stopAt']} comes first" if current['limitedBy'] == 'stop'
+                   else f"that is the {current['capMinutes'] // 60} hours for today")
+            result['gaming'] = (f"{current['remainingMinutes']} minutes of play left and no more can be added: {why}."
+                                if not current['over'] else f'Game time is over for today: {why}.')
+            return json.dumps(result), event
+        choices = state['choices']
+        if not choices:
+            lock.extend(db, {'waived': True}, now)
+            result['gaming'] = 'No to-dos are open, so an hour was added outright.'
+            result['session'] = lock.session_state(db, lock.unlock_row(db, day), now)
+            return json.dumps(result), event
+        result['gaming'] = ('An Another hour card is now in front of the user. Nothing is added until they '
+                            'finish one of the listed to-dos and accept it.')
+        event['title'] = 'Another hour'
+        event['proposal'] = {'kind': 'extend_gaming', 'data': {'day': day, 'choices': choices, 'stagedAt': now}}
+        return json.dumps(result), event
+    if state['workday']:
+        result['gaming'] = 'An Unlock gaming card is now in front of the user. Nothing is unlocked until they accept it.'
+        event['title'] = 'Unlock gaming'
+        event['proposal'] = {'kind': 'unlock_gaming', 'data': {
+            'day': day, 'rating': today['rating'], 'done': today['done'], 'missed': today['missed'],
+            'open': result['openItems'][:10], 'workEnd': state['workEnd'], 'pauseInference': True,
+            'choices': state['choices'], 'stagedAt': now, 'stopAt': None}}
+        return json.dumps(result), event
+    result['gaming'] = 'A Start gaming card is now in front of the user. Nothing is unlocked until they accept it.'
+    event['title'] = 'Start gaming'
+    event['proposal'] = {'kind': 'start_gaming', 'data': {
+        'day': day, 'pauseInference': True, 'stagedAt': now, 'stopAt': None}}
     return json.dumps(result), event
 
 

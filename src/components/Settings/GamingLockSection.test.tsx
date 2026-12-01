@@ -7,7 +7,12 @@ import { GamingLockSection } from './GamingLockSection';
 
 vi.mock('../../hooks/api', () => ({
   api: {
-    gaming: { status: vi.fn(), updateSettings: vi.fn(), override: vi.fn() },
+    gaming: {
+      status: vi.fn(),
+      updateSettings: vi.fn(),
+      override: vi.fn(),
+      extend: vi.fn(),
+    },
   },
 }));
 
@@ -78,6 +83,40 @@ describe('GamingLockSection', () => {
       expect(screen.getByTestId('gaming-status').textContent).toBe(
         'Unlocked without the review'
       )
+    );
+  });
+
+  it('buys an hour for a listed to-do while a session runs', async () => {
+    const running: GamingStatus = {
+      ...locked,
+      locked: false,
+      method: 'review',
+      session: {
+        stopAt: '23:00',
+        playedMinutes: 110,
+        budgetMinutes: 120,
+        capMinutes: 300,
+        remainingMinutes: 10,
+        limitedBy: 'time',
+        over: false,
+        overReason: null,
+        canExtend: true,
+        extensions: 0,
+      },
+      choices: [{ kind: 'todo', id: 't1', title: 'Dishes' }],
+    };
+    vi.mocked(api.gaming.status).mockResolvedValue(running);
+    vi.mocked(api.gaming.extend).mockResolvedValue(running);
+    renderSection();
+    expect(await screen.findByText('10 m left · stop at 23:00')).toBeTruthy();
+    expect(screen.queryByText('Unlock without the review…')).toBeNull();
+    fireEvent.click(screen.getByText('Another hour for “Dishes”'));
+    await waitFor(() =>
+      expect(api.gaming.extend).toHaveBeenCalledWith({
+        kind: 'todo',
+        id: 't1',
+        title: 'Dishes',
+      })
     );
   });
 });

@@ -948,15 +948,39 @@ CREATE INDEX IF NOT EXISTS idx_day_excuses_day ON day_excuses(day);
 -- missed item in that day's review. `work_end` is when the calendar said work
 -- ended ("HH:MM"), kept beside `unlocked_at` so the morning review can show
 -- an unlock at two against a workday that ran to five.
+-- `start` is a day off's card: no review, just a stop time. `review` and
+-- `start` open a session (backend/gaming/session.py) that ends at `stop_at`
+-- ("HH:MM" inside the 4am day) or when `played_seconds` — time the enforcer
+-- saw a game running — reaches the budget, whichever comes first.
+-- `earned_by` is the to-do finished to unlock ({kind,id,title} JSON, or
+-- {"waived": true} when none was open).
 CREATE TABLE IF NOT EXISTS gaming_unlocks (
     id TEXT PRIMARY KEY,
     day TEXT NOT NULL UNIQUE,
-    method TEXT NOT NULL CHECK(method IN ('review','override')),
+    method TEXT NOT NULL CHECK(method IN ('review','override','start')),
     reason TEXT,
     rating_at_unlock INTEGER,
     work_end TEXT,
-    unlocked_at INTEGER NOT NULL
+    unlocked_at INTEGER NOT NULL,
+    stop_at TEXT,
+    played_seconds INTEGER NOT NULL DEFAULT 0,
+    last_played_at INTEGER,
+    earned_by TEXT
 );
+
+-- An hour of play bought on a 4am day by finishing a to-do from the list the
+-- warning offered (backend/gaming/session.py). `waived` when no to-do was
+-- open. One to-do buys one hour: the UNIQUE is what stops a double tap.
+CREATE TABLE IF NOT EXISTS gaming_extensions (
+    id TEXT PRIMARY KEY,
+    day TEXT NOT NULL,
+    source_kind TEXT NOT NULL CHECK(source_kind IN ('todo','chat_todo','waived')),
+    source_id TEXT NOT NULL,
+    title TEXT,
+    created_at INTEGER NOT NULL,
+    UNIQUE(day, source_kind, source_id)
+);
+CREATE INDEX IF NOT EXISTS idx_gaming_extensions_day ON gaming_extensions(day);
 
 -- One row per moment the coach considered a reminder (backend/coach/engine.py):
 -- planned for a slot, then sent, held back (the randomized no-send control, or

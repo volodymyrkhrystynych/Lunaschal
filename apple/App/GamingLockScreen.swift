@@ -1,10 +1,12 @@
 import SwiftUI
 import LunaschalCore
 
-/// Settings → Coach → Gaming lock: the switch, the weekdays, where today
-/// stands, and the override. The normal way to unlock is to tell the chat
-/// you're done with work; the override is deliberately a typed reason, and
-/// it shows up in tomorrow's review.
+/// Settings → Coach → Gaming lock: the switch, the workdays, where today
+/// stands — time left and the stop time once a session is open — an hour
+/// more for a finished to-do, and the override. The normal way to unlock is
+/// to tell the chat you're done with work (or, on a day off, that you want to
+/// play); the override is deliberately a typed reason, and it shows up in
+/// tomorrow's review.
 struct GamingLockScreen: View {
     @ObservedObject private var reminders = CoachReminders.shared
     @State private var status: GamingStatus?
@@ -20,11 +22,12 @@ struct GamingLockScreen: View {
         Form {
             if let status {
                 Section {
-                    Toggle("Lock games on workdays", isOn: Binding(
+                    Toggle("Gaming lock", isOn: Binding(
                         get: { status.settings.enabled },
                         set: { on in save(["enabled": on]) }))
                         .accessibilityIdentifier("gaming-lock-enabled")
                     if status.settings.enabled {
+                        Text("Workdays").font(.caption).foregroundStyle(.secondary)
                         HStack(spacing: 6) {
                             ForEach(0..<7, id: \.self) { day in
                                 let on = status.settings.days.contains(day)
@@ -36,14 +39,22 @@ struct GamingLockScreen: View {
                         }
                     }
                 } footer: {
-                    Text("On these days your server closes Steam, Battle.net, Lutris and Heroic until you tell the chat you're done with work. It goes over the day with you, then offers to unlock.")
+                    Text("Your server closes Steam, Battle.net, Lutris and Heroic until a session is open. On workdays you open one by telling the chat you're done with work, and finishing a to-do; on other days by asking to play. A session is two hours of play, then an hour per finished to-do — up to five hours on a workday, ten on a day off — and ends at the stop time you pick.")
                 }
                 Section("Today") {
                     Text(status.summary()).accessibilityIdentifier("gaming-lock-status")
                     if let failure, !overriding {
                         Text(failure).foregroundStyle(.red).accessibilityIdentifier("gaming-lock-failure")
                     }
-                    if status.locked {
+                    if let session = status.session, session.canExtend, !(status.choices ?? []).isEmpty {
+                        Text("Finish one of these, then buy an hour:").font(.caption).foregroundStyle(.secondary)
+                        ForEach(status.choices ?? []) { choice in
+                            Button("Another hour for “\(choice.title)”") { extend(choice) }
+                                .disabled(busy)
+                                .accessibilityIdentifier("gaming-extend")
+                        }
+                    }
+                    if status.locked && status.session == nil {
                         Button("Unlock without the review…") { overriding = true }
                             .foregroundStyle(.red)
                     }
@@ -108,6 +119,22 @@ struct GamingLockScreen: View {
             guard let api = reminders.api else { failure = "Sign in to change the gaming lock."; return }
             do {
                 status = try await api.updateGamingSettings(changes)
+            } catch {
+                failure = Self.describe(error)
+            }
+        }
+    }
+
+    /// An hour for a to-do finished in the to-do list; the server refuses
+    /// one that isn't done yet, in its own words.
+    private func extend(_ choice: GamingChoice) {
+        busy = true
+        failure = nil
+        Task {
+            defer { busy = false }
+            guard let api = reminders.api else { failure = "Sign in to change the gaming lock."; return }
+            do {
+                status = try await api.extendGaming(with: choice)
             } catch {
                 failure = Self.describe(error)
             }

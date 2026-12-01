@@ -255,6 +255,12 @@ public struct ChatProposal: Equatable, Identifiable {
 
     public var isPending: Bool { status == "pending" }
 
+    /// The to-dos a gaming card offers, one of which must be finished first.
+    public var gamingChoices: [GamingChoice] { GamingChoice.list(data["choices"]) }
+
+    /// Whether this is one of the three gaming cards.
+    public var isGamingCard: Bool { ["unlock_gaming", "start_gaming", "extend_gaming"].contains(kind) }
+
     /// One run on a `screenshot_titles` card, as the user will recognise it:
     /// when it was taken and how many shots. `screenshotRunLabel` in
     /// DelegateProposals.tsx, word for word.
@@ -277,6 +283,7 @@ public struct ChatProposal: Equatable, Identifiable {
                 "screenshot_titles": "Rename these screenshots?",
                 "habit": "Start a new habit?", "todo_review": "You keep skipping this",
                 "unlock_gaming": "Done with work — unlock games?",
+                "start_gaming": "Start gaming?", "extend_gaming": "Another hour?",
                 "habit_plan": "Make this the plan for “\(data["habitTitle"]?.string ?? "this habit")”?"][kind] ?? "Save this?"
     }
 
@@ -287,7 +294,8 @@ public struct ChatProposal: Equatable, Identifiable {
                 "writing_note_update": "Update Note", "writing_chapter_update": "Update Chapter",
                 "screenshot_titles": "Rename",
                 "habit_plan": "Use as cue", "habit": "Add habit", "todo_review": "Apply",
-                "unlock_gaming": "Unlock gaming"][kind] ?? "Save"
+                "unlock_gaming": "Unlock gaming", "start_gaming": "Start gaming",
+                "extend_gaming": "Another hour"][kind] ?? "Save"
     }
 
     /// The quiet button. Dismissing a "keep it or let it go?" card keeps the
@@ -324,10 +332,15 @@ public struct ChatProposal: Equatable, Identifiable {
             }
         case "habit": return "Added habit: \(data["title"]?.string ?? "")"
         case "habit_plan": return "Cue set for \(data["habitTitle"]?.string ?? "the habit"): \(data["cue"]?.string ?? "")"
-        case "unlock_gaming":
-            let rating = result["rating"]?.int ?? data["rating"]?.int
+        case "unlock_gaming", "start_gaming":
+            let rating = kind == "unlock_gaming" ? result["rating"]?.int ?? data["rating"]?.int : nil
+            let stop = result["stopAt"]?.string ?? data["stopAt"]?.string
             return "Games unlocked" + (rating.map { " · today \(String(repeating: "★", count: $0))" } ?? "")
+                + (stop.map { " · until \($0)" } ?? "")
                 + (result["pausedInference"]?.bool == true ? " · GPU freed" : "")
+        case "extend_gaming":
+            let budget = result["budgetMinutes"]?.int
+            return "Another hour" + (budget.map { " · \(GamingSession.duration($0)) today" } ?? "")
         case "flashcards":
             let count = result["count"]?.int ?? 0
             return "Queued \(count) card\(count == 1 ? "" : "s") for review in Learning"

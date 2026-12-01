@@ -1,18 +1,24 @@
-"""The gaming lock: on a workday, games stay closed until work is closed out.
+"""The gaming lock: games stay closed until a session is opened, and close
+again when it ends.
 
-Whether today is locked is **derived, never stored**: the lock is on, today's
-4am day falls on a lock weekday, and no `gaming_unlocks` row exists for it. So
-a new day locks itself at 4am with no job to run, and a server that was off
-all night is right on its first tick — the same reasoning as the Journal's
-filing flag.
+Whether games are locked is **derived, never stored**: the lock is on and
+today's 4am day either has no `gaming_unlocks` row or its session is over
+(`backend/gaming/session.py`). So a new day locks itself at 4am with no job to
+run, and a server that was off all night is right on its first tick — the same
+reasoning as the Journal's filing flag.
 
-There are two ways out, and the record says which. Telling the chat agent
-you're done with work (`end_workday` → the `unlock_gaming` card) unlocks with
-the day's provisional rating stamped on the row. The override unlocks without
-the review, takes a typed reason, and counts as a missed item in that day's
-review (`backend/coach/day_facts.py`). Nothing stops the override — a lock
-with no way out is a lock that gets switched off for good — it just costs
-something you can see the next morning.
+The weekdays in settings are **workdays**. On a workday the way out is telling
+the chat agent you're done with work (`end_workday` → the `unlock_gaming`
+card): it stamps the day's provisional rating, and also needs a stop time and
+one to-do finished from a list of five open ones. On any other day it is the
+`start_gaming` card, which needs only the stop time. Either opens a session
+with a play budget that more to-dos extend.
+
+The override unlocks without any of that, takes a typed reason, and counts as
+a missed item in that day's review (`backend/coach/day_facts.py`). Nothing
+stops the override — a lock with no way out is a lock that gets switched off
+for good — it just costs something you can see the next morning. It opens no
+session: an override is unlimited, until that turns out to be abused.
 """
 import json
 import time
@@ -20,14 +26,15 @@ from datetime import date
 
 from ulid import ULID
 
-from backend.day_boundary import day_key_for
+from backend.day_boundary import day_bounds, day_key_for
+from backend.gaming import session
 
 DEFAULT_DAYS = [0, 1, 2, 3, 4]  # Monday–Friday, date.weekday()
 # Matched against a process's name and its first argument's basename,
 # case-insensitively. Wine processes show as the Windows exe name.
 DEFAULT_PATTERNS = ['steam', 'steam.sh', 'steamwebhelper', 'Battle.net.exe', 'Battle.net Launcher.exe',
                     'Agent.exe', 'lutris', 'heroic', 'legendary']
-METHODS = ('review', 'override')
+METHODS = ('review', 'override', 'start')
 MIN_REASON = 10
 
 
@@ -84,14 +91,32 @@ def unlock_row(db, day: str) -> dict | None:
 
 
 def applies(db, day: str) -> bool:
-    """Whether `day` is one the lock covers at all."""
-    s = settings(db)
-    return s['enabled'] and date.fromisoformat(day).weekday() in s['days']
+    """Whether the lock covers `day`: every day, once it is switched on."""
+    return settings(db)['enabled']
+
+
+def workday(db, day: str) -> bool:
+    """Whether `day` is a workday, which is unlocked by the end-of-work
+    review rather than a plain start card."""
+    return date.fromisoformat(day).weekday() in settings(db)['days']
+
+
+def session_state(db, row: dict | None, now: int | None = None) -> dict | None:
+    if row is None:
+        return None
+    return session.state(db, row, workday(db, row['day']), _now(now))
 
 
 def locked(db, now: int | None = None) -> bool:
-    day = day_key_for(_now(now))
-    return applies(db, day) and unlock_row(db, day) is None
+    now = _now(now)
+    day = day_key_for(now)
+    if not applies(db, day):
+        return False
+    row = unlock_row(db, day)
+    if row is None:
+        return True
+    current = session_state(db, row, now)
+    return bool(current and current['over'])
 
 
 def work_end(db, day: str) -> str | None:
@@ -106,24 +131,50 @@ def work_end(db, day: str) -> str | None:
     return max(ends) if ends else None
 
 
+def _earned(row: dict | None) -> dict | None:
+    try:
+        value = json.loads(row.get('earned_by') or 'null') if row else None
+    except (TypeError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
 def status(db, now: int | None = None) -> dict:
     now = _now(now)
     day = day_key_for(now)
     row = unlock_row(db, day)
+    on = applies(db, day)
+    current = session_state(db, row, now) if on else None
+    is_locked = on and (row is None or bool(current and current['over']))
+    # What the next step costs: shown while locked (the unlock card's list)
+    # and while more time can be bought.
+    wants = on and ((row is None and workday(db, day)) or bool(current and current['canExtend']))
     return {
         'day': day,
-        'applies': applies(db, day),
-        'locked': applies(db, day) and row is None,
+        'applies': on,
+        'workday': workday(db, day),
+        'locked': is_locked,
         'unlockedAt': row['unlocked_at'] if row else None,
         'method': row['method'] if row else None,
         'reason': row['reason'] if row else None,
         'ratingAtUnlock': row['rating_at_unlock'] if row else None,
+        'earnedBy': _earned(row),
         'workEnd': work_end(db, day),
+        'session': current,
+        'choices': next_choices(db, day, row) if wants else [],
         'settings': settings(db),
     }
 
 
+def next_choices(db, day: str, row: dict | None = None) -> list[dict]:
+    """The five open to-dos on offer, less any that already bought something."""
+    used = session.spent(db, day, row)
+    return [c for c in session.choices(db, day, limit=session.CHOICES + len(used))
+            if (c['kind'], c['id']) not in used][:session.CHOICES]
+
+
 def unlock(db, day: str, method: str, *, reason: str | None = None, rating: int | None = None,
+           stop_at: str | None = None, earned_by: dict | None = None,
            now: int | None = None) -> dict:
     """Unlock `day`. Idempotent: a day already unlocked keeps its first row,
     so a review unlock after an override does not launder the override."""
@@ -137,27 +188,143 @@ def unlock(db, day: str, method: str, *, reason: str | None = None, rating: int 
     # OR IGNORE rather than check-then-insert: the card and the override can
     # land together (phone and web), and UNIQUE(day) keeps whichever came first.
     db.execute('INSERT OR IGNORE INTO gaming_unlocks'
-               ' (id, day, method, reason, rating_at_unlock, work_end, unlocked_at)'
-               ' VALUES (?,?,?,?,?,?,?)',
-               (str(ULID()), day, method, reason, rating, work_end(db, day), _now(now)))
+               ' (id, day, method, reason, rating_at_unlock, work_end, unlocked_at, stop_at, earned_by)'
+               ' VALUES (?,?,?,?,?,?,?,?,?)',
+               (str(ULID()), day, method, reason, rating, work_end(db, day), _now(now), stop_at,
+                json.dumps(earned_by) if earned_by else None))
     db.commit()
     return unlock_row(db, day)
 
 
-def lift(db, method: str, *, reason: str | None = None, now: int | None = None) -> dict:
+def lift(db, method: str, *, reason: str | None = None, stop_at: str | None = None,
+         earned_by: dict | None = None, now: int | None = None) -> dict:
     """Unlock today and bring today's review up to date with it.
 
     A review unlock stamps the rating the user was just shown; an override
     adds a missed item to the day (`day_facts.gather`), so the review is
     revised afterwards and any card already in the chat shows the new rating.
+    `review` is for workdays and `start` for every other day; both need a
+    stop time still ahead.
     """
     from backend.coach import review
     now = _now(now)
     day = day_key_for(now)
     if not applies(db, day):
-        raise ValueError('Games are not locked today')
+        raise ValueError('The gaming lock is off')
+    if method == 'review' and not workday(db, day):
+        raise ValueError('Today is not a workday — start a session instead')
+    if method == 'start' and workday(db, day):
+        raise ValueError('Today is a workday — close out work first')
+    if method in ('review', 'start'):
+        stop_at = session.parse_stop(stop_at)
+        if session.stop_moment(day, stop_at) <= now:
+            raise ValueError('Pick a stop time later than now')
     rating = review.draft(day, now)['rating'] if method == 'review' else None
-    row = unlock(db, day, method, reason=reason, rating=rating, now=now)
+    row = unlock(db, day, method, reason=reason, rating=rating, stop_at=stop_at,
+                 earned_by=earned_by, now=now)
     if row['method'] == 'override':
         review.revise(day, now)
     return status(db, now)
+
+
+def extend(db, earned_by: dict, now: int | None = None) -> dict:
+    """Buy an hour with a finished to-do (or `{"waived": true}` when none was
+    open). Refused when there is no session to extend, the cap is reached, or
+    the stop time is what ends it."""
+    now = _now(now)
+    day = day_key_for(now)
+    row = unlock_row(db, day)
+    if row is None:
+        raise ValueError('Games are not unlocked today')
+    current = session_state(db, row, now)
+    if current is None:
+        raise ValueError('An override has no time limit to extend')
+    if not current['canExtend']:
+        if current['budgetMinutes'] >= current['capMinutes']:
+            raise ValueError(f"That's the {current['capMinutes'] // 60} hours for today")
+        raise ValueError(f"Your stop time ({current['stopAt']}) comes first")
+    if earned_by.get('waived'):
+        kind, ref, title = 'waived', str(ULID()), None
+    else:
+        kind, ref, title = earned_by['kind'], earned_by['id'], earned_by.get('title')
+        if (kind, ref) in session.spent(db, day, row):
+            raise ValueError('That to-do already bought time today')
+    db.execute('INSERT OR IGNORE INTO gaming_extensions (id, day, source_kind, source_id, title, created_at)'
+               ' VALUES (?,?,?,?,?,?)', (str(ULID()), day, kind, ref, title, now))
+    db.commit()
+    return status(db, now)
+
+
+def extend_with(db, choice: dict | None, now: int | None = None) -> dict:
+    """`extend`, for a to-do named directly rather than offered on a card:
+    it must have been finished since the session last grew (the unlock or
+    the newest hour bought), so one finished before then cannot be saved up."""
+    now = _now(now)
+    day = day_key_for(now)
+    row = unlock_row(db, day)
+    if row is None:
+        raise ValueError('Games are not unlocked today')
+    if choice is None:
+        if next_choices(db, day, row):
+            raise ValueError('Finish one of the open to-dos first')
+        return extend(db, {'waived': True}, now)
+    bought = session.extensions(db, day)
+    since = max([row['unlocked_at']] + [e['created_at'] for e in bought])
+    if not session.completed_since(db, choice, since):
+        raise ValueError('That to-do has not been finished since your last hour')
+    table = 'todos' if choice['kind'] == 'todo' else 'chat_todos'
+    found = db.execute(f'SELECT title FROM {table} WHERE id=?', (choice['id'],)).fetchone()
+    return extend(db, {**choice, 'title': found['title'] if found else None}, now)
+
+
+def record_play(db, day: str, now: int, interval: int) -> None:
+    """Add the time since the last tick that saw a game running. Capped at
+    two ticks, so a gap (games closed, server down) is never counted."""
+    row = unlock_row(db, day)
+    if row is None:
+        return
+    last = row.get('last_played_at')
+    delta = min(max(0, now - last), 2 * interval) if last else 0
+    db.execute('UPDATE gaming_unlocks SET played_seconds = played_seconds + ?, last_played_at=? WHERE day=?',
+               (delta, now, day))
+    db.commit()
+
+
+def earned_for(db, day: str, data: dict, now: int) -> dict:
+    """What a card's to-do requirement was met with: the first offered to-do
+    finished since the card was staged, or a waiver when it offered none and
+    none is open now. ValueError names what is still to do."""
+    offered = [c for c in (data.get('choices') or [])
+               if isinstance(c, dict) and c.get('kind') in ('todo', 'chat_todo') and isinstance(c.get('id'), str)]
+    start = day_bounds(day)[0]
+    staged = data.get('stagedAt')
+    # A phone may send the number back as a float; anything else counts from the day's start.
+    since = (min(max(int(staged), start), now)
+             if isinstance(staged, (int, float)) and not isinstance(staged, bool) else start)
+    if not offered:
+        if next_choices(db, day, unlock_row(db, day)):
+            raise ValueError('There are open to-dos now — ask me again for a fresh card')
+        return {'waived': True}
+    hit = session.first_completed(db, offered, since)
+    if hit is None:
+        titles = ', '.join(str(c.get('title') or '') for c in offered)
+        raise ValueError(f'Finish one of these first: {titles}')
+    return hit
+
+
+def accept_card(db, kind: str, data: dict, now: int | None = None) -> dict:
+    """Accept one of the three gaming cards. Model-free, since the GPU is
+    about to be handed to a game. A card left over from yesterday cannot act
+    on today."""
+    now = _now(now)
+    day = day_key_for(now)
+    if data.get('day') != day:
+        raise ValueError('this card was for another day — ask me again')
+    if kind == 'unlock_gaming':
+        stop_at = session.parse_stop(data.get('stopAt'))
+        return lift(db, 'review', stop_at=stop_at, earned_by=earned_for(db, day, data, now), now=now)
+    if kind == 'start_gaming':
+        return lift(db, 'start', stop_at=data.get('stopAt'), now=now)
+    if kind == 'extend_gaming':
+        return extend(db, earned_for(db, day, data, now), now)
+    raise ValueError(f'Unknown gaming card {kind!r}')
