@@ -484,6 +484,20 @@ push` are in `tools/push-fixtures/`.
   pass; one the server turns down is said on the screen. The last feed loaded
   is kept, so it still reads offline. Passed in simulator offline (iPhone deck
   and iPad list); not yet run against a server or verified on device.
+- Jobs → Profile edits the master profile every tailored resume is built
+  from: contact and links, the standard answers forms ask for, roles and their
+  accomplishments (add, reword, reorder, delete), skills, education and saved
+  answers. Feed preferences stay on the web. Edits go straight to the server,
+  with no outbox — the desktop edits the same document, and a replayed phone
+  edit would undo it — and each is followed by a fresh read; the last copy is
+  kept for reading offline. The feed shows how old the profile is once it
+  passes 30 days, and a local notification (`ProfileReminder` in Core, asked
+  for the first time Jobs opens) fires the morning 30 days after the last edit
+  and weekly after that, rescheduled on every read including a full sync's, and
+  never while the job search is paused. Its tap opens the profile as a sheet
+  through `lunaschal://job-profile`. Passed in simulator offline from the
+  fixture; editing against a server and the notification itself are not yet
+  verified on device.
 - More → Writing (its own tab on iPad) is the desktop Writing tab's chapters,
   notes and discussions, over `/api/writing` and the Chat tab's routes. Whole
   books are kept on the phone by `WritingStore`, one file per document, and
@@ -924,7 +938,7 @@ publicly to make CI work: simulator capture tests never contact it.
   compiled into the app, the Watch and the complications): a briefcase for
   work, a cup for leisure, and for mix a briefcase filled half in each colour on
   a half-and-half disc. The state lasts until the next switch; whichever switch
-  was *made* last wins, wherever it was made, because the Watch's queue can
+  was _made_ last wins, wherever it was made, because the Watch's queue can
   deliver an older one late. The Capture menu, and its state surviving a
   relaunch with no server, passed in the iPhone simulator; the grid builds in
   the watchOS simulator; the Watch-to-phone transfer needs paired devices.

@@ -56,9 +56,13 @@ def job(client):
 
 
 def stub_model(monkeypatch, payload):
-    from backend.jobs import tailor
+    from backend.jobs import draft_review, tailor
     monkeypatch.setattr(tailor, 'is_ai_configured', lambda: True)
     monkeypatch.setattr(tailor, 'chat_json', lambda *a, **k: payload)
+    # The reviewer pass is a second model call with its own imports; these
+    # tests are about what tailoring alone lets through, so it keeps the draft.
+    # (It has its own tests in test_jobs_draft_review.py.)
+    monkeypatch.setattr(draft_review, 'is_ai_configured', lambda: False)
 
 
 # --- profile --------------------------------------------------------------

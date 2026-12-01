@@ -2368,6 +2368,11 @@ CREATE TABLE IF NOT EXISTS job_profile (
     -- How old a posting may be, in days. Nullable for the same reason as the
     -- radius: NULL is "no limit", which is not the same as 0 days.
     max_posting_age_days INTEGER,
+    -- When the resume half of the profile (contact, standard answers, roles,
+    -- bullets, skills, education, saved answers) last changed — what the
+    -- phone's monthly reminder counts from. Not `updated_at`, which a
+    -- feed-preference edit moves and a bullet edit does not. NULL = never.
+    edited_at INTEGER,
     soft_preferences TEXT NOT NULL DEFAULT '',
     company_blacklist TEXT,
     created_at INTEGER NOT NULL,

@@ -28,6 +28,22 @@ even when a refetch of `/feed` overtakes its write and hands the posting back.
 
 ## Getting a profile in the first place
 
+**`job_profile.edited_at` is when the resume half last changed**, and the
+phone's monthly "update your profile" reminder counts from it
+(`apple/LunaschalCore/.../JobProfile.swift`'s `ProfileReminder`: the morning
+30 days after the edit, then weekly, none while `jobs_paused`). Every write
+that can change a resume goes through `_mark_profile_edited` in the route
+file — the contact block, all five child tables (deletes included, which leave
+no row whose `updated_at` could be read), and an import that added something.
+A reorder (a PATCH carrying only `ord`) does not, since no content changed;
+nor does a feed-preference edit, deliberately: tightening the commute radius
+says nothing about whether the experience listed is current, and it must not
+silence the reminder. `updated_at` could not serve, since it moves for exactly
+those preference edits and never for a bullet. The column is `edited_at`
+rather than `content_updated_at` because the client wants it as an ISO string,
+which means a name in `TIMESTAMP_COLS` — and adding `content_updated_at` there
+would also convert `papers.content_updated_at`, which is read as an int.
+
 `resume_import.py` reads an existing `.docx` (or pasted text) into the profile,
 because the profile is the root of everything here and typing it was the only
 way to create one. Nothing works before it exists: `tailor.py` has no bullets
@@ -555,7 +571,7 @@ touches only `resume_versions` and `applications`, and a test pins that.
 | file               | role                                                                     |
 | ------------------ | ------------------------------------------------------------------------ |
 | `linkage.py`       | pure scoring + status advance. No DB, no network, no model               |
-| `keywords.py`      | pure JD↔profile keyword gap — also the feed's match score                |
+| `keywords.py`      | pure JD↔profile keyword gap — also the feed's match score               |
 | `distance.py`      | pure: km from the commute anchor. Declines rather than guesses           |
 | `retention.py`     | pure date policy + the purge executor                                    |
 | `archive.py`       | week-old expiry, dismissal stamps, the Archive listing and its search    |

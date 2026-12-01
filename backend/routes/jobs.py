@@ -39,6 +39,17 @@ def _now() -> int:
     return int(time.time())
 
 
+def _mark_profile_edited(db, now: int) -> None:
+    """Record that the resume half of the profile changed.
+
+    Every content write goes through here — contact block, the five child
+    tables, import (a reorder alone does not) — because `job_profile.edited_at` is what the phone's
+    monthly reminder counts from, and a write that skipped it would leave the
+    reminder nagging about a profile that was just updated. The caller commits.
+    """
+    db.execute('UPDATE job_profile SET edited_at=? WHERE id=1', (now,))
+
+
 def _body() -> dict:
     return request.get_json(silent=True) or {}
 
@@ -118,6 +129,10 @@ def update_profile():
         'softSalaryFloor', 'softPreferences', 'companyBlacklist',
         'maxDistanceKm', 'maxPostingAgeDays',
     }
+    # A feed-preference edit is not a resume edit: tightening the commute
+    # radius says nothing about whether the experience listed is current.
+    if (set(field_map) - preference_keys | {'links'}).intersection(body):
+        _mark_profile_edited(db, updates['updated_at'])
     if preference_keys.intersection(body):
         # A hard gate or annotation changed, so cached verdicts no longer
         # describe the current profile. Applications and dismissed rows have
@@ -183,6 +198,7 @@ def commit_profile_import():
     db = get_db()
     now = _now()
     created = {'roles': 0, 'bullets': 0, 'skills': 0, 'education': 0}
+    contact_changed = False
 
     contact = body.get('contact') or {}
     if isinstance(contact, dict) and any(contact.values()):
@@ -198,6 +214,7 @@ def commit_profile_import():
                 updates[snake] = value
         if len(updates) > 1:
             build_update(db, 'job_profile', updates, 'id=1')
+            contact_changed = True
 
     role_ord = db.execute(
         'SELECT COALESCE(MAX(ord), -1) AS m FROM profile_roles'
@@ -274,6 +291,8 @@ def commit_profile_import():
         )
         created['education'] += 1
 
+    if contact_changed or any(created.values()):
+        _mark_profile_edited(db, now)
     db.commit()
     return jsonify({'created': created, 'profile': profile_mod.load_profile(db)}), 201
 
@@ -328,6 +347,7 @@ def create_profile_child(kind):
             f'INSERT INTO {table} ({", ".join(columns)}) VALUES ({placeholders})',
             tuple(columns.values()),
         )
+        _mark_profile_edited(db, now)
         db.commit()
     except Exception as e:
         return jsonify({'error': str(e)}), 400
@@ -351,9 +371,18 @@ def update_profile_child(kind, item_id):
 
     db = get_db()
     cursor = build_update(db, table, updates, 'id=?', (item_id,))
-    db.commit()
     if cursor.rowcount == 0:
+        # The UPDATE opened a transaction even though it matched nothing.
+        # Commit, as this route always did, rather than leave it open: not a
+        # rollback, because the connection's transaction is shared between
+        # threads and a rollback could discard another thread's writes.
+        db.commit()
         return jsonify({'error': 'Not found'}), 404
+    # Dragging rows into a new order changes no content, so it must not tell
+    # the monthly reminder the profile is up to date.
+    if set(body) - {'ord'}:
+        _mark_profile_edited(db, updates['updated_at'])
+    db.commit()
     return jsonify({'success': True})
 
 
@@ -365,9 +394,11 @@ def delete_profile_child(kind, item_id):
     table, _ = entry
     db = get_db()
     cursor = db.execute(f'DELETE FROM {table} WHERE id=?', (item_id,))
-    db.commit()
     if cursor.rowcount == 0:
+        db.commit()  # close the no-op transaction; see update_profile_child
         return jsonify({'error': 'Not found'}), 404
+    _mark_profile_edited(db, _now())
+    db.commit()
     return jsonify({'success': True})
 
 

@@ -75,6 +75,24 @@ enum JobsFixture {
                                   FeedJob.Flag(kind: "stack_mismatch", detail: "Flutter rather than native")],
                     distanceKm: 58, distancePrecision: "city", workLocation: "onsite"),
         ])
+        // A profile last edited 40 days ago, so the feed shows the stale
+        // banner and the profile screen has a role to open.
+        var contact = JobProfile.Contact()
+        contact.fullName = "Jordan Rivera"
+        contact.email = "jordan@example.com"
+        contact.noticePeriod = "2 weeks"
+        // Forty calendar days, not 40 × 86,400 seconds: across a daylight-saving
+        // change late in the evening the latter lands on the day after, and the
+        // screen correctly says 39.
+        contact.editedAt = iso.string(from: Calendar.current.date(byAdding: .day, value: -40, to: Date())!)
+        try JobStore(root: folder).saveProfile(JobProfile(
+            contact: contact,
+            roles: [JobProfile.Role(id: "01K7ZZZZZZZZZZZZZZZZZZZZR1", company: "Acme", title: "Senior Engineer",
+                                    startLabel: "2021", endLabel: "Present", bullets: [
+                JobProfile.Bullet(id: "01K7ZZZZZZZZZZZZZZZZZZZZB1", roleId: "01K7ZZZZZZZZZZZZZZZZZZZZR1",
+                                  text: "Rebuilt the billing pipeline in Python.", ord: 0),
+            ])],
+            skills: [JobProfile.Skill(id: "01K7ZZZZZZZZZZZZZZZZZZZZS1", name: "Swift")]))
     }
 }
 #endif

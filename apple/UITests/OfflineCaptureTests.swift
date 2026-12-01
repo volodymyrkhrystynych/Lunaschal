@@ -1376,6 +1376,31 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertTrue(app.segmentedControls["jobs-sort"].exists)
     }
 
+    // The fixture's profile was last edited 40 days ago: the feed says so, and
+    // the profile opens from the cached copy with no server, down to a role's
+    // accomplishments.
+    func testJobProfileOpensFromTheFeedAndShowsItsAge() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-jobsFeedFixture")
+        app.launch()
+        openMore(app, "Jobs")
+        let stale = app.buttons["job-profile-stale"]
+        XCTAssertTrue(stale.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Your profile is 40 days old. Add what you've done since."].exists)
+
+        app.buttons["jobs-profile"].tap()
+        XCTAssertTrue(app.staticTexts["Last updated 40 days ago"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["Full name"].exists)
+        XCTAssertEqual(app.textFields["Full name"].value as? String, "Jordan Rivera")
+
+        let role = app.buttons["job-profile-role"].firstMatch
+        for _ in 0..<4 where !role.isHittable { app.swipeUp() }
+        XCTAssertTrue(role.waitForExistence(timeout: 5))
+        role.tap()
+        XCTAssertTrue(app.textViews["job-profile-bullet"].waitForExistence(timeout: 5)
+                      || app.textFields["job-profile-bullet"].waitForExistence(timeout: 1))
+    }
+
     // The fixture's one project: a pinned character note, and a discussion
     // whose reply staged an addition to that note. With no server nothing is
     // fetched; this checks the screens and the card render from a reply.

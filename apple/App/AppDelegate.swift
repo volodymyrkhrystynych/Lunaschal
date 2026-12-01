@@ -113,10 +113,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, ObservableObject, UNUs
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse) async {
-        if let id = CodePushPayload.taskID(from: response.notification.request.content.userInfo) {
+        let userInfo = response.notification.request.content.userInfo
+        if let id = CodePushPayload.taskID(from: userInfo) {
             await MainActor.run { PushRouter.shared.openTaskID = id }
         } else if let route = EmailRoute(userInfo: response.notification.request.content.userInfo) {
             await MainActor.run { PushRouter.shared.emailRoute = route }
+        } else if JobProfileReminders.isReminder(userInfo) {
+            // A flag rather than opening our own URL: on a cold launch this
+            // runs before the main view's onOpenURL exists, and the URL is lost.
+            guard response.actionIdentifier != UNNotificationDismissActionIdentifier else { return }
+            await MainActor.run { PushRouter.shared.showJobProfile = true }
         } else {
             await CoachReminders.shared.handle(response)
         }

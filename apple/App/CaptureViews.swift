@@ -161,7 +161,11 @@ struct CaptureRoot: View {
             else if let route = EmailRoute(url: url) { push.emailRoute = route }
             else if url.scheme == "lunaschal" && url.host == "chat" { tab = .chat }
             else if url.scheme == "lunaschal" && url.host == "daily" { tab = .capture; capturePage = .daily }
+            // The monthly job-profile reminder: the profile over whatever
+            // was open, since Jobs sits inside More on a phone.
+            else if url.scheme == "lunaschal" && url.host == "job-profile" { push.showJobProfile = true }
         }
+        .sheet(isPresented: $push.showJobProfile) { JobProfileSheet(capture: model) }
         .alert("Lunaschal", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
             Button("OK") { model.message = nil }
         } message: { Text(model.message ?? "") }

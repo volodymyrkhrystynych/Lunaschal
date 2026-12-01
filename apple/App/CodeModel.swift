@@ -12,6 +12,9 @@ final class PushRouter: ObservableObject {
     @Published var openTaskID: String?
     /// Where a tapped email notification or link leads, until it is shown.
     @Published var emailRoute: EmailRoute?
+    /// The monthly job-profile reminder was tapped; the profile opens as a
+    /// sheet once the main view is there to show it.
+    @Published var showJobProfile = false
     /// Hex APNs token, once iOS has handed one over.
     @Published var deviceToken: String?
 }
