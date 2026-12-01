@@ -950,24 +950,26 @@ def _accept_habit_plan(db, data: dict, ctx: dict) -> dict:
     return {'id': task_id}
 
 
-def _accept_unlock_gaming(db, data: dict, ctx: dict) -> dict:
-    """The end-of-work card: lift today's gaming lock, and free the GPU in the
-    same tap when the user left that ticked. Model-free, since the GPU is
-    about to be handed to a game. A card left over from yesterday cannot
-    unlock today."""
-    from backend.day_boundary import day_key_for
-    from backend.gaming import lock
-    if data.get('day') != day_key_for():
-        raise _AcceptRejected('this card was for another day — tell me again that you are done')
-    try:
-        state = lock.lift(db, 'review')
-    except ValueError as e:
-        raise _AcceptRejected(str(e)) from e
-    paused = False
-    if data.get('pauseInference') is True:
-        from backend.routes.settings import pause_inference_now
-        paused = bool(pause_inference_now().get('paused'))
-    return {'day': state['day'], 'rating': state['ratingAtUnlock'], 'pausedInference': paused}
+def _accept_gaming(kind: str):
+    """The three gaming cards (backend/gaming/lock.py's accept_card): unlock
+    after work, start on a day off, an hour more. The first two can free the
+    GPU in the same tap when the user left that ticked. Model-free, since the
+    GPU is about to be handed to a game."""
+    def accept(db, data: dict, ctx: dict) -> dict:
+        from backend.gaming import lock
+        try:
+            state = lock.accept_card(db, kind, data)
+        except ValueError as e:
+            raise _AcceptRejected(str(e)) from e
+        paused = False
+        if kind != 'extend_gaming' and data.get('pauseInference') is True:
+            from backend.routes.settings import pause_inference_now
+            paused = bool(pause_inference_now().get('paused'))
+        current = state.get('session') or {}
+        return {'day': state['day'], 'rating': state['ratingAtUnlock'], 'pausedInference': paused,
+                'stopAt': current.get('stopAt'), 'budgetMinutes': current.get('budgetMinutes'),
+                'earnedBy': state.get('earnedBy')}
+    return accept
 
 
 def _accept_habit(db, data: dict, ctx: dict) -> dict:
@@ -1333,7 +1335,9 @@ _ACCEPT_HANDLERS = {
     'todo_review': _accept_todo_review,
     'habit_plan': _accept_habit_plan,
     'habit': _accept_habit,
-    'unlock_gaming': _accept_unlock_gaming,
+    'unlock_gaming': _accept_gaming('unlock_gaming'),
+    'start_gaming': _accept_gaming('start_gaming'),
+    'extend_gaming': _accept_gaming('extend_gaming'),
 }
 
 

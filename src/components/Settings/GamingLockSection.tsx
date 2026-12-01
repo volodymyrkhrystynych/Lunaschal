@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, type GamingStatus } from '../../hooks/api';
+import { api, type GamingChoice, type GamingStatus } from '../../hooks/api';
 import {
   WEEKDAY_LABELS,
   acceptableReason,
@@ -8,10 +8,12 @@ import {
   toggleDay,
 } from '@/lib/gamingLock';
 
-/** The gaming lock (backend/gaming/): on the chosen weekdays the server keeps
- *  game launchers closed until the user tells the chat they're done with
- *  work. The override is here, behind a typed reason, and it shows up as a
- *  missed item in the day's review. */
+/** The gaming lock (backend/gaming/): the server keeps game launchers closed
+ *  until a session is open — on a workday by telling the chat you're done
+ *  with work, on any other day by asking to play — and closes them again at
+ *  the stop time or when the play budget runs out. An hour more is bought
+ *  here or in the chat with a finished to-do. The override is here too,
+ *  behind a typed reason, and it shows up as a missed item in the review. */
 export function GamingLockSection() {
   const queryClient = useQueryClient();
   const { data: status } = useQuery({
@@ -37,6 +39,11 @@ export function GamingLockSection() {
     },
   });
 
+  const extend = useMutation({
+    mutationFn: (choice: GamingChoice) => api.gaming.extend(choice),
+    onSuccess: store,
+  });
+
   if (!status) return <p className="text-sm">Loading…</p>;
   const { settings } = status;
 
@@ -48,13 +55,13 @@ export function GamingLockSection() {
           checked={settings.enabled}
           onChange={e => save.mutate({ enabled: e.target.checked })}
         />
-        Lock games on workdays
+        Gaming lock
       </label>
       {settings.enabled && (
         <div
           className="flex flex-wrap gap-1.5"
           role="group"
-          aria-label="Lock days"
+          aria-label="Workdays"
         >
           {WEEKDAY_LABELS.map((label, day) => {
             const on = settings.days.includes(day);
@@ -79,12 +86,37 @@ export function GamingLockSection() {
         </div>
       )}
       <p className="text-xs text-[var(--color-text-muted)]">
-        On these days the server closes Steam, Battle.net, Lutris and Heroic
-        until you tell the chat you're done with work. It goes over the day with
-        you, then offers to unlock.
+        The server closes Steam, Battle.net, Lutris and Heroic until a session
+        is open. On workdays (above) you open one by telling the chat you're
+        done with work and finishing a to-do; on other days by asking to play. A
+        session is two hours of play, then an hour per finished to-do — up to
+        five hours on a workday, ten on a day off — and ends at the stop time
+        you pick.
       </p>
       <p data-testid="gaming-status">{gamingSummary(status)}</p>
+      {status.session?.canExtend && !!status.choices?.length && (
+        <div className="space-y-1">
+          <p className="text-xs text-[var(--color-text-muted)]">
+            Finish one of these, then buy an hour:
+          </p>
+          {status.choices.map(choice => (
+            <button
+              key={choice.id}
+              type="button"
+              disabled={extend.isPending}
+              onClick={() => extend.mutate(choice)}
+              className="block text-left text-xs underline disabled:opacity-50"
+            >
+              Another hour for “{choice.title}”
+            </button>
+          ))}
+          {extend.error && (
+            <p className="text-xs text-red-400">{extend.error.message}</p>
+          )}
+        </div>
+      )}
       {status.locked &&
+        !status.session &&
         (overriding ? (
           <div className="space-y-2">
             <textarea

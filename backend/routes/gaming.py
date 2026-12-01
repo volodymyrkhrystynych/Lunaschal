@@ -1,4 +1,5 @@
-"""The gaming lock's REST surface: its state, its settings, and the override.
+"""The gaming lock's REST surface: its state, its settings, the override,
+and buying an hour more from the Gaming lock screen.
 
 The normal way to unlock is the chat — `end_workday` stages an `unlock_gaming`
 card and accepting it lifts the lock (backend/routes/chat.py). The override
@@ -45,3 +46,17 @@ def override():
         from backend.routes.settings import pause_inference_now
         pause_inference_now()
     return jsonify(state)
+
+
+@bp.post('/extend')
+def extend():
+    """An hour more for a to-do finished since the session last grew — the
+    same trade the chat's Another hour card makes. With no `id`, the hour is
+    free only when no to-do is open."""
+    body = request.get_json(silent=True) or {}
+    choice = None
+    if body.get('id') is not None:
+        if body.get('kind') not in ('todo', 'chat_todo') or not isinstance(body.get('id'), str):
+            raise ValueError("kind must be 'todo' or 'chat_todo', with an id")
+        choice = {'kind': body['kind'], 'id': body['id']}
+    return jsonify(lock.extend_with(get_db(), choice))

@@ -327,6 +327,7 @@ def init_db() -> None:
     _ensure_goal_horizons(db)
     _ensure_coach_columns(db)
     _ensure_gaming_lock_settings(db)
+    _ensure_gaming_session(db)
     _ensure_push_device_columns(db)
     _ensure_research_settings(db)
     _ensure_timeout_settings(db)
@@ -2427,6 +2428,40 @@ def _ensure_gaming_lock_settings(db: sqlite3.Connection) -> None:
     ):
         if name not in cols:
             db.execute(f'ALTER TABLE settings ADD COLUMN {name} {definition}')
+    db.commit()
+
+
+def _ensure_gaming_session(db: sqlite3.Connection) -> None:
+    """The gaming session's columns on `gaming_unlocks`, and the `start`
+    method beside `review` and `override`. Widening a CHECK means rebuilding
+    the table, so that runs only while the stored DDL still lacks 'start'."""
+    sql = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='gaming_unlocks'").fetchone()
+    if sql is None:
+        return
+    if "'start'" not in sql[0]:
+        schema = (Path(__file__).parent / 'schema.sql').read_text()
+        ddl = re.search(r'CREATE TABLE IF NOT EXISTS gaming_unlocks \(.*?\n\);', schema, re.S).group(0)
+        db.commit()
+        try:
+            db.execute('BEGIN')
+            db.execute(ddl.replace('IF NOT EXISTS gaming_unlocks (', 'gaming_unlocks_new (', 1))
+            db.execute('INSERT INTO gaming_unlocks_new (id,day,method,reason,rating_at_unlock,work_end,unlocked_at)'
+                       ' SELECT id,day,method,reason,rating_at_unlock,work_end,unlocked_at FROM gaming_unlocks')
+            db.execute('DROP TABLE gaming_unlocks')
+            db.execute('ALTER TABLE gaming_unlocks_new RENAME TO gaming_unlocks')
+            db.execute('COMMIT')
+        except Exception:
+            db.execute('ROLLBACK')
+            raise
+    cols = {r[1] for r in db.execute('PRAGMA table_info(gaming_unlocks)')}
+    for name, definition in (
+        ('stop_at', 'TEXT'),
+        ('played_seconds', 'INTEGER NOT NULL DEFAULT 0'),
+        ('last_played_at', 'INTEGER'),
+        ('earned_by', 'TEXT'),
+    ):
+        if name not in cols:
+            db.execute(f'ALTER TABLE gaming_unlocks ADD COLUMN {name} {definition}')
     db.commit()
 
 

@@ -360,6 +360,20 @@ final class ChatModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         } catch { return error.localizedDescription }
     }
 
+    /// Tick off a to-do a gaming card offers: a Todos-list item or a bar item.
+    func finish(_ choice: GamingChoice) async -> String? {
+        guard let api = capture.chatAPI() else { return "Connect to your server to tick this off." }
+        do {
+            if choice.kind == "chat_todo" {
+                try await api.updateChatTodo(choice.id, done: true)
+            } else {
+                try await api.setTodo(choice.id, done: true)
+            }
+            await refreshTodos()
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
     // MARK: "Flashcard this"
 
     func draftCards(from note: String) async {

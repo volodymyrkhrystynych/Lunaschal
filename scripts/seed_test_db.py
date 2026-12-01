@@ -3110,11 +3110,17 @@ def seed_coach(db):
                (ts(0), 'A good day: reading and water both done, and the weigh-in was fairly skipped '
                 'while travelling. Try stretching right after brushing your teeth tonight.', today_key(1)))
     review.draft(today_key())
-    # The gaming lock, switched on for weekdays, and yesterday lifted through
-    # the end-of-work review — so Settings shows the lock and the record.
+    # The gaming lock, switched on with weekday workdays, and yesterday lifted
+    # through the end-of-work review: a to-do finished to unlock, a stop time,
+    # and one hour bought on top of the free two, nearly all of it played.
     db.execute("UPDATE settings SET gaming_lock_enabled=1, gaming_lock_days='[0,1,2,3,4]' WHERE id=1")
-    db.execute("INSERT INTO gaming_unlocks (id,day,method,reason,rating_at_unlock,work_end,unlocked_at) "
-               "VALUES (?,?,'review',NULL,4,'17:00',?)", (new_id(), today_key(1), ts(1)))
+    db.execute("INSERT INTO gaming_unlocks (id,day,method,reason,rating_at_unlock,work_end,unlocked_at,"
+               "stop_at,played_seconds,last_played_at,earned_by) "
+               "VALUES (?,?,'review',NULL,4,'17:00',?,'23:00',?,?,?)",
+               (new_id(), today_key(1), ts(1), 170 * 60, ts(1),
+                json.dumps({'kind': 'todo', 'id': new_id(), 'title': 'Take out the recycling'})))
+    db.execute("INSERT INTO gaming_extensions (id,day,source_kind,source_id,title,created_at) "
+               "VALUES (?,?,'todo',?,'Reply to the landlord',?)", (new_id(), today_key(1), new_id(), ts(1)))
     db.commit()
     # Three weeks of reminder decisions — sent in each framing, held back as
     # the control, skipped once logged — so Settings → Coach has stats to show.

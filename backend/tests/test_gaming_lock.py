@@ -18,6 +18,9 @@ from backend.gaming import enforcer, lock, processes
 NOW = int(datetime(2026, 11, 11, 18).timestamp())
 DAY = '2026-11-11'
 ALL_DAYS = [0, 1, 2, 3, 4, 5, 6]
+# The last minute of any 4am day: a stop time still ahead whenever a test
+# runs on the real clock.
+STOP = '03:59'
 
 
 def enable(days=None):
@@ -60,11 +63,26 @@ def test_locked_on_a_lock_weekday_until_unlocked_and_relocks_at_4am():
     assert lock.locked(db, int(datetime(2026, 11, 12, 4, 30).timestamp())) is True
 
 
-def test_weekend_is_not_locked_with_default_days():
+def test_a_day_off_is_locked_until_a_session_starts():
+    db = get_db()
     enable()
     saturday = int(datetime(2026, 11, 14, 18).timestamp())
-    assert lock.locked(get_db(), saturday) is False
-    assert lock.status(get_db(), saturday)['applies'] is False
+    assert lock.locked(db, saturday) is True
+    state = lock.status(db, saturday)
+    assert state['applies'] is True and state['workday'] is False
+    with pytest.raises(ValueError):
+        lock.lift(db, 'review', stop_at='23:00', now=saturday)
+    state = lock.lift(db, 'start', stop_at='23:00', now=saturday)
+    assert state['locked'] is False and state['method'] == 'start'
+    assert state['session']['budgetMinutes'] == 120 and state['session']['capMinutes'] == 600
+
+
+def test_a_workday_takes_the_review_not_a_start_card():
+    db = get_db()
+    enable()
+    with pytest.raises(ValueError):
+        lock.lift(db, 'start', stop_at='23:00', now=NOW)
+    assert lock.lift(db, 'review', stop_at='23:00', now=NOW)['session']['capMinutes'] == 300
 
 
 def test_settings_validation():
@@ -110,7 +128,7 @@ def test_override_is_a_missed_item_and_a_review_unlock_is_nothing():
     tick_habit(habit('Stretch'))
     before = review.draft(DAY, NOW)
     assert before['rating'] == 5
-    lock.lift(db, 'review', now=NOW)
+    lock.lift(db, 'review', stop_at='23:00', now=NOW)
     assert review.draft(DAY, NOW)['rating'] == 5
     assert not [i for i in review.get(DAY)['items'] if i['kind'] == 'gaming']
 
@@ -152,7 +170,7 @@ def test_end_workday_stages_nothing_when_unlocked_or_off():
     _, event = tools.run_tool('end_workday', {})
     assert 'proposal' not in event
     enable(ALL_DAYS)
-    lock.lift(get_db(), 'review')
+    lock.lift(get_db(), 'override', reason='Friends online for a raid')
     text, event = tools.run_tool('end_workday', {})
     assert 'proposal' not in event and 'already unlocked' in json.loads(text)['gaming']
 
@@ -176,8 +194,8 @@ def test_chat_prompt_says_games_are_locked_and_that_chat_unlocks_them():
     enable(ALL_DAYS)
     plate = format_plate_context()
     assert 'Games: locked' in plate and 'end_workday' in plate
-    lock.lift(get_db(), 'review')
-    assert 'Games: already unlocked today (review)' in format_plate_context()
+    lock.lift(get_db(), 'review', stop_at=STOP)
+    assert 'Games: unlocked today (review)' in format_plate_context()
 
 
 def test_answer_note_without_a_card_says_games_are_still_locked(client):
@@ -196,7 +214,7 @@ def test_answer_note_without_a_card_says_games_are_still_locked(client):
          NOW))
     get_db().commit()
     assert 'tap Unlock gaming on it' in tools.answer_note([], conv)
-    lock.lift(get_db(), 'review')
+    lock.lift(get_db(), 'review', stop_at=STOP)
     assert tools.answer_note([], conv) == ''
 
 
@@ -225,7 +243,7 @@ def test_accepting_the_card_unlocks_and_pauses_inference(client, monkeypatch):
     paused = []
     monkeypatch.setattr(settings_routes, 'pause_inference_now', lambda: paused.append(1) or {'paused': True})
     enable(ALL_DAYS)
-    msg, pid = _card_message({'day': day_key_for(), 'rating': 4, 'pauseInference': True})
+    msg, pid = _card_message({'day': day_key_for(), 'rating': 4, 'pauseInference': True, 'stopAt': STOP})
     r = client.post(f'/api/chat/proposals/{msg}/{pid}', json={'action': 'accept'})
     assert r.status_code == 200, r.json
     assert paused == [1]
@@ -238,7 +256,7 @@ def test_accepting_without_pause_leaves_inference_alone(client, monkeypatch):
     from backend.routes import settings as settings_routes
     monkeypatch.setattr(settings_routes, 'pause_inference_now', lambda: pytest.fail('should not pause'))
     enable(ALL_DAYS)
-    msg, pid = _card_message({'day': day_key_for(), 'pauseInference': False})
+    msg, pid = _card_message({'day': day_key_for(), 'pauseInference': False, 'stopAt': STOP})
     assert client.post(f'/api/chat/proposals/{msg}/{pid}', json={'action': 'accept'}).status_code == 200
 
 

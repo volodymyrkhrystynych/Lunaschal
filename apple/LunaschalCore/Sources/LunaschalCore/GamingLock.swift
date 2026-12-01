@@ -3,29 +3,95 @@ import Foundation
 import FoundationNetworking
 #endif
 
-// The gaming lock (backend/gaming/lock.py): on a lock weekday the server keeps
-// game launchers closed until work is closed out — normally by telling the
-// chat you're done, which ends in an `unlock_gaming` card. The override here
-// is the way round the review: it takes a reason and counts as a missed item
-// in that day's review.
+// The gaming lock (backend/gaming/lock.py): the server keeps game launchers
+// closed until a session is opened, and closes them again when it ends. On a
+// workday the session is opened by telling the chat you're done with work
+// (an `unlock_gaming` card), on any other day by a `start_gaming` card; both
+// ask when you'll stop, and the unlock also wants one to-do finished from a
+// list of five. A session runs on a play budget — two hours, then an hour per
+// to-do finished (`extend_gaming`), up to five hours on a workday or ten on a
+// day off. The override here is the way round all of that: it takes a reason,
+// counts as a missed item in that day's review, and has no time limit.
+
+/// One open to-do on offer: finishing it buys the next step.
+/// `kind` is "todo" (the Todos list) or "chat_todo" (today's chat bar).
+public struct GamingChoice: Codable, Equatable, Identifiable, Hashable {
+    public var kind: String
+    public var id: String
+    public var title: String
+
+    public init(kind: String, id: String, title: String) {
+        self.kind = kind
+        self.id = id
+        self.title = title
+    }
+
+    /// The choices on a gaming card's `data.choices`.
+    public static func list(_ value: JSONValue?) -> [GamingChoice] {
+        (value?.array ?? []).compactMap { item in
+            guard let kind = item["kind"]?.string, let id = item["id"]?.string else { return nil }
+            return GamingChoice(kind: kind, id: id, title: item["title"]?.string ?? "")
+        }
+    }
+}
+
+/// The session a review or start unlock opened (backend/gaming/session.py).
+public struct GamingSession: Codable, Equatable {
+    public var stopAt: String?
+    public var playedMinutes: Int
+    public var budgetMinutes: Int
+    public var capMinutes: Int
+    public var remainingMinutes: Int
+    /// "stop" when the stop time comes before the budget runs out, else "time".
+    public var limitedBy: String
+    public var over: Bool
+    /// "time" or "stop" once over.
+    public var overReason: String?
+    public var canExtend: Bool
+    public var extensions: Int
+
+    /// "1 h 20 m" — how a span of minutes reads on the screen.
+    public static func duration(_ minutes: Int) -> String {
+        let h = minutes / 60, m = minutes % 60
+        if h == 0 { return "\(m) m" }
+        return m == 0 ? "\(h) h" : "\(h) h \(m) m"
+    }
+
+    /// "1 h 20 m left · stop at 23:00", or why it ended.
+    public var summary: String {
+        if over {
+            return overReason == "stop" ? "Stopped at \(stopAt ?? "the stop time")"
+                : "Game time used up (\(GamingSession.duration(budgetMinutes)))"
+        }
+        var text = "\(GamingSession.duration(remainingMinutes)) left"
+        if let stopAt { text += " · stop at \(stopAt)" }
+        return text
+    }
+}
 
 /// `GET /api/gaming`, and what every gaming route answers with.
 public struct GamingStatus: Codable, Equatable {
     public struct Settings: Codable, Equatable {
         public var enabled: Bool
-        /// Weekdays the lock covers, 0 = Monday … 6 = Sunday (Python's weekday()).
+        /// Workdays, unlocked by the review rather than a start card;
+        /// 0 = Monday … 6 = Sunday (Python's weekday()).
         public var days: [Int]
         public var patterns: [String]
     }
 
     public var day: String
     public var applies: Bool
+    /// Whether today is one of the workdays in `settings.days`.
+    public var workday: Bool?
     public var locked: Bool
     public var unlockedAt: Double?
     public var method: String?
     public var reason: String?
     public var ratingAtUnlock: Int?
     public var workEnd: String?
+    public var session: GamingSession?
+    /// The to-dos on offer for the next step, while there is one to buy.
+    public var choices: [GamingChoice]?
     public var settings: Settings
 
     /// Shortest an override reason may be; the server enforces the same.
@@ -37,12 +103,16 @@ public struct GamingStatus: Codable, Equatable {
     /// One line for the settings screen: where today stands.
     public func summary(timeZone: TimeZone = .current) -> String {
         if !settings.enabled { return "Off" }
-        if !applies { return "Not a lock day — games are open" }
+        if !applies { return "Games are open" }
+        if let session, session.over { return session.summary }
         if locked {
+            if workday == false { return "Locked until you tell the chat you want to play" }
             return "Locked until you tell the chat you're done with work"
                 + (workEnd.map { " (work ends \($0))" } ?? "")
         }
-        var text = method == "override" ? "Unlocked without the review" : "Unlocked after the review"
+        if let session { return session.summary }
+        var text = method == "override" ? "Unlocked without the review"
+            : method == "start" ? "Unlocked" : "Unlocked after the review"
         if let unlockedAt {
             let formatter = DateFormatter()
             formatter.dateFormat = "HH:mm"
@@ -87,6 +157,13 @@ extension JournalAPI {
     public func overrideGamingLock(reason: String, pauseInference: Bool) async throws -> GamingStatus {
         try await sendGaming("api/gaming/override", method: "POST",
                              body: ["reason": reason, "pauseInference": pauseInference])
+    }
+
+    /// An hour more for a to-do finished since the session last grew; with
+    /// no choice, the hour the server gives when no to-do is open.
+    public func extendGaming(with choice: GamingChoice?) async throws -> GamingStatus {
+        try await sendGaming("api/gaming/extend", method: "POST",
+                             body: choice.map { ["kind": $0.kind, "id": $0.id] } ?? [:])
     }
 
     private func sendGaming(_ path: String, method: String, body: [String: Any]) async throws -> GamingStatus {

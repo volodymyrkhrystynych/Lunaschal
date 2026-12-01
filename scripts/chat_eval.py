@@ -149,12 +149,19 @@ def accept(kind: str, data: dict | None = None):
     server, unloads somebody else's model.
     """
     if kind == 'unlock_gaming':
-        data = {'pauseInference': False, **(data or {})}
+        # The last minute of the 4am day: a stop time that is always ahead.
+        data = {'pauseInference': False, 'stopAt': '03:59', **(data or {})}
 
     def step(ctx: Ctx):
         for turn in reversed(ctx.turns):
             p = turn.proposal(kind)
             if p and p.get('status') == 'pending':
+                # A gaming card works once one of its to-dos is ticked off,
+                # which is what the user would do before tapping it.
+                for choice in (p.get('data') or {}).get('choices') or []:
+                    route = 'todos' if choice['kind'] == 'todo' else 'chat-todos'
+                    ctx.client.patch(f"/api/tasks/{route}/{choice['id']}", json={'done': True})
+                    break
                 body = {'action': 'accept', **({'data': {**p['data'], **data}} if data else {})}
                 r = ctx.client.post(f"/api/chat/proposals/{turn.message_id}/{p['id']}", json=body)
                 ctx.accepts.append({'kind': kind, 'status': r.status_code,

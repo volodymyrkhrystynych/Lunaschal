@@ -1,4 +1,4 @@
-import type { GamingStatus } from '../hooks/api';
+import type { GamingSession, GamingStatus } from '../hooks/api';
 
 /** Monday first, matching the server's Python weekdays (0 = Monday). */
 export const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -11,17 +11,42 @@ function clock(unix: number): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+/** "1 h 20 m". Mirrors `GamingSession.duration` in the iOS core. */
+export function duration(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m} m`;
+  return m === 0 ? `${h} h` : `${h} h ${m} m`;
+}
+
+/** Time left and the stop time, or why it ended. Mirrors
+ *  `GamingSession.summary` in the iOS core. */
+export function sessionSummary(s: GamingSession): string {
+  if (s.over)
+    return s.overReason === 'stop'
+      ? `Stopped at ${s.stopAt ?? 'the stop time'}`
+      : `Game time used up (${duration(s.budgetMinutes)})`;
+  return `${duration(s.remainingMinutes)} left${s.stopAt ? ` · stop at ${s.stopAt}` : ''}`;
+}
+
 /** Where today stands, in one line. Mirrors `GamingStatus.summary` in the
  *  iOS core word for word. */
 export function gamingSummary(s: GamingStatus): string {
   if (!s.settings.enabled) return 'Off';
-  if (!s.applies) return 'Not a lock day — games are open';
-  if (s.locked)
+  if (!s.applies) return 'Games are open';
+  if (s.session?.over) return sessionSummary(s.session);
+  if (s.locked) {
+    if (s.workday === false)
+      return 'Locked until you tell the chat you want to play';
     return `Locked until you tell the chat you're done with work${s.workEnd ? ` (work ends ${s.workEnd})` : ''}`;
+  }
+  if (s.session) return sessionSummary(s.session);
   let text =
     s.method === 'override'
       ? 'Unlocked without the review'
-      : 'Unlocked after the review';
+      : s.method === 'start'
+        ? 'Unlocked'
+        : 'Unlocked after the review';
   if (s.unlockedAt != null) text += ` at ${clock(s.unlockedAt)}`;
   if (s.workEnd) text += ` · work ended ${s.workEnd}`;
   return text;

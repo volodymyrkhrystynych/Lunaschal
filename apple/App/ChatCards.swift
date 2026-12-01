@@ -9,6 +9,12 @@ import LunaschalCore
 @MainActor
 protocol ProposalResolver: AnyObject {
     func resolve(messageID: String, proposal: ChatProposal, accept: Bool, data: [String: JSONValue]) async -> String?
+    /// Tick off one of a gaming card's to-dos, so the card can then be accepted.
+    func finish(_ choice: GamingChoice) async -> String?
+}
+
+extension ProposalResolver {
+    func finish(_ choice: GamingChoice) async -> String? { "Tick it off in the Chat tab." }
 }
 
 extension ChatModel: ProposalResolver {}
@@ -64,11 +70,14 @@ private struct PendingCard: View {
                 .font(.caption).foregroundStyle(.secondary)
             }
             ProposalForm(kind: proposal.kind, data: $data, reconstructed: proposal.reconstructionDay != nil)
+            if proposal.isGamingCard {
+                GamingCardFields(resolver: resolver, kind: proposal.kind, choices: proposal.gamingChoices, data: $data)
+            }
             HStack {
                 Spacer()
                 Button(proposal.dismissLabel) { resolve(accept: false) }.disabled(busy)
                 Button(busy ? "Saving…" : proposal.acceptLabel) { resolve(accept: true) }
-                    .buttonStyle(.borderedProminent).disabled(busy)
+                    .buttonStyle(.borderedProminent).disabled(busy || missingStopTime)
                     .accessibilityIdentifier("chat-card-accept")
             }
             if let error { Text(error).font(.caption).foregroundStyle(.red) }
@@ -76,6 +85,11 @@ private struct PendingCard: View {
         .padding(12)
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
         .onAppear { if !seeded { data = proposal.data; seeded = true } }
+    }
+
+    /// The unlock and start cards cannot be accepted until a stop time is picked.
+    private var missingStopTime: Bool {
+        ["unlock_gaming", "start_gaming"].contains(proposal.kind) && (data["stopAt"]?.string ?? "").isEmpty
     }
 
     private func resolve(accept: Bool) {
@@ -332,10 +346,62 @@ private struct ProposalForm: View {
     }
 }
 
+/// What a gaming card costs: when play stops (unlock and start), and one of
+/// the listed to-dos finished (unlock and extend), each with a button that
+/// ticks it off right here. The server checks the to-do again on accept.
+private struct GamingCardFields: View {
+    let resolver: ProposalResolver
+    let kind: String
+    let choices: [GamingChoice]
+    @Binding var data: [String: JSONValue]
+    @State private var finished: Set<String> = []
+    @State private var working: String?
+    @State private var problem: String?
+
+    var body: some View {
+        if kind != "extend_gaming" {
+            TimeField(label: "Stop playing at", value: Binding(
+                get: { data["stopAt"]?.string.flatMap { $0.isEmpty ? nil : $0 } },
+                set: { data["stopAt"] = $0.map(JSONValue.string) ?? .null }), suggested: "23:00")
+            .accessibilityIdentifier("gaming-stop-time")
+            Text(kind == "start_gaming" ? "Two hours of play; more hours cost a to-do each."
+                 : "Two hours of play, then an hour per to-do.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if !choices.isEmpty {
+            Text(kind == "extend_gaming" ? "Finish one of these for another hour:" : "Finish one of these first:")
+                .font(.caption.weight(.medium))
+            ForEach(choices) { choice in
+                let done = finished.contains(choice.id)
+                Button {
+                    Task { await finish(choice) }
+                } label: {
+                    Label(choice.title, systemImage: done ? "checkmark.circle.fill" : "circle")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.borderless)
+                .disabled(done || working != nil)
+                .foregroundStyle(done ? .secondary : .primary)
+                .accessibilityIdentifier("gaming-choice")
+            }
+            if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
+        }
+    }
+
+    private func finish(_ choice: GamingChoice) async {
+        working = choice.id
+        problem = await resolver.finish(choice)
+        if problem == nil { finished.insert(choice.id) }
+        working = nil
+    }
+}
+
 /// An optional "HH:mm" time: a wheel when set, an Add button when not.
 private struct TimeField: View {
     let label: String
     @Binding var value: String?
+    /// What Add time starts from.
+    var suggested = "09:00"
 
     private static let format: DateFormatter = {
         let format = DateFormatter()
@@ -354,7 +420,7 @@ private struct TimeField: View {
             }
         } else {
             LabeledContent(label) {
-                Button("Add time") { self.value = "09:00" }.buttonStyle(.borderless)
+                Button("Add time") { self.value = suggested }.buttonStyle(.borderless)
             }
         }
     }

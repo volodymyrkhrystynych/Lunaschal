@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type DelegateProposalRecord } from '../../hooks/api';
+import {
+  api,
+  type DelegateProposalRecord,
+  type GamingChoice,
+} from '../../hooks/api';
+import { duration } from '../../lib/gamingLock';
 import { CategoryTagPicker } from '../Calendar/EventFormFields';
 import {
   isEventCategory,
@@ -40,9 +45,18 @@ function resolvedLabel(p: DelegateProposalRecord): string {
       return `Added habit: ${str(p.data, 'title')}`;
     case 'habit_plan':
       return `Cue set for ${str(p.data, 'habitTitle')}: ${str(p.data, 'cue')}`;
-    case 'unlock_gaming': {
-      const rating = p.result?.rating ?? (p.data.rating as number | undefined);
-      return `Games unlocked${rating ? ` · today ${'★'.repeat(rating)}` : ''}${p.result?.pausedInference ? ' · GPU freed' : ''}`;
+    case 'unlock_gaming':
+    case 'start_gaming': {
+      const rating =
+        p.kind === 'unlock_gaming'
+          ? (p.result?.rating ?? (p.data.rating as number | undefined))
+          : undefined;
+      const stop = p.result?.stopAt ?? (p.data.stopAt as string | undefined);
+      return `Games unlocked${rating ? ` · today ${'★'.repeat(rating)}` : ''}${stop ? ` · until ${stop}` : ''}${p.result?.pausedInference ? ' · GPU freed' : ''}`;
+    }
+    case 'extend_gaming': {
+      const budget = p.result?.budgetMinutes;
+      return `Another hour${budget ? ` · ${duration(budget)} today` : ''}`;
     }
     case 'flashcards':
       return `Queued ${p.result?.count ?? 0} card${p.result?.count === 1 ? '' : 's'} for review in Learning`;
@@ -99,6 +113,8 @@ const HEADLINE: Record<string, string> = {
   habit_plan: 'Make this the plan for that habit?',
   habit: 'Start a new habit?',
   unlock_gaming: 'Done with work — unlock games?',
+  start_gaming: 'Start gaming?',
+  extend_gaming: 'Another hour?',
   writing_note: 'Add to the notes?',
   writing_note_update: 'Update this note?',
   screenshot_titles: 'Rename these screenshots?',
@@ -117,6 +133,8 @@ const ACCEPT_LABEL: Record<string, string> = {
   habit_plan: 'Use as cue',
   habit: 'Add habit',
   unlock_gaming: 'Unlock gaming',
+  start_gaming: 'Start gaming',
+  extend_gaming: 'Another hour',
   writing_note: 'Add Note',
   writing_note_update: 'Update Note',
   screenshot_titles: 'Rename',
@@ -394,6 +412,7 @@ function ProposalForm({
               Work was down to end at {str(data, 'workEnd')}.
             </p>
           )}
+          <GamingFields kind={kind} data={data} set={set} />
           <label className="flex items-center gap-2 text-xs">
             <input
               type="checkbox"
@@ -405,6 +424,26 @@ function ProposalForm({
         </div>
       );
     }
+
+    // A day off's session: only the stop time.
+    case 'start_gaming':
+      return (
+        <div className="space-y-1.5">
+          <GamingFields kind={kind} data={data} set={set} />
+          <label className="flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={data.pauseInference !== false}
+              onChange={e => set({ pauseInference: e.target.checked })}
+            />
+            Also pause GPU inference
+          </label>
+        </div>
+      );
+
+    // An hour more, for one of the listed to-dos.
+    case 'extend_gaming':
+      return <GamingFields kind={kind} data={data} set={set} />;
 
     // Yesterday's unfinished bar item, carried over by the morning briefing.
     case 'todo':
@@ -753,6 +792,95 @@ function ProposalForm({
   }
 }
 
+const GAMING_CARDS = ['unlock_gaming', 'start_gaming', 'extend_gaming'];
+
+/** The gaming cards' choices: the open to-dos one of which must be finished. */
+function gamingChoices(data: Record<string, unknown>): GamingChoice[] {
+  return Array.isArray(data.choices)
+    ? (data.choices as GamingChoice[]).filter(c => c && c.id && c.kind)
+    : [];
+}
+
+/** What a gaming card costs: when play stops (unlock and start), and one of
+ *  the listed to-dos finished (unlock and extend), each ticked off right
+ *  here. The server checks the to-do again on accept. Mirrors
+ *  `GamingCardFields` in the iOS app. */
+function GamingFields({
+  kind,
+  data,
+  set,
+}: {
+  kind: string;
+  data: Record<string, unknown>;
+  set: (patch: Record<string, unknown>) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [finished, setFinished] = useState<string[]>([]);
+  const [problem, setProblem] = useState<string | null>(null);
+  const finish = useMutation({
+    mutationFn: (c: GamingChoice) =>
+      c.kind === 'chat_todo'
+        ? api.chatTodos.update(c.id, { done: true })
+        : api.todos.update(c.id, { done: true }),
+    onSuccess: (_, c) => {
+      setFinished(f => [...f, c.id]);
+      setProblem(null);
+      queryClient.invalidateQueries({ queryKey: ['todos'] });
+      queryClient.invalidateQueries({ queryKey: ['chatTodos'] });
+    },
+    onError: e => setProblem(e instanceof Error ? e.message : String(e)),
+  });
+  const choices = gamingChoices(data);
+  return (
+    <div className="space-y-1.5">
+      {kind !== 'extend_gaming' && (
+        <>
+          <label className="flex items-center gap-2 text-xs">
+            Stop playing at
+            <input
+              type="time"
+              aria-label="Stop playing at"
+              value={str(data, 'stopAt')}
+              onChange={e => set({ stopAt: e.target.value || null })}
+              className={fieldClass}
+            />
+          </label>
+          <p className="text-xs text-[var(--color-text-muted)]">
+            {kind === 'start_gaming'
+              ? 'Two hours of play; more hours cost a to-do each.'
+              : 'Two hours of play, then an hour per to-do.'}
+          </p>
+        </>
+      )}
+      {choices.length > 0 && (
+        <div className="space-y-1">
+          <p className="text-xs font-medium">
+            {kind === 'extend_gaming'
+              ? 'Finish one of these for another hour:'
+              : 'Finish one of these first:'}
+          </p>
+          {choices.map(c => {
+            const done = finished.includes(c.id);
+            return (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => finish.mutate(c)}
+                disabled={done || finish.isPending}
+                className="flex w-full items-center gap-2 text-left text-sm disabled:opacity-60"
+              >
+                <span aria-hidden>{done ? '☑' : '☐'}</span>
+                {c.title}
+              </button>
+            );
+          })}
+          {problem && <p className="text-xs text-red-400">{problem}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function PendingCard({
   proposal,
   busy,
@@ -772,6 +900,11 @@ function PendingCard({
   const [data, setData] = useState<Record<string, unknown>>(proposal.data);
   const set = (patch: Record<string, unknown>) =>
     setData(d => ({ ...d, ...patch }));
+  // The unlock and start cards cannot be accepted until a stop time is picked.
+  const missingStopTime =
+    GAMING_CARDS.includes(proposal.kind) &&
+    proposal.kind !== 'extend_gaming' &&
+    !str(data, 'stopAt');
 
   return (
     <div className="rounded-lg border border-white/10 bg-[var(--color-surface)]/60 p-3">
@@ -813,7 +946,7 @@ function PendingCard({
         </button>
         <button
           onClick={() => onResolve('accept', data)}
-          disabled={busy}
+          disabled={busy || missingStopTime}
           className="px-3 py-1 text-sm bg-[var(--color-primary)] text-white rounded hover:bg-[var(--color-primary)]/80 disabled:opacity-50"
         >
           {busy
@@ -858,6 +991,7 @@ export function DelegateProposals({ messageId, proposals }: Props) {
       queryClient.invalidateQueries({ queryKey: ['tasks'] });
       queryClient.invalidateQueries({ queryKey: ['chatTodos'] });
       queryClient.invalidateQueries({ queryKey: ['learning'] });
+      queryClient.invalidateQueries({ queryKey: ['gaming'] });
       // A Writing discussion's cards: the transcript it renders from, and the
       // project's notes the accept just wrote into.
       queryClient.invalidateQueries({ queryKey: ['chat', 'conversation'] });

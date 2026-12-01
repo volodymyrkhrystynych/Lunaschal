@@ -1,10 +1,16 @@
-"""The loop that keeps games closed while the day is locked.
+"""The loop that keeps games closed while the day is locked, and counts the
+play time of an open session.
 
-Every few seconds: if today is locked, close whatever matches the patterns.
+Every few seconds: if games are locked, close whatever matches the patterns.
 The first time it closes something on a day it says why — a chat message and
 a push, through the coach's `deliver` — so a launcher vanishing is never a
 mystery, and the reply to that message is exactly where "I'm done for the
 day" goes. Once a day only; a launcher retried ten times is not ten messages.
+
+While a session is open it adds up the time a game is actually running
+(`processes.playing`), warns once per budget when ten minutes are left —
+with a card offering an hour for a to-do, or the hour itself when no to-do
+is open — and, when the session ends, closes games and says why once.
 
 No model call anywhere: this has to work with the GPU paused, which is the
 state a gaming evening is spent in.
@@ -15,9 +21,11 @@ import os
 import threading
 import time
 
+from ulid import ULID
+
 from backend.day_boundary import day_key_for
 from backend.db.connection import get_db
-from backend.gaming import lock, processes
+from backend.gaming import lock, processes, session
 
 logger = logging.getLogger(__name__)
 INTERVAL_S = 5
@@ -25,18 +33,25 @@ _started = False
 
 MESSAGE = ("I closed {what} — games stay locked until you've closed out work today. "
            "When you're done, tell me and I'll go over the day with you before unlocking.")
+FREE_DAY_MESSAGE = ("I closed {what} — games stay locked until you start a session. "
+                    "Tell me you want to play and pick when you'll stop.")
 
 
-def _announced(db, day: str) -> bool:
-    for row in db.execute("SELECT metadata FROM messages WHERE role='assistant' AND metadata LIKE '%\"gaming_lock\"%'"
-                          ' ORDER BY created_at DESC LIMIT 20'):
+def _announced(db, day: str, kind: str = 'gaming_lock', key: str | None = None) -> bool:
+    for row in db.execute("SELECT metadata FROM messages WHERE role='assistant' AND metadata LIKE ?"
+                          ' ORDER BY created_at DESC LIMIT 40', (f'%"{kind}"%',)):
         try:
             coach = json.loads(row['metadata']).get('coach') or {}
         except (TypeError, ValueError, AttributeError):
             continue
-        if coach.get('kind') == 'gaming_lock' and coach.get('day') == day:
+        if coach.get('kind') == kind and coach.get('day') == day and coach.get('key') == key:
             return True
     return False
+
+
+def _listed(what: list[str]) -> str:
+    names = sorted(set(what))
+    return names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
 
 
 def announce(what: list[str], now: int | None = None) -> str | None:
@@ -46,27 +61,132 @@ def announce(what: list[str], now: int | None = None) -> str | None:
     db = get_db()
     if _announced(db, day):
         return None
-    names = sorted(set(what))
-    listed = names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
-    sent = deliver(MESSAGE.format(what=listed), {'coach': {'kind': 'gaming_lock', 'day': day}},
-                   title='Games are locked', body=f'Closed {listed}. Tell me when work is done.',
+    listed = _listed(what)
+    if lock.workday(db, day):
+        content, body = MESSAGE.format(what=listed), f'Closed {listed}. Tell me when work is done.'
+    else:
+        content, body = FREE_DAY_MESSAGE.format(what=listed), f'Closed {listed}. Tell me when you want to play.'
+    sent = deliver(content, {'coach': {'kind': 'gaming_lock', 'day': day}},
+                   title='Games are locked', body=body,
                    category='COACH_CHECKIN', collapse_id=f'gaming-lock-{day}', now=now)
     return sent['messageId']
 
 
+def extend_card(db, day: str, now: int) -> dict | None:
+    """A pending extend card offering today's five to-dos, or None when none is open."""
+    offered = lock.next_choices(db, day, lock.unlock_row(db, day))
+    if not offered:
+        return None
+    return {'id': str(ULID()), 'kind': 'extend_gaming', 'status': 'pending',
+            'data': {'day': day, 'choices': offered, 'stagedAt': now}}
+
+
+def _offer_more(db, day: str, now: int) -> tuple[dict | None, bool]:
+    """(an extend card, or None; whether an hour was granted outright because
+    no to-do is open — the hour is free when there is nothing left to do)."""
+    card = extend_card(db, day, now)
+    if card is not None:
+        return card, False
+    lock.extend(db, {'waived': True}, now)
+    return None, True
+
+
+def _until(state: dict) -> str:
+    return f" (stop time {state['stopAt']})" if state.get('stopAt') else ''
+
+
+def warn(db, day: str, state: dict, now: int) -> str | None:
+    """Ten minutes left: say so once for this budget, and offer more time."""
+    from backend.coach.deliver import deliver
+    key = f"{state['limitedBy']}:{state['budgetMinutes']}"
+    if _announced(db, day, 'gaming_warning', key):
+        return None
+    meta = {'coach': {'kind': 'gaming_warning', 'day': day, 'key': key}}
+    left = state['remainingMinutes']
+    if state['canExtend']:
+        card, granted = _offer_more(db, day, now)
+        if granted:
+            content = (f'{left} minutes of play left — no to-dos are open, so I added an hour. '
+                       f'Enjoy it{_until(state)}.')
+        else:
+            meta['proposals'] = [card]
+            titles = ', '.join(c['title'] for c in card['data']['choices'])
+            content = (f'{left} minutes of play left. Finish one of these for another hour: {titles}.')
+    elif state['limitedBy'] == 'stop':
+        content = f"{left} minutes until your stop time ({state['stopAt']}). Time to find a save point."
+    else:
+        content = (f"{left} minutes of play left, and that's the {state['capMinutes'] // 60} hours for today. "
+                   'Time to find a save point.')
+    sent = deliver(content, meta, title='Game time almost up', body=content,
+                   category='COACH_CHECKIN', collapse_id=f'gaming-warning-{day}', now=now)
+    return sent['messageId']
+
+
+def announce_end(db, day: str, state: dict, what: list[str], now: int) -> str | None:
+    """The session is over and games were closed: say why, once per reason."""
+    from backend.coach.deliver import deliver
+    key = state['overReason']
+    if _announced(db, day, 'gaming_session_end', key):
+        return None
+    meta = {'coach': {'kind': 'gaming_session_end', 'day': day, 'key': key}}
+    listed = _listed(what)
+    if key == 'stop':
+        content = f"It's {state['stopAt']}, the time you said you'd stop — I closed {listed}."
+    elif state['canExtend']:
+        card = extend_card(db, day, now)
+        content = f"Game time's up — I closed {listed}."
+        if card is not None:
+            meta['proposals'] = [card]
+            content += ' Finish one of these for another hour: ' + ', '.join(c['title'] for c in card['data']['choices']) + '.'
+    else:
+        content = f"That's the {state['capMinutes'] // 60} hours for today — I closed {listed}."
+    sent = deliver(content, meta, title="Game time's up", body=content,
+                   category='COACH_CHECKIN', collapse_id=f'gaming-end-{day}', now=now)
+    return sent['messageId']
+
+
+def _session_tick(db, day: str, row: dict, patterns: list[str], now: int, proc) -> dict | None:
+    """Count play and warn; returns the session as it now stands."""
+    state = lock.session_state(db, row, now)
+    if state is None or state['over']:
+        return state
+    if not processes.playing(patterns, proc=proc):
+        return state
+    lock.record_play(db, day, now, INTERVAL_S)
+    state = lock.session_state(db, lock.unlock_row(db, day), now)
+    if not state['over'] and state['remainingMinutes'] < session.WARN_MINUTES:
+        try:
+            warn(db, day, state, now)
+        except Exception:
+            logger.exception('Gaming lock could not warn')
+        state = lock.session_state(db, lock.unlock_row(db, day), now)
+    return state
+
+
 def tick(now: int | None = None, *, proc=processes.PROC, close=processes.close) -> list[tuple[int, str]]:
     db = get_db()
-    if not lock.locked(db, now):
+    now = int(now if now is not None else time.time())
+    day = day_key_for(now)
+    if not lock.applies(db, day):
         return []
-    found = processes.find(lock.settings(db)['patterns'], proc=proc)
+    patterns = lock.settings(db)['patterns']
+    row = lock.unlock_row(db, day)
+    state = _session_tick(db, day, row, patterns, now, proc) if row else None
+    if row is not None and not (state and state['over']):
+        return []
+    found = processes.find(patterns, proc=proc)
     if not found:
         return []
     closed = set(close([pid for pid, _ in found]))
     hits = [(pid, name) for pid, name in found if pid in closed]
     if hits:
         logger.info('Gaming lock closed %s', ', '.join(f'{name} ({pid})' for pid, name in hits))
+        what = [name for _, name in hits if name != 'wineserver'] or ['a game']
         try:
-            announce([name for _, name in hits if name != 'wineserver'] or ['a game'], now)
+            if state is None:
+                announce(what, now)
+            else:
+                announce_end(db, day, state, what, now)
         except Exception:
             logger.exception('Gaming lock could not announce itself')
     return hits
