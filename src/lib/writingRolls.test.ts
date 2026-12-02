@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WritingRoll } from '../hooks/api';
-import { copyText, domains, rollHeadline, signed } from './writingRolls';
+import { copyText, rollHeadline, signed } from './writingRolls';
 
 const roll = (over: Partial<WritingRoll> = {}): WritingRoll => ({
   id: 'r1',
@@ -46,16 +46,5 @@ describe('writingRolls', () => {
     expect(signed(50)).toBe('+50');
     expect(signed(-20)).toBe('−20');
     expect(signed(0)).toBe('');
-  });
-
-  it('lists each domain once, skipping blanks', () => {
-    expect(
-      domains([
-        { domain: 'Water' },
-        { domain: '' },
-        { domain: 'Light' },
-        { domain: 'Water ' },
-      ])
-    ).toEqual(['Water', 'Light']);
   });
 });

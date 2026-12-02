@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type GrimoireEntry } from '../../hooks/api';
-import { domains, signed } from '../../lib/writingRolls';
+import { signed } from '../../lib/writingRolls';
 import { RollList } from './RollList';
 
 interface Props {
@@ -121,6 +121,9 @@ export function GrimoirePanel({ projectId }: Props) {
   const queryClient = useQueryClient();
   const key = ['writing', 'grimoire', projectId];
   const [domain, setDomain] = useState('');
+  const [listOpen, setListOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [sheetUrl, setSheetUrl] = useState('');
   const [adding, setAdding] = useState({
     name: '',
     domain: '',
@@ -131,6 +134,13 @@ export function GrimoirePanel({ projectId }: Props) {
   const { data } = useQuery({
     queryKey: key,
     queryFn: () => api.writing.grimoire(projectId),
+  });
+  // The entries are their own request, made only while the list is open: an
+  // imported compendium is thousands of them, and a roll needs none.
+  const entries = useQuery({
+    queryKey: [...key, 'entries'],
+    queryFn: () => api.writing.grimoireEntries(projectId),
+    enabled: listOpen,
   });
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: key });
@@ -181,6 +191,10 @@ export function GrimoirePanel({ projectId }: Props) {
     }) => api.writing.updateGrimoireEntry(projectId, id, body),
     onSuccess: refresh,
   });
+  const importSheet = useMutation({
+    mutationFn: () => api.writing.importGrimoire(projectId, sheetUrl.trim()),
+    onSuccess: refresh,
+  });
   const remove = useMutation({
     mutationFn: (id: string) => api.writing.deleteGrimoireEntry(projectId, id),
     onSuccess: refresh,
@@ -189,7 +203,13 @@ export function GrimoirePanel({ projectId }: Props) {
   if (!data) return <div className="flex-1" />;
   const p = data.points;
   const error = roll.error || reroll.error || create.error;
-  const domainList = domains(data.entries);
+  const needle = search.trim().toLowerCase();
+  const shown = (entries.data?.entries ?? []).filter(
+    e =>
+      !needle ||
+      e.name.toLowerCase().includes(needle) ||
+      e.domain.toLowerCase().includes(needle)
+  );
 
   return (
     <div className="flex-1 overflow-y-auto p-4 space-y-4 max-w-3xl w-full mx-auto">
@@ -269,9 +289,9 @@ export function GrimoirePanel({ projectId }: Props) {
           className={input}
         >
           <option value="">Any domain</option>
-          {domainList.map(d => (
-            <option key={d} value={d}>
-              {d}
+          {data.domains.map(d => (
+            <option key={d.name} value={d.name}>
+              {d.name} ({d.count})
             </option>
           ))}
         </select>
@@ -302,12 +322,61 @@ export function GrimoirePanel({ projectId }: Props) {
         />
       </div>
 
-      <details open={data.entries.length === 0}>
+      <details
+        open={listOpen}
+        onToggle={e => setListOpen((e.target as HTMLDetailsElement).open)}
+      >
         <summary className="text-xs uppercase tracking-wider text-[var(--color-text-muted)] cursor-pointer">
-          Entries ({data.entries.length})
+          Entries ({data.entryCount.toLocaleString()})
         </summary>
+        <div className="pt-2 space-y-1">
+          <div className="flex gap-1">
+            <input
+              className={`${input} flex-1 min-w-0`}
+              value={sheetUrl}
+              onChange={e => setSheetUrl(e.target.value)}
+              placeholder="Your copy of the sheet (optional)"
+              aria-label="Compendium sheet link"
+            />
+            <button
+              onClick={() => importSheet.mutate()}
+              disabled={importSheet.isPending}
+              className="text-sm px-3 py-1 rounded bg-[var(--color-primary)]/20 text-[var(--color-primary)] disabled:opacity-50 whitespace-nowrap"
+            >
+              {importSheet.isPending ? 'Importing…' : 'Import compendium'}
+            </button>
+          </div>
+          {importSheet.data && (
+            <p className="text-xs text-[var(--color-text-muted)]">
+              Added {importSheet.data.added.toLocaleString()} perks
+              {importSheet.data.skipped
+                ? ` (${importSheet.data.skipped.toLocaleString()} already here)`
+                : ''}
+              .
+            </p>
+          )}
+          {importSheet.error && (
+            <p className="text-xs text-red-400">
+              {importSheet.error instanceof Error
+                ? importSheet.error.message
+                : 'Import failed'}
+            </p>
+          )}
+          <p className="text-xs text-[var(--color-text-muted)]">
+            {data.importCredit}
+          </p>
+        </div>
+        {data.entryCount > 20 && (
+          <input
+            className={`${input} w-full mt-2`}
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            placeholder="Find an entry"
+            aria-label="Find an entry"
+          />
+        )}
         <div className="pt-2 divide-y divide-white/5">
-          {data.entries.map(entry => (
+          {shown.slice(0, 200).map(entry => (
             <EntryRow
               key={entry.id}
               entry={entry}
@@ -315,6 +384,12 @@ export function GrimoirePanel({ projectId }: Props) {
               onDelete={() => remove.mutate(entry.id)}
             />
           ))}
+          {shown.length > 200 && (
+            <p className="py-1 text-xs text-[var(--color-text-muted)]">
+              Showing 200 of {shown.length.toLocaleString()} — narrow it with
+              Find.
+            </p>
+          )}
         </div>
         <div className="pt-3 space-y-1">
           <div className="flex gap-1">

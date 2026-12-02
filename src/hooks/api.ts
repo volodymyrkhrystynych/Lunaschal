@@ -1753,9 +1753,21 @@ export interface GrimoireState {
     spent: number;
     available: number;
   };
-  entries: GrimoireEntry[];
+  /** Domains with how many entries each; the entries themselves are
+   * `grimoireEntries`, read only when the list is opened. */
+  domains: { name: string; count: number }[];
+  entryCount: number;
+  /** The Celestial Grimoire compendium sheet `importGrimoire` reads by default. */
+  importSource: string;
+  importCredit: string;
   kept: WritingRoll[];
   rerolled: WritingRoll[];
+}
+
+export interface GrimoireImportResult {
+  added: number;
+  skipped: number;
+  total: number;
 }
 
 /** `conflict` is set by the offline layer, never by the server: a 409 is caught
@@ -5574,6 +5586,15 @@ export const api = {
       }),
     grimoire: (projectId: string) =>
       get<GrimoireState>(`/api/writing/projects/${projectId}/grimoire`),
+    grimoireEntries: (projectId: string) =>
+      get<{ entries: GrimoireEntry[] }>(
+        `/api/writing/projects/${projectId}/grimoire/entries`
+      ),
+    importGrimoire: (projectId: string, url?: string) =>
+      post<GrimoireImportResult>(
+        `/api/writing/projects/${projectId}/grimoire/import`,
+        { url: url || null }
+      ),
     rollGrimoire: (projectId: string, domain?: string) =>
       post<WritingRoll>(`/api/writing/projects/${projectId}/grimoire/roll`, {
         domain: domain || null,

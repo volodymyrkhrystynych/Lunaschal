@@ -1716,6 +1716,35 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertEqual(available.label, 160.formatted())
     }
 
+    // The Grimoire's list is opened on its own screen, can take the Celestial
+    // Grimoire compendium in one tap, and is searchable once it is long.
+    func testWritingGrimoireImportsTheCompendium() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-writingFixture")
+        app.launch()
+        openWritingBook(app)
+        let grimoire = app.segmentedControls.buttons["Celestial Grimoire"]
+        XCTAssertTrue(grimoire.waitForExistence(timeout: 5))
+        grimoire.tap()
+        let entries = app.buttons["writing-grimoire-entries"]
+        XCTAssertTrue(entries.waitForExistence(timeout: 5))
+        entries.tap()
+        XCTAssertTrue(app.staticTexts["Starsight"].waitForExistence(timeout: 5))
+
+        app.buttons["writing-grimoire-import"].tap()
+        let imported = app.staticTexts["writing-grimoire-imported"]
+        XCTAssertTrue(imported.waitForExistence(timeout: 5))
+        XCTAssertEqual(imported.label, "Added 2 perks")
+        XCTAssertTrue(app.staticTexts["Heart Container"].waitForExistence(timeout: 5))
+
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("benevolence")
+        XCTAssertTrue(app.staticTexts["Barriers and Shields"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Starsight"].exists)
+    }
+
     // A book with the systems off shows no roll sections until they are
     // switched on in its details.
     func testWritingRollSectionsFollowTheBooksSettings() {

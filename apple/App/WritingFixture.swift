@@ -150,16 +150,31 @@ struct WritingFixture {
                     note: "Why Mara dives the wreck alone.")] : [])
     }
 
+    static let grimoireEntries = [
+        GrimoireEntry(id: "01K7WRITINGFIXTUREENTRY001", name: "Tidecalling", domain: "Water", cost: 50,
+                      description: "Call the tide in or hold it out for a minute."),
+        GrimoireEntry(id: "01K7WRITINGFIXTUREENTRY002", name: "Lantern Ward", domain: "Light", cost: 100,
+                      description: "A lantern no one outside its light can see.", position: 1),
+        GrimoireEntry(id: "01K7WRITINGFIXTUREENTRY003", name: "Starsight", domain: "Cosmic", cost: 600,
+                      description: "Navigate by stars that are not in this sky.", position: 2),
+    ]
+
+    /// What importing the compendium adds in fixture mode: two of its perks.
+    static let compendiumSample = [
+        GrimoireEntry(id: "01K7WRITINGFIXTUREENTRY004", name: "Barriers and Shields", domain: "Benevolence", cost: 0,
+                      description: "From Lyrical Nanoha.\n\nA barrier against what you cannot dodge.", position: 3),
+        GrimoireEntry(id: "01K7WRITINGFIXTUREENTRY005", name: "Heart Container", domain: "Benevolence", cost: 50,
+                      description: "From Hyrule Warriors.\n\nOne more heart's worth of life.", position: 4),
+    ]
+
     func grimoireState(_ project: String) -> GrimoireState {
         GrimoireState(
             enabled: project == Self.salt,
             points: GrimoirePoints(words: 3100, rate: 100, bonus: 0, earned: 310, spent: 50, available: 260),
-            entries: [GrimoireEntry(id: "01K7WRITINGFIXTUREENTRY001", name: "Tidecalling", domain: "Water", cost: 50,
-                                    description: "Call the tide in or hold it out for a minute."),
-                      GrimoireEntry(id: "01K7WRITINGFIXTUREENTRY002", name: "Lantern Ward", domain: "Light", cost: 100,
-                                    description: "A lantern no one outside its light can see.", position: 1),
-                      GrimoireEntry(id: "01K7WRITINGFIXTUREENTRY003", name: "Starsight", domain: "Cosmic", cost: 600,
-                                    description: "Navigate by stars that are not in this sky.", position: 2)],
+            domains: WritingRolls.domains(Self.grimoireEntries),
+            entryCount: Self.grimoireEntries.count,
+            importSource: "https://docs.google.com/spreadsheets/d/1wTlbwB1o3STt2TKzc5UbytCarS52hxXICYrRN6f2YLA/edit",
+            importCredit: "Celestial Grimoire: A Complete Compendium, Second Edition — sheet by DeAD Scholar (Broovian).",
             kept: project == Self.salt ? [WritingRoll(
                 id: "01K7WRITINGFIXTUREROLL0002", system: "grimoire", category: "Water", name: "Tidecalling",
                 cost: 50, description: "Call the tide in or hold it out for a minute.",

@@ -37,8 +37,3 @@ export function signed(n: number): string {
   if (!n) return '';
   return n > 0 ? `+${n}` : `−${Math.abs(n)}`;
 }
-
-/** Distinct, non-empty domains of a grimoire's entries, in first-seen order. */
-export function domains(entries: { domain: string }[]): string[] {
-  return [...new Set(entries.map(e => e.domain.trim()).filter(Boolean))];
-}

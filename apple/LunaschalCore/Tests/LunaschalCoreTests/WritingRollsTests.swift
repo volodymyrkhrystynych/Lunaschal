@@ -55,15 +55,35 @@ final class WritingRollsTests: XCTestCase {
         let state = try JSONDecoder().decode(GrimoireState.self, from: Data("""
         {"enabled": true,
          "points": {"words": 3000, "rate": 100, "bonus": 0, "earned": 300, "spent": 50, "available": 250},
-         "entries": [{"id": "E1", "name": "Tidecalling", "domain": "Water", "cost": 50, "description": "", "position": 0},
-                     {"id": "E2", "name": "Starsight", "domain": "Cosmic", "cost": 600, "description": "", "position": 1},
-                     {"id": "E3", "name": "Undertow", "domain": "Water", "cost": 80, "description": "", "position": 2}],
+         "domains": [{"name": "Water", "count": 2}, {"name": "Cosmic", "count": 1}],
+         "entryCount": 3,
+         "importSource": "https://docs.google.com/spreadsheets/d/x/edit",
+         "importCredit": "Celestial Grimoire compendium",
          "kept": [{"id": "R1", "system": "grimoire", "category": "Water", "name": "Tidecalling", "cost": 50}],
          "rerolled": []}
         """.utf8))
         XCTAssertEqual(state.points.available, 250)
-        XCTAssertEqual(WritingRolls.domains(state.entries), ["Water", "Cosmic"])
+        XCTAssertEqual(state.domains.map(\.name), ["Water", "Cosmic"])
+        XCTAssertEqual(state.entryCount, 3)
         XCTAssertEqual(state.kept[0].headline, "Water · 50 pts")
+    }
+
+    func testALocalListSummarisesAndFiltersLikeTheServer() {
+        let entries = [GrimoireEntry(id: "E1", name: "Tidecalling", domain: "Water", cost: 50),
+                       GrimoireEntry(id: "E2", name: "Starsight", domain: "Cosmic", cost: 600),
+                       GrimoireEntry(id: "E3", name: "Undertow", domain: "Water", cost: 80),
+                       GrimoireEntry(id: "E4", name: "Loose", domain: "", cost: 1)]
+        XCTAssertEqual(WritingRolls.domains(entries),
+                       [GrimoireDomain(name: "Water", count: 2), GrimoireDomain(name: "Cosmic", count: 1)])
+        XCTAssertEqual(WritingRolls.filter(entries, " water ").map(\.id), ["E1", "E3"])
+        XCTAssertEqual(WritingRolls.filter(entries, "STAR").map(\.id), ["E2"])
+        XCTAssertEqual(WritingRolls.filter(entries, "").count, 4)
+    }
+
+    func testAnImportResultDecodes() throws {
+        let result = try JSONDecoder().decode(GrimoireImportResult.self,
+                                              from: Data(#"{"added": 2368, "skipped": 1, "total": 2369}"#.utf8))
+        XCTAssertEqual(result, GrimoireImportResult(added: 2368, skipped: 1, total: 2369))
     }
 
     func testThePointsFormulaMatchesTheServers() {

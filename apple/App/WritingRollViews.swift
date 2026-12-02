@@ -29,6 +29,48 @@ extension WritingModel {
         do { grimoire[id] = try await api.writingGrimoire(projectID: id) } catch { report(error) }
     }
 
+    func loadGrimoireEntries(project id: String) async {
+        if fixture != nil {
+            if grimoireEntries[id] == nil { grimoireEntries[id] = WritingFixture.grimoireEntries }
+            return
+        }
+        guard let api = api() else { return report(needing: "The Grimoire's entries") }
+        do { grimoireEntries[id] = try await api.writingGrimoireEntries(projectID: id) } catch { report(error) }
+    }
+
+    /// Fixture mode keeps the list on the phone, so the summary the server
+    /// would send is recomputed from it.
+    private func summarizeFixtureGrimoire(_ id: String) {
+        let entries = grimoireEntries[id] ?? WritingFixture.grimoireEntries
+        grimoire[id]?.domains = WritingRolls.domains(entries)
+        grimoire[id]?.entryCount = entries.count
+    }
+
+    /// Adds the Celestial Grimoire compendium to the book (`url` is the
+    /// author's own copy, or nil for the default sheet).
+    func importGrimoire(project id: String, url: String?) async -> GrimoireImportResult? {
+        if fixture != nil {
+            var entries = grimoireEntries[id] ?? WritingFixture.grimoireEntries
+            let have = Set(entries.map { "\($0.name.lowercased())|\($0.domain.lowercased())" })
+            let new = WritingFixture.compendiumSample.filter {
+                !have.contains("\($0.name.lowercased())|\($0.domain.lowercased())")
+            }
+            entries += new
+            grimoireEntries[id] = entries
+            summarizeFixtureGrimoire(id)
+            return GrimoireImportResult(added: new.count, skipped: WritingFixture.compendiumSample.count - new.count,
+                                        total: WritingFixture.compendiumSample.count)
+        }
+        guard let api = api() else { report(needing: "Importing the compendium"); return nil }
+        do {
+            let result = try await api.importGrimoire(projectID: id, url: url)
+            problem = nil
+            await loadGrimoire(project: id)
+            await loadGrimoireEntries(project: id)
+            return result
+        } catch { report(error); return nil }
+    }
+
     @discardableResult
     func rollGacha(project id: String, tier: String, category: String) async -> WritingRoll? {
         if fixture != nil {
@@ -56,7 +98,8 @@ extension WritingModel {
         if fixture != nil {
             guard var state = grimoire[id] else { return nil }
             let held = Set(state.kept.compactMap(\.entryId))
-            guard let entry = state.entries.first(where: {
+            let entries = grimoireEntries[id] ?? WritingFixture.grimoireEntries
+            guard let entry = entries.first(where: {
                 !held.contains($0.id) && $0.cost <= state.points.available
                     && (domain == nil || domain == "" || $0.domain == domain)
             }) else { problem = "Not enough points for anything there"; return nil }
@@ -116,10 +159,11 @@ extension WritingModel {
 
     func saveGrimoireEntry(project id: String, _ entry: GrimoireEntry, isNew: Bool) async {
         if fixture != nil {
-            var state = grimoire[id] ?? GrimoireState()
-            if let i = state.entries.firstIndex(where: { $0.id == entry.id }) { state.entries[i] = entry }
-            else { state.entries.append(entry) }
-            grimoire[id] = state
+            var entries = grimoireEntries[id] ?? WritingFixture.grimoireEntries
+            if let i = entries.firstIndex(where: { $0.id == entry.id }) { entries[i] = entry }
+            else { entries.append(entry) }
+            grimoireEntries[id] = entries
+            summarizeFixtureGrimoire(id)
             return
         }
         guard let api = api() else { return report(needing: "Changing the Grimoire") }
@@ -131,17 +175,20 @@ extension WritingModel {
                 try await api.updateGrimoireEntry(projectID: id, entry)
             }
             await loadGrimoire(project: id)
+            await loadGrimoireEntries(project: id)
         } catch { report(error) }
     }
 
     func deleteGrimoireEntry(project id: String, _ entry: GrimoireEntry) async {
         if fixture != nil {
-            grimoire[id]?.entries.removeAll { $0.id == entry.id }
+            grimoireEntries[id, default: WritingFixture.grimoireEntries].removeAll { $0.id == entry.id }
+            summarizeFixtureGrimoire(id)
             return
         }
         guard let api = api() else { return report(needing: "Changing the Grimoire") }
         do {
             try await api.deleteGrimoireEntry(projectID: id, entryID: entry.id)
+            grimoireEntries[id]?.removeAll { $0.id == entry.id }
             await loadGrimoire(project: id)
         } catch { report(error) }
     }
@@ -324,11 +371,10 @@ struct WritingGrimoireSection: View {
                          + (state.points.bonus != 0 ? ", bonus \(state.points.bonus)" : ""))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                let domains = WritingRolls.domains(state.entries)
-                if !domains.isEmpty {
+                if !state.domains.isEmpty {
                     Picker("Domain", selection: $domain) {
                         Text("Any").tag("")
-                        ForEach(domains, id: \.self) { Text($0).tag($0) }
+                        ForEach(state.domains) { Text("\($0.name) (\($0.count))").tag($0.name) }
                     }
                 }
                 Button {
@@ -342,7 +388,7 @@ struct WritingGrimoireSection: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(rolling || state.entries.isEmpty)
+                .disabled(rolling || state.entryCount == 0)
                 .accessibilityIdentifier("writing-grimoire-roll")
 
                 Section("Rolled") {
@@ -351,7 +397,7 @@ struct WritingGrimoireSection: View {
                 NavigationLink {
                     GrimoireEntriesView(writing: writing, project: project)
                 } label: {
-                    LabeledContent("Entries", value: state.entries.count.formatted())
+                    LabeledContent("Entries", value: state.entryCount.formatted())
                 }
                 .accessibilityIdentifier("writing-grimoire-entries")
             } else {
@@ -368,12 +414,41 @@ private struct GrimoireEntriesView: View {
     let project: WritingProject
     @State private var editing: GrimoireEntry?
     @State private var isNew = false
+    @State private var search = ""
+    @State private var sheetLink = ""
+    @State private var importing = false
+    @State private var imported: GrimoireImportResult?
 
-    private var entries: [GrimoireEntry] { writing.grimoire[project.id]?.entries ?? [] }
+    private var entries: [GrimoireEntry] { writing.grimoireEntries[project.id] ?? [] }
+    private var state: GrimoireState? { writing.grimoire[project.id] }
 
     var body: some View {
         List {
-            ForEach(entries) { entry in
+            Section {
+                Button {
+                    importing = true
+                    Task {
+                        imported = await writing.importGrimoire(project: project.id, url: sheetLink)
+                        importing = false
+                    }
+                } label: {
+                    Label(importing ? "Importing…" : "Import the Celestial Grimoire compendium",
+                          systemImage: "square.and.arrow.down")
+                }
+                .disabled(importing)
+                .accessibilityIdentifier("writing-grimoire-import")
+                TextField("Your copy of the sheet (optional)", text: $sheetLink)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                if let imported {
+                    Text("Added \(imported.added.formatted()) perks"
+                         + (imported.skipped > 0 ? " (\(imported.skipped.formatted()) already here)" : ""))
+                        .font(.footnote)
+                        .accessibilityIdentifier("writing-grimoire-imported")
+                }
+            } footer: {
+                if let credit = state?.importCredit { Text(credit) }
+            }
+            ForEach(WritingRolls.filter(entries, search)) { entry in
                 Button {
                     isNew = false
                     editing = entry
@@ -401,6 +476,8 @@ private struct GrimoireEntriesView: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find an entry")
+        .task { await writing.loadGrimoireEntries(project: project.id) }
         .navigationTitle("Grimoire entries")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

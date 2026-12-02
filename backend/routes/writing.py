@@ -9,7 +9,7 @@ from backend.ai.provider import is_ai_configured
 from backend.ai.writing import summarize_discussion
 from backend.day_boundary import day_key_for
 from backend.db.connection import build_update, get_db, row_to_dict
-from backend.writing import canon_browser, canon_import, canon_tools, gacha, revisioned
+from backend.writing import canon_browser, canon_import, canon_tools, gacha, grimoire_import, revisioned
 from backend.writing import rolls as writing_rolls
 from backend.writing import chapters as writing_chapters
 from backend.writing import notes as writing_notes
@@ -766,14 +766,22 @@ def gacha_roll(project_id):
 
 
 def _grimoire_payload(project) -> dict:
+    """Points, domains and the ledger — not the entries, which the
+    compendium makes thousands of; those are their own route, read only when
+    the list is opened rather than after every roll."""
     db = get_db()
-    entries = db.execute(
-        'SELECT * FROM writing_grimoire_entries WHERE project_id=? ORDER BY position, created_at',
-        (project['id'],)).fetchall()
+    domains = db.execute(
+        'SELECT domain, COUNT(*) AS n FROM writing_grimoire_entries WHERE project_id=?'
+        " AND domain != '' GROUP BY domain ORDER BY MIN(position)", (project['id'],)).fetchall()
+    count = db.execute('SELECT COUNT(*) FROM writing_grimoire_entries WHERE project_id=?',
+                       (project['id'],)).fetchone()[0]
     return {
         'enabled': bool(project['grimoire_enabled']),
         'points': writing_rolls.grimoire_points(db, project),
-        'entries': [writing_rolls.entry_dict(r) for r in entries],
+        'domains': [{'name': r['domain'], 'count': r['n']} for r in domains],
+        'entryCount': count,
+        'importSource': grimoire_import.DEFAULT_SHEET_URL,
+        'importCredit': grimoire_import.CREDIT,
         **_split(writing_rolls.ledger(db, project['id'], 'grimoire')),
     }
 
@@ -784,6 +792,38 @@ def grimoire_state(project_id):
     if project is None:
         return jsonify({'error': 'Not found'}), 404
     return jsonify(_grimoire_payload(project))
+
+
+@bp.get('/projects/<project_id>/grimoire/entries')
+def grimoire_entries(project_id):
+    if _project_row(project_id) is None:
+        return jsonify({'error': 'Not found'}), 404
+    rows = get_db().execute(
+        'SELECT * FROM writing_grimoire_entries WHERE project_id=? ORDER BY position, created_at',
+        (project_id,)).fetchall()
+    return jsonify({'entries': [writing_rolls.entry_dict(r) for r in rows]})
+
+
+@bp.post('/projects/<project_id>/grimoire/import')
+def import_grimoire(project_id):
+    """Fetch the Celestial Grimoire compendium (or the author's copy of it)
+    and add its perks to this book's list."""
+    if _project_row(project_id) is None:
+        return jsonify({'error': 'Not found'}), 404
+    url = (request.json or {}).get('url')
+    if url is not None and not isinstance(url, str):
+        return jsonify({'error': 'url must be text'}), 400
+    try:
+        grimoire_import.export_url(url)
+        entries = grimoire_import.parse_workbook(grimoire_import.fetch(url))
+    except grimoire_import.GrimoireImportError as e:
+        return jsonify({'error': str(e)}), 400
+    db = get_db()
+    result = grimoire_import.add_entries(db, project_id, entries)
+    if result['added']:
+        _touch_project(db, project_id, int(time.time()))
+    db.commit()
+    return jsonify(result), 201
 
 
 def _entry_fields(body: dict, *, partial: bool) -> dict | str:
@@ -797,7 +837,7 @@ def _entry_fields(body: dict, *, partial: bool) -> dict | str:
         if key in body:
             if not isinstance(body[key], str):
                 return f'{key} must be text'
-            out[key] = body[key].strip()[:200 if key == 'domain' else 8000]
+            out[key] = body[key].strip()[:200 if key == 'domain' else grimoire_import.MAX_DESCRIPTION]
     if 'cost' in body or not partial:
         cost = body.get('cost', 0)
         if isinstance(cost, bool) or not isinstance(cost, int) or not 0 <= cost <= 100_000_000:

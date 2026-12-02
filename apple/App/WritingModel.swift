@@ -21,6 +21,8 @@ final class WritingModel: ObservableObject {
     /// (WritingRollViews.swift). Read over the network, like canon.
     @Published var gacha: [String: GachaState] = [:]
     @Published var grimoire: [String: GrimoireState] = [:]
+    /// A book's Grimoire list, read only when it is opened (see GrimoireState).
+    @Published var grimoireEntries: [String: [GrimoireEntry]] = [:]
     @Published var problem: String?
 
     let capture: CaptureModel

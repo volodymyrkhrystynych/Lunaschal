@@ -18,6 +18,8 @@ vi.mock('../../hooks/api', () => ({
       gacha: vi.fn(),
       rollGacha: vi.fn(),
       grimoire: vi.fn(),
+      grimoireEntries: vi.fn(),
+      importGrimoire: vi.fn(),
       rollGrimoire: vi.fn(),
       reroll: vi.fn(),
       noteRoll: vi.fn(),
@@ -81,24 +83,13 @@ const grimoire = (over: Partial<GrimoireState> = {}): GrimoireState => ({
     spent: 50,
     available: 250,
   },
-  entries: [
-    {
-      id: 'e1',
-      name: 'Tidecalling',
-      domain: 'Water',
-      cost: 50,
-      description: '',
-      position: 0,
-    },
-    {
-      id: 'e2',
-      name: 'Starsight',
-      domain: 'Cosmic',
-      cost: 600,
-      description: '',
-      position: 1,
-    },
+  domains: [
+    { name: 'Water', count: 1 },
+    { name: 'Cosmic', count: 1 },
   ],
+  entryCount: 2,
+  importSource: 'https://docs.google.com/spreadsheets/d/x/edit',
+  importCredit: 'Celestial Grimoire compendium by DeAD Scholar',
   kept: [
     roll({
       system: 'grimoire',
@@ -127,6 +118,19 @@ function wrap(node: ReactNode) {
 beforeEach(() => {
   vi.mocked(api.writing.gacha).mockResolvedValue(gacha());
   vi.mocked(api.writing.grimoire).mockResolvedValue(grimoire());
+  vi.mocked(api.writing.grimoireEntries).mockResolvedValue({
+    entries: [
+      {
+        id: 'e1',
+        name: 'Tidecalling',
+        domain: 'Water',
+        cost: 50,
+        description: '',
+        position: 0,
+      },
+    ],
+  });
+  vi.mocked(api.writing.importGrimoire).mockReset();
   vi.mocked(api.writing.rollGacha).mockReset();
   vi.mocked(api.writing.rollGrimoire).mockReset();
   vi.mocked(api.writing.reroll).mockReset();
@@ -212,5 +216,40 @@ describe('GrimoirePanel', () => {
     wrap(<GrimoirePanel projectId="p1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Roll' }));
     expect(await screen.findByText(/Not enough points/)).not.toBeNull();
+  });
+
+  it('reads the entries only once the list is opened', async () => {
+    wrap(<GrimoirePanel projectId="p1" />);
+    const summary = await screen.findByText('Entries (2)');
+    expect(screen.getByRole('option', { name: 'Water (1)' })).not.toBeNull();
+    expect(api.writing.grimoireEntries).not.toHaveBeenCalled();
+    const details = summary.closest('details') as HTMLDetailsElement;
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    expect(await screen.findByText('Tidecalling')).not.toBeNull();
+    expect(api.writing.grimoireEntries).toHaveBeenCalledWith('p1');
+  });
+
+  it('imports the compendium, from a copy when one is pasted', async () => {
+    vi.mocked(api.writing.importGrimoire).mockResolvedValue({
+      added: 2368,
+      skipped: 1,
+      total: 2369,
+    });
+    wrap(<GrimoirePanel projectId="p1" />);
+    const summary = await screen.findByText('Entries (2)');
+    const details = summary.closest('details') as HTMLDetailsElement;
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    fireEvent.change(screen.getByLabelText('Compendium sheet link'), {
+      target: { value: ' https://docs.google.com/spreadsheets/d/mine/edit ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Import compendium' }));
+    expect(await screen.findByText(/Added 2,368 perks/)).not.toBeNull();
+    expect(api.writing.importGrimoire).toHaveBeenCalledWith(
+      'p1',
+      'https://docs.google.com/spreadsheets/d/mine/edit'
+    );
+    expect(screen.getByText(/DeAD Scholar/)).not.toBeNull();
   });
 });

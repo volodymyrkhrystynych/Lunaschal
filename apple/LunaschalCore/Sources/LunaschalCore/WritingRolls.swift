@@ -166,17 +166,44 @@ public struct GrimoirePoints: Codable, Equatable {
     }
 }
 
+public struct GrimoireDomain: Codable, Equatable, Identifiable, Hashable {
+    public var name: String
+    public var count: Int
+    public var id: String { name }
+
+    public init(name: String, count: Int) { self.name = name; self.count = count }
+}
+
+/// What the Grimoire screen needs after every roll. The entries are not in it:
+/// an imported compendium is thousands of them, so they are their own request
+/// (`writingGrimoireEntries`), made only when the list is opened.
 public struct GrimoireState: Codable, Equatable {
     public var enabled: Bool
     public var points: GrimoirePoints
-    public var entries: [GrimoireEntry]
+    public var domains: [GrimoireDomain]
+    public var entryCount: Int
+    /// The compendium sheet `importGrimoire` reads when given no link, and its credit.
+    public var importSource: String?
+    public var importCredit: String?
     public var kept: [WritingRoll]
     public var rerolled: [WritingRoll]
 
-    public init(enabled: Bool = false, points: GrimoirePoints = GrimoirePoints(),
-                entries: [GrimoireEntry] = [], kept: [WritingRoll] = [], rerolled: [WritingRoll] = []) {
-        self.enabled = enabled; self.points = points; self.entries = entries
+    public init(enabled: Bool = false, points: GrimoirePoints = GrimoirePoints(), domains: [GrimoireDomain] = [],
+                entryCount: Int = 0, importSource: String? = nil, importCredit: String? = nil,
+                kept: [WritingRoll] = [], rerolled: [WritingRoll] = []) {
+        self.enabled = enabled; self.points = points; self.domains = domains; self.entryCount = entryCount
+        self.importSource = importSource; self.importCredit = importCredit
         self.kept = kept; self.rerolled = rerolled
+    }
+}
+
+public struct GrimoireImportResult: Codable, Equatable {
+    public var added: Int
+    public var skipped: Int
+    public var total: Int
+
+    public init(added: Int, skipped: Int, total: Int) {
+        self.added = added; self.skipped = skipped; self.total = total
     }
 }
 
@@ -196,13 +223,25 @@ public enum WritingRolls {
         Swift.max(0, words) * Swift.max(0, rate) / 1000 + bonus
     }
 
-    /// Distinct non-empty domains, in first-seen order.
-    public static func domains(_ entries: [GrimoireEntry]) -> [String] {
-        var seen = Set<String>()
-        return entries.compactMap { entry in
-            let domain = entry.domain.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !domain.isEmpty, seen.insert(domain).inserted else { return nil }
-            return domain
+    /// The server's domain summary, for a list held on the phone: each
+    /// non-empty domain once, in first-seen order, with how many entries.
+    public static func domains(_ entries: [GrimoireEntry]) -> [GrimoireDomain] {
+        var order: [String] = []
+        var counts: [String: Int] = [:]
+        for entry in entries where !entry.domain.isEmpty {
+            if counts[entry.domain] == nil { order.append(entry.domain) }
+            counts[entry.domain, default: 0] += 1
+        }
+        return order.map { GrimoireDomain(name: $0, count: counts[$0] ?? 0) }
+    }
+
+    /// Entries whose name or domain contains `query`, ignoring case; all of
+    /// them for a blank query.
+    public static func filter(_ entries: [GrimoireEntry], _ query: String) -> [GrimoireEntry] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return entries }
+        return entries.filter {
+            $0.name.localizedCaseInsensitiveContains(query) || $0.domain.localizedCaseInsensitiveContains(query)
         }
     }
 
@@ -252,6 +291,22 @@ extension JournalAPI {
 
     public func writingGrimoire(projectID: String) async throws -> GrimoireState {
         try JSONDecoder().decode(GrimoireState.self, from: await get("\(try projectPath(projectID))/grimoire", [:]))
+    }
+
+    public func writingGrimoireEntries(projectID: String) async throws -> [GrimoireEntry] {
+        struct Payload: Decodable { let entries: [GrimoireEntry] }
+        return try JSONDecoder().decode(Payload.self, from: await get(
+            "\(try projectPath(projectID))/grimoire/entries", [:])).entries
+    }
+
+    /// Adds the Celestial Grimoire compendium's perks to the book — from the
+    /// default sheet, or from `url`, the author's own copy of it. Entries the
+    /// book already has (same name and domain) are skipped.
+    public func importGrimoire(projectID: String, url: String?) async throws -> GrimoireImportResult {
+        struct Body: Encodable { let url: String? }
+        let url = url?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try JSONDecoder().decode(GrimoireImportResult.self, from: await chatJSON(
+            "\(try projectPath(projectID))/grimoire/import", Body(url: url?.isEmpty == false ? url : nil)))
     }
 
     /// `domain` nil or empty rolls across every domain.
