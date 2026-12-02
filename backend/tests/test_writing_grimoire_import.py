@@ -50,6 +50,7 @@ COMPENDIUM = {
         _perk('Free', 'Barriers and Shields', 'Lyrical Nanoha', 'Benevolence', 'A shield.'),
         _perk('50.0', 'Heart Container', 'Hyrule Warriors', 'Benevolence', 'More life.'),
         _perk('400 CP', 'Healer', 'Terraria', 'Benevolence', 'Mends.'),
+        _perk('300\u00ad', 'That Who Records\u200b', 'Lore Sheet', 'Benevolence\ufeff', 'Writes.'),
         {'A': '4.0'},
         {'C': 'Purchased Perks'},
         _perk('100.0', 'Already Bought', 'Somewhere', 'Benevolence', 'Bought in a copy.'),
@@ -74,6 +75,7 @@ def test_reads_the_roll_pool_the_front_cover_names():
         ('Barriers and Shields', 'Benevolence', 0),
         ('Heart Container', 'Benevolence', 50),
         ('Healer', 'Benevolence', 400),
+        ('That Who Records', 'Benevolence', 300),
         ('Explosion', 'Destruction', 600),
     ]
     assert entries[0]['description'] == 'From Lyrical Nanoha.\n\nA shield.'
@@ -120,13 +122,14 @@ def test_importing_adds_the_perks_once(client, monkeypatch):
 
     resp = client.post('/api/writing/projects/p1/grimoire/import', json={})
     assert resp.status_code == 201
-    assert resp.get_json() == {'added': 3, 'skipped': 1, 'total': 4}
+    assert resp.get_json() == {'added': 4, 'skipped': 1, 'total': 5}
     assert fetched == [None]
 
     # A second import adds nothing, and the author's own Healer is untouched.
     assert client.post('/api/writing/projects/p1/grimoire/import', json={}).get_json()['added'] == 0
     entries = client.get('/api/writing/projects/p1/grimoire/entries').get_json()['entries']
-    assert [e['name'] for e in entries] == ['Healer', 'Barriers and Shields', 'Heart Container', 'Explosion']
+    assert [e['name'] for e in entries] == ['Healer', 'Barriers and Shields', 'Heart Container',
+                                            'That Who Records', 'Explosion']
     assert entries[0]['cost'] == 7
 
 
@@ -136,8 +139,8 @@ def test_the_grimoire_state_carries_domains_not_entries(client, monkeypatch):
     client.post('/api/writing/projects/p1/grimoire/import', json={})
     state = client.get('/api/writing/projects/p1/grimoire').get_json()
     assert 'entries' not in state
-    assert state['entryCount'] == 4
-    assert state['domains'] == [{'name': 'Benevolence', 'count': 3}, {'name': 'Destruction', 'count': 1}]
+    assert state['entryCount'] == 5
+    assert state['domains'] == [{'name': 'Benevolence', 'count': 4}, {'name': 'Destruction', 'count': 1}]
     assert 'DeAD Scholar' in state['importCredit']
 
 

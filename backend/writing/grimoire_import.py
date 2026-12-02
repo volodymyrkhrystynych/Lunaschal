@@ -92,6 +92,16 @@ def fetch(url: str | None) -> bytes:
 
 # --- reading the workbook -----------------------------------------------------
 
+# Zero-width characters the sheet carries at the end of some names ("That Who
+# Records\u200b"); `str.strip()` leaves them, and they would split a name from
+# the same name typed by hand.
+_INVISIBLE = dict.fromkeys(map(ord, '\u200b\u200c\u200d\u2060\ufeff\u00ad'))
+
+
+def _clean(text: str | None) -> str:
+    return (text or '').translate(_INVISIBLE).strip()
+
+
 def _column(ref: str) -> str:
     return re.match(r'[A-Z]+', ref).group(0)
 
@@ -143,7 +153,7 @@ def _key(title: str) -> str:
 def _cost(text: str | None) -> int | None:
     if text is None:
         return None
-    text = text.strip()
+    text = _clean(text)
     if text.lower() == 'free':
         return 0
     match = re.match(r'(\d+)', text.replace(',', ''))
@@ -170,16 +180,16 @@ def parse_workbook(data: bytes) -> list[dict]:
         for cells in rows[rows.index(header) + 1:]:
             if any(v.strip() == 'Purchased Perks' for v in cells.values()):
                 break
-            title = (cells.get('D') or '').strip()
+            title = _clean(cells.get('D'))
             cost = _cost(cells.get('C'))
             if not title or cost is None:
                 continue
-            text = (cells.get('G') or '').strip()
-            source = (cells.get('E') or '').strip()
+            text = _clean(cells.get('G'))
+            source = _clean(cells.get('E'))
             description = f'From {source}.\n\n{text}' if source and text else (text or source)
             entries.append({
                 'name': title[:200],
-                'domain': ((cells.get('F') or '').strip() or domain_default)[:200],
+                'domain': (_clean(cells.get('F')) or domain_default)[:200],
                 'cost': cost,
                 'description': description[:MAX_DESCRIPTION],
             })
