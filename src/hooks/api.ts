@@ -3557,6 +3557,8 @@ export interface GamingChoice {
   kind: 'todo' | 'chat_todo';
   id: string;
   title: string;
+  /** Already finished toward this step when the card was staged: it pays as is. */
+  done?: boolean;
 }
 
 /** The session a review or start unlock opened (backend/gaming/session.py). */

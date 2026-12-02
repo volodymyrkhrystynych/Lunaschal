@@ -191,16 +191,26 @@ def answer_note(proposals: list[dict], conversation_id: str | None = None,
         return note + 'If they want to play, ask them to tell you when work is done.'
     data = card.get('data') or {}
     label = CARD_LABELS[card['kind']]
-    todos = ', '.join(c.get('title', '') for c in data.get('choices') or [])
-    todo_line = (f' Before it works they have to finish one of these to-dos: {todos}. Name them and say '
-                 'that ticking one off is what makes the card work.' if todos else '')
+    choices = data.get('choices') or []
+    done = ', '.join(c.get('title', '') for c in choices if c.get('done'))
+    todos = ', '.join(c.get('title', '') for c in choices if not c.get('done'))
+    if done:
+        todo_line = (f' They already finished {done}, which pays for it: the card works as it is. Say so, '
+                     'and do not ask them to finish anything else first.')
+    elif todos:
+        todo_line = (f' Before it works they have to finish one of these to-dos: {todos}. Name them and say '
+                     'that ticking one off is what makes the card work.')
+    else:
+        todo_line = ''
+    paid = bool(done)
     stop_line = (' The card asks when they will stop playing; they pick that on the card.'
                  if card['kind'] != 'extend_gaming' else '')
     rules = (f'Games stay locked until they tap {label}, so do not call them unlocked or say time was '
              'added, and never say you cannot unlock games.')
     if card['kind'] == 'extend_gaming':
+        when = 'now' if paid else 'once one is done'
         return (f'\n\nAn {label} card is showing under this reply: it buys one more hour of play.'
-                f'{todo_line} Tell them to tap {label} once one is done. {rules}')
+                f'{todo_line} Tell them to tap {label} {when}. {rules}')
     if card['kind'] == 'start_gaming':
         return (f'\n\nA {label} card is showing under this reply. It opens a session of two hours, '
                 f'and more hours can be bought with to-dos later.{stop_line} Tell them to tap {label} '
@@ -293,7 +303,7 @@ def end_workday(event: dict, now: int | None = None):
             result['gaming'] = (f"{current['remainingMinutes']} minutes of play left and no more can be added: {why}."
                                 if not current['over'] else f'Game time is over for today: {why}.')
             return json.dumps(result), event
-        choices = state['choices']
+        choices = lock.card_choices(db, day, lock.unlock_row(db, day))
         if not choices:
             lock.extend(db, {'waived': True}, now)
             result['gaming'] = 'No to-dos are open, so an hour was added outright.'
@@ -310,7 +320,7 @@ def end_workday(event: dict, now: int | None = None):
         event['proposal'] = {'kind': 'unlock_gaming', 'data': {
             'day': day, 'rating': today['rating'], 'done': today['done'], 'missed': today['missed'],
             'open': result['openItems'][:10], 'workEnd': state['workEnd'], 'pauseInference': True,
-            'choices': state['choices'], 'stagedAt': now, 'stopAt': None}}
+            'choices': lock.card_choices(db, day), 'stagedAt': now, 'stopAt': None}}
         return json.dumps(result), event
     result['gaming'] = 'A Start gaming card is now in front of the user. Nothing is unlocked until they accept it.'
     event['title'] = 'Start gaming'

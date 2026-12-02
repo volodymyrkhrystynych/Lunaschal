@@ -173,6 +173,24 @@ def next_choices(db, day: str, row: dict | None = None) -> list[dict]:
             if (c['kind'], c['id']) not in used][:session.CHOICES]
 
 
+def paid_since(db, day: str, row: dict | None) -> int:
+    """From when a finished to-do pays for the next step: the day's start for
+    the unlock, else the unlock or the newest hour bought — so a to-do done
+    before the step it could have bought cannot be saved up for a later one."""
+    if row is None:
+        return day_bounds(day)[0]
+    return max([row['unlocked_at']] + [e['created_at'] for e in session.extensions(db, day)])
+
+
+def card_choices(db, day: str, row: dict | None = None) -> list[dict]:
+    """What a gaming card lists: to-dos already finished toward the next step
+    first (`done`, so the card can be accepted as it is), then the open ones,
+    five in all. A repeating to-do, open again once ticked, is listed once."""
+    done = session.finished(db, paid_since(db, day, row), session.spent(db, day, row))
+    seen = {(c['kind'], c['id']) for c in done}
+    return (done + [c for c in next_choices(db, day, row) if (c['kind'], c['id']) not in seen])[:session.CHOICES]
+
+
 def unlock(db, day: str, method: str, *, reason: str | None = None, rating: int | None = None,
            stop_at: str | None = None, earned_by: dict | None = None,
            now: int | None = None) -> dict:
@@ -268,9 +286,7 @@ def extend_with(db, choice: dict | None, now: int | None = None) -> dict:
         if next_choices(db, day, row):
             raise ValueError('Finish one of the open to-dos first')
         return extend(db, {'waived': True}, now)
-    bought = session.extensions(db, day)
-    since = max([row['unlocked_at']] + [e['created_at'] for e in bought])
-    if not session.completed_since(db, choice, since):
+    if not session.completed_since(db, choice, paid_since(db, day, row)):
         raise ValueError('That to-do has not been finished since your last hour')
     table = 'todos' if choice['kind'] == 'todo' else 'chat_todos'
     found = db.execute(f'SELECT title FROM {table} WHERE id=?', (choice['id'],)).fetchone()
@@ -292,22 +308,26 @@ def record_play(db, day: str, now: int, interval: int) -> None:
 
 def earned_for(db, day: str, data: dict, now: int) -> dict:
     """What a card's to-do requirement was met with: the first offered to-do
-    finished since the card was staged, or a waiver when it offered none and
-    none is open now. ValueError names what is still to do."""
+    finished since the step was last paid for (`paid_since`) that has not
+    paid already, or a waiver when the card offered none and none is open
+    now. Measured from the server's own rows rather than from when the card
+    was staged, so a to-do ticked off just before asking still counts.
+    ValueError names what is still to do."""
+    row = unlock_row(db, day)
+    used = session.spent(db, day, row)
     offered = [c for c in (data.get('choices') or [])
                if isinstance(c, dict) and c.get('kind') in ('todo', 'chat_todo') and isinstance(c.get('id'), str)]
-    start = day_bounds(day)[0]
-    staged = data.get('stagedAt')
-    # A phone may send the number back as a float; anything else counts from the day's start.
-    since = (min(max(int(staged), start), now)
-             if isinstance(staged, (int, float)) and not isinstance(staged, bool) else start)
     if not offered:
-        if next_choices(db, day, unlock_row(db, day)):
+        if next_choices(db, day, row):
             raise ValueError('There are open to-dos now — ask me again for a fresh card')
         return {'waived': True}
-    hit = session.first_completed(db, offered, since)
+    since = min(paid_since(db, day, row), now)
+    unspent = [c for c in offered if (c['kind'], c['id']) not in used]
+    hit = session.first_completed(db, unspent, since)
     if hit is None:
-        titles = ', '.join(str(c.get('title') or '') for c in offered)
+        titles = ', '.join(str(c.get('title') or '') for c in unspent or offered)
+        if len(unspent) < len(offered) and not unspent:
+            raise ValueError('That to-do already bought time today')
         raise ValueError(f'Finish one of these first: {titles}')
     return hit
 

@@ -73,6 +73,9 @@ final class GamingLockTests: XCTestCase {
         let unlock = ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "unlock_gaming", "data": {"rating": 4, "stopAt": null, "choices": [{"kind": "todo", "id": "t1", "title": "Dishes"}]}}"#)!)!
         XCTAssertTrue(unlock.isGamingCard)
         XCTAssertEqual(unlock.gamingChoices, [GamingChoice(kind: "todo", id: "t1", title: "Dishes")])
+        XCTAssertFalse(unlock.gamingChoices[0].isDone)
+        let paid = ChatProposal(JSONValue.parse(#"{"id": "4", "kind": "extend_gaming", "data": {"choices": [{"kind": "todo", "id": "t1", "title": "Dishes", "done": true}, {"kind": "todo", "id": "t2", "title": "Stretch"}]}}"#)!)!
+        XCTAssertEqual(paid.gamingChoices.map(\.isDone), [true, false])
         let started = ChatProposal(JSONValue.parse(#"{"id": "2", "kind": "start_gaming", "data": {"stopAt": "23:00"}, "status": "accepted", "result": {"stopAt": "23:00"}}"#)!)!
         XCTAssertEqual(started.headline, "Start gaming?")
         XCTAssertEqual(started.resolvedLabel, "Games unlocked · until 23:00")

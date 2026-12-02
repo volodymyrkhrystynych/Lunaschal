@@ -372,7 +372,7 @@ private struct GamingCardFields: View {
             Text(kind == "extend_gaming" ? "Finish one of these for another hour:" : "Finish one of these first:")
                 .font(.caption.weight(.medium))
             ForEach(choices) { choice in
-                let done = finished.contains(choice.id)
+                let done = choice.isDone || finished.contains(choice.id)
                 Button {
                     Task { await finish(choice) }
                 } label: {
