@@ -119,7 +119,6 @@ def tick(now=None):
         # Covers a crash after the PDF was stored but before the job completed.
         if not issues.get_issue(date):
             pressreader.download_issue(date)
-            sync.sync_today()
     except FileExistsError:
         pass  # Manual import won the race; its immutable issue is already ready.
     except pressreader.SignInRequired as exc:
@@ -135,6 +134,11 @@ def tick(now=None):
         db.execute('UPDATE newspaper_downloads SET status=?, error=?, next_attempt_at=?, updated_at=? WHERE date=?',
                    (status, error, now + 3600, int(time.time()), date))
         db.commit()
+    # Front pages come from frontpages.com, not PressReader, so a failed issue
+    # must not cost the day its covers too -- it used to, because the sync ran
+    # only after a successful download. Idempotent per (paper, date), and it
+    # catches its own errors per paper.
+    sync.sync_today()
 
 
 def start_newspaper_scheduler():
@@ -152,7 +156,7 @@ def start_newspaper_scheduler():
                 try:
                     tick()
                 except Exception:
-                    logger.warning('Newspaper download queue tick failed')
+                    logger.exception('Newspaper download queue tick failed')
                 _wake.wait(60)
 
         _thread = threading.Thread(target=run, name='newspaper-downloads', daemon=True)
