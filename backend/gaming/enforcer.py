@@ -73,12 +73,22 @@ def announce(what: list[str], now: int | None = None) -> str | None:
 
 
 def extend_card(db, day: str, now: int) -> dict | None:
-    """A pending extend card offering today's five to-dos, or None when none is open."""
-    offered = lock.next_choices(db, day, lock.unlock_row(db, day))
+    """A pending extend card offering today's five to-dos (any already finished
+    toward the next hour first), or None when there are none."""
+    offered = lock.card_choices(db, day, lock.unlock_row(db, day))
     if not offered:
         return None
     return {'id': str(ULID()), 'kind': 'extend_gaming', 'status': 'pending',
             'data': {'day': day, 'choices': offered, 'stagedAt': now}}
+
+
+def _cost_line(card: dict) -> str:
+    """What the extend card's hour costs, said in the message above it."""
+    choices = card['data']['choices']
+    done = [c['title'] for c in choices if c.get('done')]
+    if done:
+        return f'{done[0]} is already done — tap Another hour for one more.'
+    return 'Finish one of these for another hour: ' + ', '.join(c['title'] for c in choices) + '.'
 
 
 def _offer_more(db, day: str, now: int) -> tuple[dict | None, bool]:
@@ -110,8 +120,7 @@ def warn(db, day: str, state: dict, now: int) -> str | None:
                        f'Enjoy it{_until(state)}.')
         else:
             meta['proposals'] = [card]
-            titles = ', '.join(c['title'] for c in card['data']['choices'])
-            content = (f'{left} minutes of play left. Finish one of these for another hour: {titles}.')
+            content = f'{left} minutes of play left. {_cost_line(card)}'
     elif state['limitedBy'] == 'stop':
         content = f"{left} minutes until your stop time ({state['stopAt']}). Time to find a save point."
     else:
@@ -137,7 +146,7 @@ def announce_end(db, day: str, state: dict, what: list[str], now: int) -> str | 
         content = f"Game time's up — I closed {listed}."
         if card is not None:
             meta['proposals'] = [card]
-            content += ' Finish one of these for another hour: ' + ', '.join(c['title'] for c in card['data']['choices']) + '.'
+            content += ' ' + _cost_line(card)
     else:
         content = f"That's the {state['capMinutes'] // 60} hours for today — I closed {listed}."
     sent = deliver(content, meta, title="Game time's up", body=content,

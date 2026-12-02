@@ -81,6 +81,27 @@ def completed_since(db, choice: dict, since: int) -> bool:
     return False
 
 
+def finished(db, since: int, used: set[tuple[str, str]], limit: int = CHOICES) -> list[dict]:
+    """To-dos finished at or after `since` that have not bought anything yet,
+    newest first, marked `done`. These go at the top of a gaming card, so a
+    to-do ticked off before asking still pays for the step it was done for.
+    Read from the completion log for the same reason as `completed_since`; a
+    bar row that restates a to-do is left out, since ticking either ticks both."""
+    rows = [('todo', r['ref_id'], r['title'], r['at']) for r in db.execute(
+        "SELECT e.ref_id, COALESCE(t.title, e.title) AS title, MAX(e.created_at) AS at"
+        " FROM task_events e LEFT JOIN todos t ON t.id = e.ref_id"
+        " WHERE e.kind='todo_completed' AND e.ref_id IS NOT NULL AND e.created_at >= ?"
+        " GROUP BY e.ref_id", (since,))]
+    listed = {ref for _, ref, _, _ in rows}
+    rows += [('chat_todo', r['id'], r['title'], r['completed_at']) for r in db.execute(
+        'SELECT id, title, completed_at, source_type, source_id FROM chat_todos'
+        ' WHERE done=1 AND completed_at >= ?', (since,))
+        if not (r['source_type'] == 'todo' and r['source_id'] in listed)]
+    rows = [r for r in rows if (r[0], r[1]) not in used]
+    rows.sort(key=lambda r: -(r[3] or 0))
+    return [{'kind': kind, 'id': ref, 'title': title or '', 'done': True} for kind, ref, title, _ in rows[:limit]]
+
+
 def first_completed(db, offered: list, since: int) -> dict | None:
     for choice in offered:
         if isinstance(choice, dict) and completed_since(db, choice, since):

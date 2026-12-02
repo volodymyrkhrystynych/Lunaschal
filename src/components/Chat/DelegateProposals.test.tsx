@@ -627,6 +627,28 @@ describe('unlock_gaming', () => {
     expect((accept as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('shows a to-do finished before asking as already ticked', () => {
+    renderProposals([
+      {
+        id: 'e1',
+        kind: 'extend_gaming',
+        status: 'pending',
+        data: {
+          day: '2026-11-11',
+          choices: [
+            { kind: 'todo', id: 't1', title: 'Dishes', done: true },
+            { kind: 'todo', id: 't2', title: 'Stretch' },
+          ],
+        },
+      },
+    ]);
+    const dishes = screen.getByRole('button', { name: /Dishes/ });
+    expect(dishes.textContent).toContain('☑');
+    expect((dishes as HTMLButtonElement).disabled).toBe(true);
+    const stretch = screen.getByRole('button', { name: /Stretch/ });
+    expect(stretch.textContent).toContain('☐');
+  });
+
   it('says what the start and extend cards did', () => {
     renderProposals([
       {
