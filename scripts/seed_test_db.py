@@ -1587,6 +1587,51 @@ def seed_writing(db):
         (project_id, source_id, ts(12)),
     )
 
+    # Both roll systems switched on, so the book shows its Gacha and Grimoire
+    # sections, each with one kept roll and one rerolled one in its history.
+    db.execute(
+        'UPDATE writing_projects SET gacha_enabled=1, gacha_filters=?, grimoire_enabled=1,'
+        ' grimoire_points_per_1000=100, grimoire_bonus_points=50 WHERE id=?',
+        ('{"noNsfw": true, "noTech": false, "noCharacterFamiliars": false}', project_id),
+    )
+    kept_gacha, rerolled_gacha = new_id(), new_id()
+    for roll_id, name, rarity, replaced_by, rerolled_at in [
+        (rerolled_gacha, 'Intermediate Cooking', 2.3, kept_gacha, ts(11)),
+        (kept_gacha, 'Iaijutsu', 3.4, None, None),
+    ]:
+        db.execute(
+            'INSERT INTO writing_rolls (id, project_id, system, category, requested_category, tier, name,'
+            ' rarity, description, note, rerolled_at, replaced_by, created_at, updated_at)'
+            " VALUES (?, ?, 'gacha', 'skill', 'skill', 'gold', ?, ?, ?, ?, ?, ?, ?, ?)",
+            (roll_id, project_id, name, rarity, f'Demo roll: {name}.',
+             'Lyra learns it from the old keeper.' if replaced_by is None else '',
+             rerolled_at, replaced_by, ts(11), ts(11)),
+        )
+    entry_ids = []
+    for position, (name, domain, cost) in enumerate([
+        ('Tidecalling', 'Water', 50), ('Lantern Ward', 'Light', 100), ('Starsight', 'Cosmic', 600),
+    ]):
+        entry_ids.append(new_id())
+        db.execute(
+            'INSERT INTO writing_grimoire_entries (id, project_id, name, domain, cost, description,'
+            ' position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (entry_ids[-1], project_id, name, domain, cost, f'Demo grimoire entry: {name}.',
+             position, ts(12), ts(12)),
+        )
+    kept_grimoire, rerolled_grimoire = new_id(), new_id()
+    for roll_id, index, replaced_by, rerolled_at in [
+        (rerolled_grimoire, 1, kept_grimoire, ts(10)),
+        (kept_grimoire, 0, None, None),
+    ]:
+        name, domain, cost = [('Tidecalling', 'Water', 50), ('Lantern Ward', 'Light', 100)][index]
+        db.execute(
+            'INSERT INTO writing_rolls (id, project_id, system, category, name, cost, description,'
+            ' entry_id, rerolled_at, replaced_by, created_at, updated_at)'
+            " VALUES (?, ?, 'grimoire', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (roll_id, project_id, domain, name, cost, f'Demo grimoire entry: {name}.',
+             entry_ids[index], rerolled_at, replaced_by, ts(10), ts(10)),
+        )
+
     return project_id
 
 

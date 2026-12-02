@@ -22,7 +22,7 @@ device's view of it.
 """
 from backend.db.connection import get_db
 from backend.recall import clip_doc
-from backend.writing import canon_tools
+from backend.writing import canon_tools, rolls
 
 # Pinned notes ride in every turn's prompt, so the whole block has a budget.
 # Past it the rest are named and left to `writing_read`.
@@ -111,7 +111,7 @@ def _has_canon(project_id: str) -> bool:
 def system_prompt(project_id: str, chapter: tuple | None = None) -> str:
     db = get_db()
     project = db.execute(
-        'SELECT title, description FROM writing_projects WHERE id=?', (project_id,)
+        'SELECT * FROM writing_projects WHERE id=?', (project_id,)
     ).fetchone()
     title = project['title'] if project else 'Untitled'
     prompt = (f'You are a creative writing partner helping the author develop '
@@ -153,6 +153,13 @@ def system_prompt(project_id: str, chapter: tuple | None = None) -> str:
         passage = rest[0] if rest else None
         if passage and passage.strip():
             prompt += PASSAGE.format(passage=passage)
+
+    if project:
+        rolled = rolls.kept_summary(db, project)
+        if rolled:
+            prompt += ('\n\nWhat the author has rolled for the protagonist so far — the '
+                       'story\'s established powers, items and traits. Treat them as canon '
+                       'for this story and keep to what each description says:\n' + rolled)
 
     prompt += f'\n\n{BRIEF}\n\n{NOTEBOOK}\n\n{CHAPTERS}'
     if _has_canon(project_id):

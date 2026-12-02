@@ -8,18 +8,27 @@ interface Props {
 
 const POLL_MS = 2000;
 
-function statusLine(source: CanonSource): string {
+export function statusLine(source: CanonSource): string {
   if (source.status === 'importing') {
     const p = source.progress;
+    if (p?.blocked) return `Blocked: ${p.blocked}`;
+    if (p?.waitingForBrowser)
+      return `Waiting for the browser extension — open its Canon tab on the desktop${
+        p.pages ? ` (${p.pages.toLocaleString()} pages so far)` : ''
+      }`;
     if (p?.stage === 'downloading') return 'Downloading the dump…';
-    return `Importing… ${p?.pages ?? 0} pages so far`;
+    if (p?.stage === 'redirects')
+      return `Reading redirects… ${(p.pages ?? 0).toLocaleString()} pages`;
+    return `Importing… ${(p?.pages ?? 0).toLocaleString()} pages so far`;
   }
   if (source.status === 'error') return source.error || 'Import failed';
   return `${source.pages.toLocaleString()} pages`;
 }
 
-/** The source work a fanfic is set in: Fandom wikis imported from their XML
- * dumps (backend/writing/canon_import.py), shared across projects and linked
+/** The source work a fanfic is set in: Fandom wikis crawled through the
+ * browser extension (backend/writing/canon_browser.py — Fandom refuses the
+ * server) or imported from an XML dump file (backend/writing/canon_import.py),
+ * shared across projects and linked
  * per project. A linked, ready source is what gives this project's
  * discussions `canon_search`/`canon_read` — nothing else in the app can
  * search it. */
@@ -104,7 +113,7 @@ export function CanonPanel({ projectId }: Props) {
                   fetchUrl.mutate(url.trim());
                 if (e.key === 'Escape') setAdding(false);
               }}
-              placeholder="https://<wiki>.fandom.com or a dump link"
+              placeholder="https://<wiki>.fandom.com"
               aria-label="Wiki or dump URL"
               className="flex-1 min-w-0 px-2 py-1 text-xs rounded bg-white/5 border border-white/20 text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] focus:outline-none focus:border-[var(--color-primary)]"
             />
@@ -137,8 +146,9 @@ export function CanonPanel({ projectId }: Props) {
             }}
           />
           <p className="text-[11px] text-[var(--color-text-muted)]">
-            A wiki link finds the dump on its Special:Statistics page. Fandom
-            content is CC BY-SA.
+            A wiki link is crawled by the Lunaschal browser extension — open its
+            Canon tab on the desktop and leave it running. Fandom content is CC
+            BY-SA.
           </p>
         </div>
       )}
@@ -178,14 +188,18 @@ export function CanonPanel({ projectId }: Props) {
               {statusLine(source)}
             </span>
           </label>
-          {source.status !== 'importing' && (
+          {(source.status !== 'importing' || source.method === 'browser') && (
             <button
               onClick={() => {
-                if (confirm(`Delete "${source.name}" for every project?`))
+                const verb =
+                  source.status === 'importing' ? 'Stop importing' : 'Delete';
+                if (confirm(`${verb} "${source.name}" for every project?`))
                   remove.mutate(source.id);
               }}
               className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-white/20 text-[var(--color-text-muted)] hover:text-red-400 transition-all shrink-0"
-              title="Delete"
+              title={
+                source.status === 'importing' ? 'Stop importing' : 'Delete'
+              }
             >
               ✕
             </button>

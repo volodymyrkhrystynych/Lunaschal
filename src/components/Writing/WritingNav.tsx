@@ -8,7 +8,8 @@ import {
 } from '../../shortcuts/ShortcutProvider';
 
 export type Selection = {
-  kind: 'chapter' | 'note' | 'discussion';
+  // 'gacha' and 'grimoire' carry the project id: there is one of each per book.
+  kind: 'chapter' | 'note' | 'discussion' | 'gacha' | 'grimoire';
   id: string;
 } | null;
 
@@ -317,6 +318,26 @@ export function WritingNav({ projectId, selection, onSelect }: Props) {
           No discussions yet
         </div>
       )}
+
+      <div className="flex items-center justify-between px-2 pt-3 pb-1">
+        <span className="text-xs font-semibold text-[var(--color-text-muted)] uppercase tracking-wider">
+          Rolls
+        </span>
+      </div>
+      <div
+        className={rowClass('gacha', projectId)}
+        onClick={() => onSelect({ kind: 'gacha', id: projectId })}
+      >
+        <span className="text-sm truncate flex-1 min-w-0">Chaos Gacha</span>
+      </div>
+      <div
+        className={rowClass('grimoire', projectId)}
+        onClick={() => onSelect({ kind: 'grimoire', id: projectId })}
+      >
+        <span className="text-sm truncate flex-1 min-w-0">
+          Celestial Grimoire
+        </span>
+      </div>
 
       <CanonPanel projectId={projectId} />
     </div>

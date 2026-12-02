@@ -1688,6 +1688,60 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Source: saltroads.fandom.com (Fandom wiki), CC BY-SA 3.0."].exists)
     }
 
+    // The Chaos Gacha and the Celestial Grimoire: a roll joins what the book
+    // has, and a reroll folds it away as history (refunding grimoire points).
+    func testWritingRollsOnTheGachaAndGrimoireAndRerolls() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-writingFixture")
+        app.launch()
+        openWritingBook(app)
+        let gacha = app.segmentedControls.buttons["Chaos Gacha"]
+        XCTAssertTrue(gacha.waitForExistence(timeout: 5))
+        gacha.tap()
+        XCTAssertTrue(app.staticTexts["Reef Lungs"].waitForExistence(timeout: 5))
+        app.buttons["writing-gacha-roll"].tap()
+        let rolled = app.staticTexts["Tide Compass"]
+        XCTAssertTrue(rolled.waitForExistence(timeout: 5))
+        rolled.swipeLeft()
+        app.buttons["writing-reroll"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Rerolled (1)"].waitForExistence(timeout: 5)
+                      || app.staticTexts["Rerolled (1)"].exists)
+
+        app.segmentedControls.buttons["Celestial Grimoire"].tap()
+        let available = app.staticTexts["writing-grimoire-available"]
+        XCTAssertTrue(available.waitForExistence(timeout: 5))
+        XCTAssertEqual(available.label, 260.formatted())
+        app.buttons["writing-grimoire-roll"].tap()
+        XCTAssertTrue(app.staticTexts["Lantern Ward"].waitForExistence(timeout: 5))
+        XCTAssertEqual(available.label, 160.formatted())
+    }
+
+    // A book with the systems off shows no roll sections until they are
+    // switched on in its details.
+    func testWritingRollSectionsFollowTheBooksSettings() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-writingFixture")
+        app.launch()
+        openMore(app, "Writing")
+        let keeper = app.buttons.matching(identifier: "writing-project").element(boundBy: 1)
+        XCTAssertTrue(keeper.waitForExistence(timeout: 5))
+        keeper.tap()
+        XCTAssertTrue(app.segmentedControls.buttons["Chapters"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.segmentedControls.buttons["Chaos Gacha"].exists)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        XCTAssertTrue(keeper.waitForExistence(timeout: 5))
+        keeper.swipeLeft()
+        app.buttons["Rename"].firstMatch.tap()
+        let toggle = app.switches["writing-gacha-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
+        app.buttons["writing-details-save"].tap()
+        keeper.tap()
+        XCTAssertTrue(app.segmentedControls.buttons["Chaos Gacha"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.segmentedControls.buttons["Celestial Grimoire"].exists)
+    }
+
     // A question rather than a change: asked from the composer, and an
     // answered one turned into a plan without starting over.
     func testCodeQuestionIsAskedAndBecomesAPlan() {

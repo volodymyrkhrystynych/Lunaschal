@@ -3,8 +3,9 @@ import Foundation
 import FoundationNetworking
 #endif
 
-// Canon: the original work a fanfic is set in, imported on the server from a
-// Fandom wiki's XML dump (backend/writing/canon_import.py) and linked to books.
+// Canon: the original work a fanfic is set in, crawled from a Fandom wiki by
+// the desktop browser extension (backend/writing/canon_browser.py — Fandom
+// refuses the server) or imported from an XML dump, and linked to books.
 // Read over the network only — a dump is tens to hundreds of MB, and the phone
 // asks the same project-scoped search the discussion's canon_search runs, so a
 // book never shows a wiki it is not linked to.
@@ -22,6 +23,16 @@ public struct WritingCanonSource: Codable, Equatable, Identifiable {
     public struct Progress: Codable, Equatable {
         public var stage: String?
         public var pages: Int?
+        /// A browser crawl with no extension Canon tab connected.
+        public var waitingForBrowser: Bool?
+        /// The wiki refused the browser; the user clears it there, then Retries.
+        public var blocked: String?
+
+        public init(stage: String? = nil, pages: Int? = nil, waitingForBrowser: Bool? = nil,
+                    blocked: String? = nil) {
+            self.stage = stage; self.pages = pages
+            self.waitingForBrowser = waitingForBrowser; self.blocked = blocked
+        }
     }
 
     public init(id: String, name: String, wikiHost: String? = nil, status: String = "ready", pages: Int = 0,
@@ -54,6 +65,11 @@ public struct WritingCanonSource: Codable, Equatable, Identifiable {
         switch status {
         case "importing":
             let pages = progress?.pages ?? 0
+            if let blocked = progress?.blocked, !blocked.isEmpty { return "Blocked: \(blocked)" }
+            if progress?.waitingForBrowser == true {
+                return "Waiting for the browser extension's Canon tab on the desktop"
+                    + (pages > 0 ? " — \(pages.formatted()) pages so far" : "")
+            }
             return pages > 0 ? "Importing — \(pages.formatted()) pages so far" : "Importing…"
         case "ready": return "\(pages.formatted()) pages"
         default: return error ?? "Import failed"
@@ -117,8 +133,9 @@ extension JournalAPI {
             "api/writing/projects/\(try Self.pathID(projectID))/canon/read", ["id": id]))
     }
 
-    /// Starts importing a wiki from its URL (or a dump's); the server finds the
-    /// dump and imports it in the background, so the reply is only the id.
+    /// Starts importing a wiki from its URL. The desktop browser extension's
+    /// Canon tab does the crawling, so the reply is only the id; a link to a
+    /// dump file is still downloaded by the server.
     public func importWritingCanon(url: String) async throws -> String {
         struct Reply: Decodable { let id: String }
         return try JSONDecoder().decode(Reply.self, from: await chatJSON("api/writing/canon/fetch", ["url": url])).id

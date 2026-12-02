@@ -1,5 +1,7 @@
+import json
 import re
 import time
+from urllib.parse import urlparse
 from flask import Blueprint, jsonify, request
 from ulid import ULID
 from backend import authorship
@@ -7,7 +9,8 @@ from backend.ai.provider import is_ai_configured
 from backend.ai.writing import summarize_discussion
 from backend.day_boundary import day_key_for
 from backend.db.connection import build_update, get_db, row_to_dict
-from backend.writing import canon_import, canon_tools, revisioned
+from backend.writing import canon_browser, canon_import, canon_tools, gacha, revisioned
+from backend.writing import rolls as writing_rolls
 from backend.writing import chapters as writing_chapters
 from backend.writing import notes as writing_notes
 
@@ -42,12 +45,20 @@ def _touch_project(db, project_id: str | None, now: int) -> None:
 
 # --- Projects ---
 
+def _project_dict(row) -> dict:
+    out = row_to_dict(row)
+    out['gachaEnabled'] = bool(row['gacha_enabled'])
+    out['grimoireEnabled'] = bool(row['grimoire_enabled'])
+    out['gachaFilters'] = writing_rolls.filters_of(row)
+    return out
+
+
 @bp.get('/projects')
 def list_projects():
     rows = get_db().execute(
         'SELECT * FROM writing_projects ORDER BY updated_at DESC'
     ).fetchall()
-    return jsonify([row_to_dict(r) for r in rows])
+    return jsonify([_project_dict(r) for r in rows])
 
 
 @bp.post('/projects')
@@ -71,7 +82,7 @@ def get_project(project_id):
     row = get_db().execute('SELECT * FROM writing_projects WHERE id=?', (project_id,)).fetchone()
     if not row:
         return jsonify({'error': 'Not found'}), 404
-    return jsonify(row_to_dict(row))
+    return jsonify(_project_dict(row))
 
 
 @bp.patch('/projects/<project_id>')
@@ -87,6 +98,26 @@ def update_project(project_id):
         if goal is not None and (isinstance(goal, bool) or not isinstance(goal, int) or goal <= 0):
             return jsonify({'error': 'dailyWordGoal must be a positive whole number or null'}), 400
         updates['daily_word_goal'] = goal
+    for key, column in (('gachaEnabled', 'gacha_enabled'), ('grimoireEnabled', 'grimoire_enabled')):
+        if key in body:
+            if not isinstance(body[key], bool):
+                return jsonify({'error': f'{key} must be true or false'}), 400
+            updates[column] = int(body[key])
+    if 'gachaFilters' in body:
+        filters = body['gachaFilters']
+        if not isinstance(filters, dict):
+            return jsonify({'error': 'gachaFilters must be an object'}), 400
+        updates['gacha_filters'] = json.dumps({k: bool(filters.get(k)) for k in gacha.FILTERS})
+    if 'grimoirePointsPer1000' in body:
+        rate = body['grimoirePointsPer1000']
+        if isinstance(rate, bool) or not isinstance(rate, int) or not 0 <= rate <= 1_000_000:
+            return jsonify({'error': 'grimoirePointsPer1000 must be a whole number of points'}), 400
+        updates['grimoire_points_per_1000'] = rate
+    if 'grimoireBonusPoints' in body:
+        bonus = body['grimoireBonusPoints']
+        if isinstance(bonus, bool) or not isinstance(bonus, int) or abs(bonus) > 100_000_000:
+            return jsonify({'error': 'grimoireBonusPoints must be a whole number'}), 400
+        updates['grimoire_bonus_points'] = bonus
     build_update(get_db(), 'writing_projects', updates, 'id=?', (project_id,))
     get_db().commit()
     return jsonify({'success': True})
@@ -108,7 +139,7 @@ def project_bundle(project_id):
         'SELECT * FROM writing_context_docs WHERE project_id=? ORDER BY created_at ASC', (project_id,)
     ).fetchall()
     return jsonify({
-        'project': row_to_dict(project),
+        'project': _project_dict(project),
         'chapters': authorship.attach(db, 'writing_chapters', [row_to_dict(r) for r in chapters]),
         'notes': authorship.attach(db, 'writing_context_docs', [row_to_dict(r) for r in notes]),
     })
@@ -494,7 +525,7 @@ def summarize_conversation(conv_id):
 def _canon_dict(row) -> dict:
     out = row_to_dict(row)
     out.pop('filename', None)
-    live = canon_import.progress(row['id'])
+    live = canon_browser.progress(row) or canon_import.progress(row['id'])
     if live:
         out['progress'] = live
     return out
@@ -549,16 +580,66 @@ def upload_canon():
 
 @bp.post('/canon/fetch')
 def fetch_canon():
-    """A wiki URL (its dump is found on Special:Statistics) or a dump URL.
-    Every redirect hop goes through backend/research/web.assert_public_url."""
+    """A wiki URL, crawled through the MediaWiki API by the browser extension's
+    Canon tab (backend/writing/canon_browser.py) — Fandom refuses the server.
+    A link straight to a dump file is still downloaded here, as before."""
     body = request.json or {}
     url = (body.get('url') or '').strip()
     if not url.startswith(('http://', 'https://')):
         return jsonify({'error': 'url must be an http(s) link'}), 400
     name = (body.get('name') or '').strip()
-    source_id = _new_canon_row(name, url)
-    canon_import.start(source_id, url=url, name=name)
-    return jsonify({'id': source_id}), 202
+    if urlparse(url).path.lower().endswith(canon_import._DUMP_SUFFIXES):
+        source_id = _new_canon_row(name, url)
+        canon_import.start(source_id, url=url, name=name)
+        return jsonify({'id': source_id}), 202
+    try:
+        source_id = canon_browser.create(name, url)
+    except canon_import.CanonImportError as e:
+        return jsonify({'error': str(e)}), 400
+    return jsonify({'id': source_id, 'method': 'browser'}), 202
+
+
+# The extension's Canon tab (extension/canon.html) carries the crawl's requests.
+
+def _crawl_client() -> str | None:
+    return (request.json or {}).get('clientId') if request.is_json else None
+
+
+@bp.post('/canon/browser/connect')
+def canon_browser_connect():
+    try:
+        return jsonify(canon_browser.connect(_crawl_client()))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+
+
+@bp.post('/canon/browser/poll')
+def canon_browser_poll():
+    try:
+        return jsonify(canon_browser.poll(_crawl_client()))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+
+
+@bp.post('/canon/browser/disconnect')
+def canon_browser_disconnect():
+    canon_browser.disconnect(_crawl_client())
+    return jsonify({'success': True})
+
+
+@bp.post('/canon/browser/<source_id>/result')
+def canon_browser_result(source_id):
+    if (request.content_length or 0) > canon_browser.MAX_BODY_BYTES:
+        return jsonify({'error': 'That batch is too large'}), 413
+    body = request.json or {}
+    try:
+        return jsonify(canon_browser.submit(
+            source_id, body.get('clientId'), token=body.get('token') or '',
+            outcome=body.get('outcome') or '', body=body.get('body'), message=body.get('message')))
+    except canon_browser.CrawlConflict as e:
+        return jsonify({'error': str(e)}), 409
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
 
 
 @bp.patch('/canon/<source_id>')
@@ -575,12 +656,15 @@ def rename_canon(source_id):
 @bp.delete('/canon/<source_id>')
 def delete_canon(source_id):
     db = get_db()
-    row = db.execute('SELECT status, filename FROM writing_canon_sources WHERE id=?',
+    row = db.execute('SELECT status, filename, method FROM writing_canon_sources WHERE id=?',
                      (source_id,)).fetchone()
     if row is None:
         return jsonify({'error': 'Not found'}), 404
-    if row['status'] == 'importing':
+    if row['status'] == 'importing' and row['method'] != 'browser':
         return jsonify({'error': 'Wait for the import to finish'}), 409
+    if row['method'] == 'browser':
+        # A crawl has no thread to wait for: deleting it is how it is cancelled.
+        canon_browser.cancel(source_id)
     if row['filename']:
         canon_tools.path_for(dict(row)).unlink(missing_ok=True)
     db.execute('DELETE FROM writing_canon_sources WHERE id=?', (source_id,))
@@ -637,3 +721,188 @@ def read_project_canon(project_id):
         return jsonify(canon_tools.CanonTools(project_id).article(request.args.get('id', '')))
     except LookupError:
         return jsonify({'error': 'Not found'}), 404
+
+
+# --- Chaos Gacha and Celestial Grimoire (backend/writing/rolls.py) ---
+
+def _project_row(project_id: str):
+    return get_db().execute('SELECT * FROM writing_projects WHERE id=?', (project_id,)).fetchone()
+
+
+def _split(ledger: list[dict]) -> dict:
+    return {'kept': [r for r in ledger if r['rerolledAt'] is None],
+            'rerolled': [r for r in ledger if r['rerolledAt'] is not None]}
+
+
+@bp.get('/projects/<project_id>/gacha')
+def gacha_state(project_id):
+    project = _project_row(project_id)
+    if project is None:
+        return jsonify({'error': 'Not found'}), 404
+    return jsonify({
+        'enabled': bool(project['gacha_enabled']),
+        'filters': writing_rolls.filters_of(project),
+        'tiers': [{'name': n, 'min': lo, 'avg': avg, 'max': hi,
+                   'colour': gacha.rarity_label(avg)[1]} for n, lo, avg, hi in gacha.TIERS],
+        'categories': [*gacha.CATEGORIES, 'random'],
+        'counts': gacha.counts(),
+        'credit': gacha.CREDIT,
+        **_split(writing_rolls.ledger(get_db(), project_id, 'gacha')),
+    })
+
+
+@bp.post('/projects/<project_id>/gacha/roll')
+def gacha_roll(project_id):
+    project = _project_row(project_id)
+    if project is None:
+        return jsonify({'error': 'Not found'}), 404
+    body = request.json or {}
+    try:
+        result = writing_rolls.roll(get_db(), project, 'gacha',
+                                    category=body.get('category'), tier=body.get('tier'))
+    except writing_rolls.RollError as e:
+        return jsonify({'error': str(e)}), 400
+    return jsonify(result), 201
+
+
+def _grimoire_payload(project) -> dict:
+    db = get_db()
+    entries = db.execute(
+        'SELECT * FROM writing_grimoire_entries WHERE project_id=? ORDER BY position, created_at',
+        (project['id'],)).fetchall()
+    return {
+        'enabled': bool(project['grimoire_enabled']),
+        'points': writing_rolls.grimoire_points(db, project),
+        'entries': [writing_rolls.entry_dict(r) for r in entries],
+        **_split(writing_rolls.ledger(db, project['id'], 'grimoire')),
+    }
+
+
+@bp.get('/projects/<project_id>/grimoire')
+def grimoire_state(project_id):
+    project = _project_row(project_id)
+    if project is None:
+        return jsonify({'error': 'Not found'}), 404
+    return jsonify(_grimoire_payload(project))
+
+
+def _entry_fields(body: dict, *, partial: bool) -> dict | str:
+    out: dict = {}
+    if 'name' in body or not partial:
+        name = body.get('name')
+        if not isinstance(name, str) or not name.strip():
+            return 'name required'
+        out['name'] = name.strip()[:200]
+    for key in ('domain', 'description'):
+        if key in body:
+            if not isinstance(body[key], str):
+                return f'{key} must be text'
+            out[key] = body[key].strip()[:200 if key == 'domain' else 8000]
+    if 'cost' in body or not partial:
+        cost = body.get('cost', 0)
+        if isinstance(cost, bool) or not isinstance(cost, int) or not 0 <= cost <= 100_000_000:
+            return 'cost must be a whole number of points'
+        out['cost'] = cost
+    return out
+
+
+@bp.post('/projects/<project_id>/grimoire/entries')
+def create_grimoire_entry(project_id):
+    project = _project_row(project_id)
+    if project is None:
+        return jsonify({'error': 'Not found'}), 404
+    body = request.json or {}
+    fields = _entry_fields(body, partial=False)
+    if isinstance(fields, str):
+        return jsonify({'error': fields}), 400
+    entry_id = _client_or_new_id(body)
+    if entry_id is None:
+        return jsonify({'error': 'id must be a ULID'}), 400
+    db = get_db()
+    now = int(time.time())
+    position = db.execute('SELECT COALESCE(MAX(position), -1) + 1 FROM writing_grimoire_entries'
+                          ' WHERE project_id=?', (project_id,)).fetchone()[0]
+    db.execute(
+        'INSERT OR IGNORE INTO writing_grimoire_entries(id, project_id, name, domain, cost, description,'
+        ' position, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+        (entry_id, project_id, fields['name'], fields.get('domain', ''), fields['cost'],
+         fields.get('description', ''), position, now, now))
+    _touch_project(db, project_id, now)
+    db.commit()
+    row = db.execute('SELECT * FROM writing_grimoire_entries WHERE id=?', (entry_id,)).fetchone()
+    return jsonify(writing_rolls.entry_dict(row)), 201
+
+
+@bp.patch('/projects/<project_id>/grimoire/entries/<entry_id>')
+def update_grimoire_entry(project_id, entry_id):
+    fields = _entry_fields(request.json or {}, partial=True)
+    if isinstance(fields, str):
+        return jsonify({'error': fields}), 400
+    db = get_db()
+    now = int(time.time())
+    cur = build_update(db, 'writing_grimoire_entries', {**fields, 'updated_at': now},
+                       'id=? AND project_id=?', (entry_id, project_id))
+    if cur.rowcount == 0:
+        return jsonify({'error': 'Not found'}), 404
+    _touch_project(db, project_id, now)
+    db.commit()
+    row = db.execute('SELECT * FROM writing_grimoire_entries WHERE id=?', (entry_id,)).fetchone()
+    return jsonify(writing_rolls.entry_dict(row))
+
+
+@bp.delete('/projects/<project_id>/grimoire/entries/<entry_id>')
+def delete_grimoire_entry(project_id, entry_id):
+    """What was already rolled from it stays rolled: a roll copies the entry."""
+    db = get_db()
+    cur = db.execute('DELETE FROM writing_grimoire_entries WHERE id=? AND project_id=?',
+                     (entry_id, project_id))
+    if cur.rowcount == 0:
+        return jsonify({'error': 'Not found'}), 404
+    _touch_project(db, project_id, int(time.time()))
+    db.commit()
+    return jsonify({'success': True})
+
+
+@bp.post('/projects/<project_id>/grimoire/roll')
+def grimoire_roll(project_id):
+    project = _project_row(project_id)
+    if project is None:
+        return jsonify({'error': 'Not found'}), 404
+    domain = (request.json or {}).get('domain')
+    if domain is not None and not isinstance(domain, str):
+        return jsonify({'error': 'domain must be text'}), 400
+    try:
+        result = writing_rolls.roll(get_db(), project, 'grimoire', category=(domain or '').strip())
+    except writing_rolls.RollError as e:
+        return jsonify({'error': str(e)}), 400
+    return jsonify(result), 201
+
+
+@bp.post('/projects/<project_id>/rolls/<roll_id>/reroll')
+def reroll(project_id, roll_id):
+    project = _project_row(project_id)
+    if project is None:
+        return jsonify({'error': 'Not found'}), 404
+    try:
+        result = writing_rolls.reroll(get_db(), project, roll_id)
+    except LookupError:
+        return jsonify({'error': 'Not found'}), 404
+    except writing_rolls.RollError as e:
+        return jsonify({'error': str(e)}), 400
+    return jsonify(result), 201
+
+
+@bp.patch('/projects/<project_id>/rolls/<roll_id>')
+def update_roll(project_id, roll_id):
+    note = (request.json or {}).get('note')
+    if not isinstance(note, str):
+        return jsonify({'error': 'note must be text'}), 400
+    db = get_db()
+    now = int(time.time())
+    cur = db.execute('UPDATE writing_rolls SET note=?, updated_at=? WHERE id=? AND project_id=?',
+                     (note[:writing_rolls.MAX_NOTE], now, roll_id, project_id))
+    if cur.rowcount == 0:
+        return jsonify({'error': 'Not found'}), 404
+    db.commit()
+    return jsonify(writing_rolls.roll_dict(
+        db.execute('SELECT * FROM writing_rolls WHERE id=?', (roll_id,)).fetchone()))

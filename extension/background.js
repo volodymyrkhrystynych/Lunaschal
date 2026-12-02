@@ -261,6 +261,32 @@ const handlers = {
     return api('/api/fanfic/site-limit/resume', { method: 'POST' });
   },
 
+  // Canon wikis crawled for the Writing tab (canon.html, lib/canon.js).
+  async canonConnect({ clientId }) {
+    return api('/api/writing/canon/browser/connect', {
+      method: 'POST',
+      body: { clientId },
+    });
+  },
+  async canonPoll({ clientId }) {
+    return api('/api/writing/canon/browser/poll', {
+      method: 'POST',
+      body: { clientId },
+    });
+  },
+  async canonDisconnect({ clientId }) {
+    return api('/api/writing/canon/browser/disconnect', {
+      method: 'POST',
+      body: { clientId },
+    });
+  },
+  async canonResult({ clientId, sourceId, result }) {
+    return api(
+      `/api/writing/canon/browser/${encodeURIComponent(sourceId)}/result`,
+      { method: 'POST', body: { ...result, clientId } }
+    );
+  },
+
   // Journal links printed to PDF (archive.html, lib/archive.js).
   async archiveConnect({ clientId }) {
     return api('/api/journal/web-archive/connect', {
@@ -296,7 +322,11 @@ const handlers = {
     if (result.pdf)
       form.append('pdf', base64Blob(result.pdf, 'application/pdf'), 'page.pdf');
     if (result.poster)
-      form.append('poster', base64Blob(result.poster, 'image/jpeg'), 'poster.jpg');
+      form.append(
+        'poster',
+        base64Blob(result.poster, 'image/jpeg'),
+        'poster.jpg'
+      );
     const response = await fetch(
       `${baseUrl}/api/journal/web-archive/${encodeURIComponent(attachmentId)}/result`,
       { method: 'POST', headers: await authHeaders(), body: form }
@@ -445,6 +475,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sender.url !== chrome.runtime.getURL('archive.html')
   ) {
     sendResponse({ ok: false, error: 'Open the journal archive control tab.' });
+    return false;
+  }
+  // And for the canon crawl: only canon.html posts wiki batches.
+  if (
+    message?.type?.startsWith('canon') &&
+    sender.url !== chrome.runtime.getURL('canon.html')
+  ) {
+    sendResponse({ ok: false, error: 'Open the canon wiki control tab.' });
     return false;
   }
   const handler = handlers[message?.type];

@@ -83,7 +83,22 @@ private struct BookDetailsSheet: View {
     let project: WritingProject
     @State private var title = ""
     @State private var description = ""
+    @State private var gachaEnabled = false
+    @State private var filters = GachaFilters()
+    @State private var grimoireEnabled = false
+    @State private var rate = 100
+    @State private var bonus = 0
     @Environment(\.dismiss) private var dismiss
+
+    private var rollSettings: WritingRollSettings? {
+        let changed = WritingRollSettings(
+            gachaEnabled: gachaEnabled != project.gachaEnabled ? gachaEnabled : nil,
+            gachaFilters: filters != project.gachaFilters ? filters : nil,
+            grimoireEnabled: grimoireEnabled != project.grimoireEnabled ? grimoireEnabled : nil,
+            grimoirePointsPer1000: rate != project.grimoirePointsPer1000 ? max(0, rate) : nil,
+            grimoireBonusPoints: bonus != project.grimoireBonusPoints ? bonus : nil)
+        return changed == WritingRollSettings() ? nil : changed
+    }
 
     var body: some View {
         NavigationStack {
@@ -94,6 +109,8 @@ private struct BookDetailsSheet: View {
                 } footer: {
                     Text("The description is part of every discussion about this book.")
                 }
+                WritingRollSettingsSection(gachaEnabled: $gachaEnabled, filters: $filters,
+                                           grimoireEnabled: $grimoireEnabled, rate: $rate, bonus: $bonus)
             }
             .navigationTitle("Book details")
             .navigationBarTitleDisplayMode(.inline)
@@ -102,16 +119,25 @@ private struct BookDetailsSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         Task {
-                            await writing.updateProject(project, title: title, description: description)
+                            if title != project.title || description != (project.description ?? "") {
+                                await writing.updateProject(project, title: title, description: description)
+                            }
+                            if let rollSettings { await writing.setRollSettings(project, rollSettings) }
                             dismiss()
                         }
                     }
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("writing-details-save")
                 }
             }
             .onAppear {
                 title = project.title
                 description = project.description ?? ""
+                gachaEnabled = project.gachaEnabled
+                filters = project.gachaFilters
+                grimoireEnabled = project.grimoireEnabled
+                rate = project.grimoirePointsPer1000
+                bonus = project.grimoireBonusPoints
             }
         }
     }
@@ -169,7 +195,18 @@ private struct NewBookSheet: View {
 struct WritingProjectView: View {
     enum Section: String, CaseIterable, Identifiable {
         case chapters = "Chapters", notes = "Notes", discussions = "Discussions", canon = "Canon"
+        case gacha = "Chaos Gacha", grimoire = "Celestial Grimoire"
         var id: Self { self }
+
+        /// Six words don't fit a segmented control on a phone; the two roll
+        /// systems are icons, named for VoiceOver.
+        var icon: String? {
+            switch self {
+            case .gacha: return "dice"
+            case .grimoire: return "sparkles"
+            default: return nil
+            }
+        }
     }
 
     @ObservedObject var writing: WritingModel
@@ -193,15 +230,33 @@ struct WritingProjectView: View {
     private var notes: [WritingDocument] { writing.notes(project.id) }
     private var discussions: [WritingDiscussion] { writing.discussions[project.id] ?? [] }
     private var goal: Int? { writing.stats[project.id]?.dailyWordGoal ?? project.dailyWordGoal }
+    /// The book as the list now has it: its roll toggles change under this view.
+    private var current: WritingProject { writing.project(project.id) ?? project }
+    private var sections: [Section] {
+        Section.allCases.filter {
+            switch $0 {
+            case .gacha: return current.gachaEnabled
+            case .grimoire: return current.grimoireEnabled
+            default: return true
+            }
+        }
+    }
 
     var body: some View { dialogs(list) }
 
     private var list: some View {
         List {
             Picker("Section", selection: $section) {
-                ForEach(Section.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(sections) { section in
+                    if let icon = section.icon {
+                        Image(systemName: icon).accessibilityLabel(section.rawValue).tag(section)
+                    } else {
+                        Text(section.rawValue).tag(section)
+                    }
+                }
             }
             .pickerStyle(.segmented)
+            .accessibilityIdentifier("writing-sections")
             .listRowBackground(Color.clear)
 
             if let problem = writing.problem {
@@ -214,7 +269,14 @@ struct WritingProjectView: View {
             case .discussions: discussionRows
             case .canon:
                 WritingCanonSection(writing: writing, project: project)
+            case .gacha:
+                WritingGachaSection(writing: writing, project: current)
+            case .grimoire:
+                WritingGrimoireSection(writing: writing, project: current)
             }
+        }
+        .onChange(of: sections) { _, available in
+            if !available.contains(section) { section = .chapters }
         }
         .navigationTitle(project.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -222,7 +284,7 @@ struct WritingProjectView: View {
             if section == .chapters, chapters.count > 1 {
                 ToolbarItem(placement: .topBarTrailing) { EditButton() }
             }
-            if section != .canon {
+            if [.chapters, .notes, .discussions].contains(section) {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         if section == .discussions {
@@ -390,7 +452,7 @@ struct WritingProjectView: View {
         switch section {
         case .chapters: return "New chapter"
         case .notes: return "New note"
-        case .discussions, .canon: return "New discussion"
+        case .discussions, .canon, .gacha, .grimoire: return "New discussion"
         }
     }
 
@@ -640,7 +702,7 @@ private struct WritingCanonSection: View {
             }
             Button("Cancel", role: .cancel) { importURL = "" }
         } message: {
-            Text("The server downloads the wiki's dump and imports it in the background. Large wikis take a while.")
+            Text("Your desktop browser reads the wiki: open the Lunaschal extension's Canon tab there and leave it running. Large wikis take hours.")
         }
     }
 }

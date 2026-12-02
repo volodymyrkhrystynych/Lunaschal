@@ -19,11 +19,49 @@ public struct WritingProject: Codable, Hashable, Identifiable {
     public var description: String?
     public var dailyWordGoal: Int?
     public let updatedAt: String?
+    /// The Chaos Gacha and Celestial Grimoire (WritingRolls.swift): whether each
+    /// shows on this book, and the grimoire's rate and hand adjustment.
+    public var gachaEnabled: Bool
+    public var gachaFilters: GachaFilters
+    public var grimoireEnabled: Bool
+    public var grimoirePointsPer1000: Int
+    public var grimoireBonusPoints: Int
 
     public init(id: String, title: String, description: String? = nil, dailyWordGoal: Int? = nil,
-                updatedAt: String? = nil) {
+                updatedAt: String? = nil, gachaEnabled: Bool = false, gachaFilters: GachaFilters = GachaFilters(),
+                grimoireEnabled: Bool = false, grimoirePointsPer1000: Int = 100, grimoireBonusPoints: Int = 0) {
         self.id = id; self.title = title; self.description = description
         self.dailyWordGoal = dailyWordGoal; self.updatedAt = updatedAt
+        self.gachaEnabled = gachaEnabled; self.gachaFilters = gachaFilters
+        self.grimoireEnabled = grimoireEnabled; self.grimoirePointsPer1000 = grimoirePointsPer1000
+        self.grimoireBonusPoints = grimoireBonusPoints
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, description, dailyWordGoal, updatedAt
+        case gachaEnabled, gachaFilters, grimoireEnabled, grimoirePointsPer1000, grimoireBonusPoints
+    }
+
+    /// Every roll field is optional on the wire: a book saved on disk by an
+    /// older build, or sent by an older server, has none of them.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        description = try c.decodeIfPresent(String.self, forKey: .description)
+        dailyWordGoal = try c.decodeIfPresent(Int.self, forKey: .dailyWordGoal)
+        updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt)
+        gachaEnabled = Self.flag(c, .gachaEnabled)
+        gachaFilters = (try? c.decodeIfPresent(GachaFilters.self, forKey: .gachaFilters)) ?? GachaFilters()
+        grimoireEnabled = Self.flag(c, .grimoireEnabled)
+        grimoirePointsPer1000 = (try? c.decodeIfPresent(Int.self, forKey: .grimoirePointsPer1000)) ?? 100
+        grimoireBonusPoints = (try? c.decodeIfPresent(Int.self, forKey: .grimoireBonusPoints)) ?? 0
+    }
+
+    /// true/false, or SQLite's 0/1 from a route that forgot to convert.
+    private static func flag(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Bool {
+        if let value = try? c.decodeIfPresent(Bool.self, forKey: key) { return value }
+        return ((try? c.decodeIfPresent(Int.self, forKey: key)) ?? 0) != 0
     }
 }
 
@@ -336,7 +374,7 @@ extension JournalAPI {
         return try JSONDecoder().decode(WritingChapter.self, from: data)
     }
 
-    private func writingPatch<Body: Encodable>(_ path: String, _ body: Body) async throws {
+    func writingPatch<Body: Encodable>(_ path: String, _ body: Body) async throws {
         var req = request(path, method: "PATCH")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONEncoder().encode(body)

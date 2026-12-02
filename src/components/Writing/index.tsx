@@ -7,6 +7,8 @@ import { WritingNav, type Selection } from './WritingNav';
 import { ChapterEditor } from './ChapterEditor';
 import { NoteEditor } from './NoteEditor';
 import { DiscussionView } from './DiscussionView';
+import { GachaPanel } from './GachaPanel';
+import { GrimoirePanel } from './GrimoirePanel';
 import { useMasterDetail } from '@/hooks/useMasterDetail';
 import { MasterDetailBack } from '@/components/MasterDetailBack';
 
@@ -76,6 +78,10 @@ export function Writing() {
             <ChapterEditor chapterId={selection.id} />
           ) : selection?.kind === 'note' ? (
             <NoteEditor noteId={selection.id} />
+          ) : selection?.kind === 'gacha' ? (
+            <GachaPanel projectId={selectedProjectId} />
+          ) : selection?.kind === 'grimoire' ? (
+            <GrimoirePanel projectId={selectedProjectId} />
           ) : selection?.kind === 'discussion' && project ? (
             <DiscussionView
               key={selection.id}
@@ -87,7 +93,7 @@ export function Writing() {
             />
           ) : selectedProjectId ? (
             <div className="flex-1 flex items-center justify-center text-[var(--color-text-muted)]">
-              Select a chapter, note, or discussion
+              Select a chapter, note, discussion, or roll
             </div>
           ) : (
             <div className="flex-1 flex items-center justify-center text-[var(--color-text-muted)]">
