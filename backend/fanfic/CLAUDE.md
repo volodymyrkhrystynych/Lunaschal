@@ -20,6 +20,12 @@ signed-in session instead. No passwords or cookies are returned by the status AP
 AO3 author/series subscriptions and external bookmarks are not expanded; Patreon
 media and attachments are not downloaded. Locked posts are skipped and counted;
 unreadable stories/posts fail visibly instead of saving a login page or teaser.
+FF.net's "Story Not Found / Story is unavailable for reading" page is the one
+unreadable page that is a final answer (`sites.StoryUnavailable`): browser mode
+accepts it rather than blocking the queue, the import marks the fic `error` with
+`fics.source_missing_at` set, and collection rescans stop requeueing it unless
+the list shows an update dated after that. Manual Update still retries it, and a
+successful download clears the mark.
 
 Collection pagination and counters live in `fanfic_collection_scans`. Every page
 queues canonical `(site, thread_id)` work identities through the existing persistent

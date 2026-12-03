@@ -13,6 +13,20 @@ DOMAINS = {'fanfiction.net', 'archiveofourown.org', 'patreon.com'}
 SOURCE_TYPES = {'fanfiction', 'ao3', 'patreon'}
 
 
+class StoryUnavailable(ValueError):
+    """The site says the story itself is gone, not that we were blocked.
+
+    FF.net answers a deleted or hidden story with a 200 page reading "Story Not
+    Found / Story is unavailable for reading. (B)". That is a final answer about
+    the story, so an import skips it instead of waiting on the page like a
+    challenge or a sign-in wall."""
+
+
+# Matched as text, never by markup: FF.net renders this notice in a bare
+# warning span, and the trailing letter code ("(A)", "(B)"…) varies.
+_FFN_MISSING = re.compile(r'Story Not Found|Story is unavailable for reading', re.I)
+
+
 @dataclass(frozen=True)
 class WorkRef:
     site: str
@@ -64,6 +78,8 @@ def parse_ffn(html: str, ref: WorkRef, chapter: int = 1):
     soup = BeautifulSoup(html, 'html.parser')
     content = soup.select_one('#storytext')
     title = soup.select_one('#profile_top b.xcontrast_txt, #profile_top b, #content_wrapper_inner b')
+    if content is None and _FFN_MISSING.search(soup.get_text(' ', strip=True)):
+        raise StoryUnavailable('FanFiction.net says this story is not found or unavailable for reading')
     if content is None or title is None:
         raise ValueError('Story text unavailable; the story may be removed or the session blocked')
     options = soup.select('select[name=chapter] option') or soup.select('#chap_select option')

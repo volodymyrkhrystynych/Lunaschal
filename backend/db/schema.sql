@@ -1238,6 +1238,10 @@ CREATE TABLE IF NOT EXISTS fics (
     source_type TEXT NOT NULL CHECK(source_type IN ('xenforo','epub','docx','pdf','fanfiction','ao3','patreon')),
     source_favorited_at INTEGER,
     source_followed_at INTEGER,
+    -- When the source site last said this story no longer exists (FF.net's
+    -- "Story Not Found"). A collection rescan does not requeue it; a manual
+    -- Update still can, and a successful download clears it.
+    source_missing_at INTEGER,
     source_url TEXT,
     site TEXT,
     thread_id TEXT,
