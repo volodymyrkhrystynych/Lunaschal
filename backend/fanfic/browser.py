@@ -208,9 +208,15 @@ def submit(request_id, client_id, payload):
                     sites.parse_ffn(html, ref)
                 else:
                     sites.parse_collection(html, url)
+                readable = True
+            except sites.StoryUnavailable:
+                # A final answer, not a wall: hand the page to the import so
+                # it can skip the story, rather than blocking the FF.net queue
+                # and re-reading a page that will never change.
+                readable = True
             except ValueError as exc:
-                kind, message = 'error', str(exc)
-            else:
+                kind, message, readable = 'error', str(exc), False
+            if readable:
                 db.execute("UPDATE fanfic_browser_requests SET status='ready',html=?,final_url=?,error=NULL WHERE id=?",
                            (html, url, request_id))
                 db.commit()

@@ -1,5 +1,7 @@
 """Browser handoff tests use real isolated SQLite and no external requests."""
 import time
+from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -221,3 +223,67 @@ def test_browser_mode_without_connection_does_not_use_http(clock):
     fic_id = queue()
     assert get_db().execute('SELECT update_pending FROM fics WHERE id=?', (fic_id,)).fetchone()[0] == 1
     assert not get_db().execute('SELECT 1 FROM fanfic_browser_requests').fetchone()
+
+
+# FF.net answers a deleted or hidden story with an ordinary 200 page.
+MISSING = '''<div id="content_wrapper_inner"><span class="gui_warning">Story Not Found
+<hr size="1" noshade>Story is unavailable for reading. (B)</span></div>'''
+
+
+def test_parser_tells_a_missing_story_from_a_wall():
+    ref = sites.parse_work_url(URL)
+    with pytest.raises(sites.StoryUnavailable):
+        sites.parse_ffn(MISSING, ref)
+    with pytest.raises(ValueError) as wall:
+        sites.parse_ffn('<title>Just a moment</title>', ref)
+    assert not isinstance(wall.value, sites.StoryUnavailable)
+
+
+def test_missing_story_is_skipped_not_blocked(client, clock):
+    fic_id = queue()
+    job = browser.poll(CLIENT)['request']
+    response = client.post(f"/api/fanfic/browser/{job['id']}/result", json={
+        'clientId': CLIENT, 'attemptId': job['attemptId'], 'kind': 'page', 'url': URL, 'html': MISSING})
+    # Accepted, so the extension stops re-reading it and nothing needs attention.
+    assert response.json == {'success': True, 'accepted': True}
+    assert not browser.status()['needsAttention']
+    download.run_drain_pending()
+    row = get_db().execute('SELECT download_status,download_error,update_pending,source_missing_at'
+                           ' FROM fics WHERE id=?', (fic_id,)).fetchone()
+    assert row['download_status'] == 'error' and 'not found' in row['download_error']
+    assert row['update_pending'] == 0 and row['source_missing_at']
+    assert not get_db().execute('SELECT 1 FROM fanfic_browser_requests').fetchone()
+    assert not get_db().execute('SELECT 1 FROM fic_chapters').fetchone()
+    # The queue moves on to the next story once pacing allows.
+    collections.queue_work(sites.parse_work_url('https://www.fanfiction.net/s/456/1/'))
+    download.run_drain_pending()
+    clock[0] += 600
+    assert browser.poll(CLIENT)['request']['url'] == 'https://www.fanfiction.net/s/456/1/'
+
+
+def test_rescan_does_not_requeue_a_missing_story_until_it_updates(clock):
+    fic_id = queue()
+    job = browser.poll(CLIENT)['request']
+    submit(job, {'kind': 'page', 'url': URL, 'html': MISSING})
+    download.run_drain_pending()
+    missing_at = get_db().execute('SELECT source_missing_at FROM fics').fetchone()[0]
+
+    def pending():
+        return get_db().execute('SELECT update_pending FROM fics WHERE id=?', (fic_id,)).fetchone()[0]
+
+    ref = sites.parse_work_url(URL)
+    collections.queue_work(ref, check_updates=True)
+    collections.queue_work(replace(ref, updated_at=missing_at - 86400), check_updates=True)
+    assert pending() == 0
+    collections.queue_work(replace(ref, updated_at=missing_at + 1), check_updates=True)
+    assert pending() == 1
+
+
+def test_direct_http_skips_a_missing_story(monkeypatch):
+    monkeypatch.setattr(collections, 'start_scans', lambda: None)
+    monkeypatch.setattr(download, 'start_drain', lambda: None)
+    fic_id, _ = collections.queue_work(sites.parse_work_url(URL))
+    monkeypatch.setattr(collections, '_fetch_for', lambda url, **_: SimpleNamespace(text=MISSING, url=url))
+    collections.run_work(fic_id, URL)
+    row = get_db().execute('SELECT download_status,source_missing_at FROM fics').fetchone()
+    assert row['download_status'] == 'error' and row['source_missing_at']

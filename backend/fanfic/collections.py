@@ -48,14 +48,20 @@ def queue_work(ref: sites.WorkRef, *, check_updates: bool = False,
          ref.url, ref.site, ref.id, now, now))
     created = result.rowcount > 0
     if not created:
-        row = db.execute('SELECT id,download_status,last_checked_at FROM fics WHERE site=? AND thread_id=?',
-                         (ref.site, ref.id)).fetchone()
+        row = db.execute('SELECT id,download_status,last_checked_at,source_missing_at FROM fics'
+                         ' WHERE site=? AND thread_id=?', (ref.site, ref.id)).fetchone()
         fic_id = row['id']
-        needs_check = (
+        # The site already said this story is gone. A list that still links it
+        # is not news; re-fetching it every rescan would spend a paced FF.net
+        # request on the same "Story Not Found" each time.
+        # An update the list dates after that verdict means it came back.
+        missing = row['source_missing_at'] is not None and not (
+            ref.updated_at is not None and ref.updated_at > row['source_missing_at'])
+        needs_check = not missing and ((
             ref.updated_at is not None
             and (row['last_checked_at'] is None or ref.updated_at >= row['last_checked_at'])
-        ) or (check_updates and ref.site == pacing.DOMAIN and ref.updated_at is None)
-        if row['download_status'] == 'error' or (
+        ) or (check_updates and ref.site == pacing.DOMAIN and ref.updated_at is None))
+        if (row['download_status'] == 'error' and not missing) or (
                 row['download_status'] != 'downloading' and needs_check):
             db.execute('UPDATE fics SET update_pending=1 WHERE id=?', (fic_id,))
     # Missing addition dates never erase previously saved account history.
@@ -142,8 +148,17 @@ def run_work(fic_id: str, url: str, deep: bool = False) -> None:
                            ' WHERE id=?', (fic_id, fic_id, fic_id))
                 db.commit()
             download._bump_progress(fic_id, 1)
+        db.execute('UPDATE fics SET source_missing_at=NULL WHERE id=?', (fic_id,))
         download._finalize_fic(db, fic_id, None, checked_at=checked_at)
         download._update_progress(fic_id, phase='done', done=True)
+    except sites.StoryUnavailable as exc:
+        # Skip, don't stall: the story is gone, so drop its cached page and let
+        # the queue move on. Chapters saved before it vanished are kept.
+        browser.clear(fic_id=fic_id)
+        db.execute('UPDATE fics SET source_missing_at=?,update_pending=0,deep_pending=0 WHERE id=?',
+                   (int(time.time()), fic_id))
+        db.commit()
+        download._fail_fic(fic_id, str(exc))
     except pacing.DeferredDownload as exc:
         db.execute("UPDATE fics SET download_status='error',update_pending=1,deep_pending=?,"
                    'download_error=? WHERE id=?', (int(deep), str(exc), fic_id))

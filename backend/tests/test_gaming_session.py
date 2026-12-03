@@ -2,6 +2,7 @@
 the to-do that unlocks and the to-dos that buy more hours
 (backend/gaming/session.py, lock.py's accept_card/extend, the enforcer)."""
 import json
+import time
 from datetime import datetime
 
 import pytest
@@ -481,7 +482,12 @@ def test_a_refused_card_stays_pending_and_says_what_to_do(client):
     assert r.json['proposal']['result']['stopAt'] == STOP
 
 
-def test_extend_route(client):
+def test_extend_route(client, monkeypatch):
+    # The route reads the real clock. Pinned to NOW (18:00), because between
+    # 03:00 and 04:00 the 03:59 stop is under an hour away and `extend`
+    # rightly refuses ("Your stop time comes first").
+    real, start = time.time, time.time()
+    monkeypatch.setattr(time, 'time', lambda: NOW + (real() - start))
     lock.update_settings(get_db(), {'enabled': True, 'days': [0, 1, 2, 3, 4, 5, 6]})
     assert client.post('/api/gaming/extend', json={}).status_code == 400
     lock.lift(get_db(), 'review', stop_at=STOP)

@@ -399,6 +399,7 @@ def init_db() -> None:
     from backend.db.fic_sources_migration import ensure_fic_sources
     ensure_fic_sources(db)
     _ensure_fic_source_dates(db)
+    _ensure_fic_source_missing(db)
     _ensure_fic_shelf(db)
     _ensure_collection_scan_retry(db)
     _ensure_fic_like_push(db)
@@ -748,6 +749,13 @@ def _ensure_fic_source_dates(db: sqlite3.Connection) -> None:
     for name in ('source_favorited_at', 'source_followed_at'):
         if name not in cols:
             db.execute(f'ALTER TABLE fics ADD COLUMN {name} INTEGER')
+    db.commit()
+
+
+def _ensure_fic_source_missing(db: sqlite3.Connection) -> None:
+    cols = {r[1] for r in db.execute('PRAGMA table_info(fics)')}
+    if 'source_missing_at' not in cols:
+        db.execute('ALTER TABLE fics ADD COLUMN source_missing_at INTEGER')
     db.commit()
 
 
