@@ -88,7 +88,7 @@ def _cost_line(card: dict) -> str:
     done = [c['title'] for c in choices if c.get('done')]
     if done:
         return f'{done[0]} is already done — tap Another hour for one more.'
-    return 'Finish one of these for another hour: ' + ', '.join(c['title'] for c in choices) + '.'
+    return 'Finish one of these for another hour: ' + ', '.join(session.label(c) for c in choices) + '.'
 
 
 def _offer_more(db, day: str, now: int) -> tuple[dict | None, bool]:

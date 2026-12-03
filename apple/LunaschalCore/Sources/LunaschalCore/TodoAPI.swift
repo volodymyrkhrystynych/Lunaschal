@@ -19,6 +19,10 @@ extension JournalAPI: TodoTransport, TodoRecordingTransport {
         case let .createTodo(draft): try await createTodo(draft)
         case let .editTodo(id, draft): try await editTodo(id, draft)
         case let .setTodo(id, done): try await setTodo(id, done: done, at: capturedAt)
+        case let .estimateTodo(id, estimate):
+            try await todoCall("api/tasks/todos/\(try Self.pathID(id))", method: "PATCH", estimate.body)
+        case let .reassessTodo(id):
+            try await todoCall("api/tasks/todos/\(try Self.pathID(id))", method: "PATCH", ["reassess": true])
         case let .moveTodo(id, list): try await moveTodo(id, to: list)
         case let .deleteTodo(id): try await deleteTodo(id, at: capturedAt)
         case let .createGoal(id, horizon, title, details):

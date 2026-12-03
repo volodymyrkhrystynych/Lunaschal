@@ -186,6 +186,13 @@ public struct TodoItem: Codable, Equatable, Identifiable {
     public var createdAt: String?
     /// Who produced `title` and `notes` — typed, spoken, or the model's rewrite.
     public var authorship: [String: JSONValue]?
+    /// Roughly how many minutes it takes (backend/ai/todo_assessment.py).
+    public var estMinutes: Int?
+    /// 1 when it matters, 0 when the assistant judged it doesn't; nil until judged.
+    /// Only important to-dos are offered for game time.
+    public var important: Int?
+    /// "ai", or "user" once set by hand — a hand-set estimate is never replaced.
+    public var assessmentSource: String?
 
     public init(id: String, title: String, done: Bool = false, completedAt: String? = nil, list: String = "todo",
                 notes: String? = nil, due: String? = nil, repeatInterval: Int? = nil, repeatUnit: String? = nil,
@@ -200,6 +207,53 @@ public struct TodoItem: Codable, Equatable, Identifiable {
 
     public var isArchived: Bool { list == "archive" }
     public var dueDate: Date? { due.flatMap(TodoRules.date(iso:)) }
+
+    /// Judged not worth game time; nil and 1 both still count.
+    public var isUnimportant: Bool { important == 0 }
+    public var estimateIsMine: Bool { assessmentSource == "user" }
+
+    /// "~15 m", "~2 h", or nil before it has been sized up.
+    public var estimateLabel: String? {
+        guard let estMinutes else { return nil }
+        return "~" + TodoEstimate.duration(estMinutes)
+    }
+}
+
+/// How long a to-do takes and whether it matters, set by hand. The steps
+/// match the assistant's (backend/ai/todo_assessment.py's MINUTES).
+public struct TodoEstimate: Codable, Equatable {
+    public static let steps = [5, 10, 15, 30, 60, 120, 240]
+
+    public var minutes: Int?
+    public var important: Bool?
+
+    public init(minutes: Int?, important: Bool?) {
+        self.minutes = minutes
+        self.important = important
+    }
+
+    /// "15 m", "1 h", "1 h 30 m".
+    public static func duration(_ minutes: Int) -> String {
+        let h = minutes / 60, m = minutes % 60
+        if h == 0 { return "\(m) m" }
+        return m == 0 ? "\(h) h" : "\(h) h \(m) m"
+    }
+
+    /// The PATCH body: only what was set, so setting one leaves the other alone.
+    var body: Body { Body(estMinutes: minutes, important: important) }
+
+    struct Body: Encodable {
+        let estMinutes: Int?
+        let important: Bool?
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encodeIfPresent(estMinutes, forKey: .estMinutes)
+            try c.encodeIfPresent(important, forKey: .important)
+        }
+
+        enum CodingKeys: String, CodingKey { case estMinutes, important }
+    }
 }
 
 /// Everything the to-do form sets. Encoded whole, with nulls, so the same

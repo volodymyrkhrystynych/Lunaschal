@@ -2858,8 +2858,7 @@ final class OfflineCaptureTests: XCTestCase {
 
         let walk = app.staticTexts["Fixture walk"]
         XCTAssertTrue(walk.waitForExistence(timeout: 10))
-        walk.press(forDuration: 1.0)
-        XCTAssertTrue(app.buttons["Copy Text"].waitForExistence(timeout: 5), "a pressed card offers Copy")
+        XCTAssertTrue(pressForMenu(app, walk, offering: "Copy Text"), "a pressed card offers Copy")
         XCTAssertTrue(app.buttons["Share…"].exists)
         attach(app, "entry press menu")
         app.buttons["Share…"].tap()
@@ -2871,8 +2870,7 @@ final class OfflineCaptureTests: XCTestCase {
         let river = app.buttons.matching(identifier: "journal-photo")
             .matching(NSPredicate(format: "label == %@", "River")).firstMatch
         XCTAssertTrue(river.waitForExistence(timeout: 5))
-        river.press(forDuration: 1.0)
-        XCTAssertTrue(app.buttons["Copy Photo"].waitForExistence(timeout: 5), "a pressed photo offers Copy")
+        XCTAssertTrue(pressForMenu(app, river, offering: "Copy Photo"), "a pressed photo offers Copy")
         XCTAssertTrue(app.buttons["Share…"].exists)
         app.buttons["Copy Photo"].tap()
 
@@ -2893,6 +2891,31 @@ final class OfflineCaptureTests: XCTestCase {
         menu.tap()
         XCTAssertTrue(app.buttons["Copy Text"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Share…"].exists)
+    }
+
+    /// Press and hold `element` until its context menu offers `button`. A
+    /// loaded CI simulator can deliver the hold late enough that iOS reads it
+    /// as a tap: the card opens its entry (or the photo its viewer) instead of
+    /// the menu. That isn't what's under test, so back out and press again.
+    private func pressForMenu(_ app: XCUIApplication, _ element: XCUIElement, offering button: String) -> Bool {
+        let menu = NSPredicate { _, _ in
+            app.buttons["Done"].exists || app.buttons["entry-share-menu"].exists
+                || (app.buttons[button].exists && app.buttons["Share…"].exists)
+        }
+        for _ in 0..<3 {
+            element.press(forDuration: 2.0)
+            _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: menu, object: nil)], timeout: 5)
+            // The viewer has a "Copy Photo" of its own, so rule it out first.
+            if app.buttons["Done"].exists {
+                app.buttons["Done"].tap()  // the photo viewer opened
+            } else if app.buttons["entry-share-menu"].exists {
+                app.navigationBars.buttons.element(boundBy: 0).tap()  // the entry screen opened
+            } else if app.buttons[button].exists && app.buttons["Share…"].exists {
+                return true
+            }
+            _ = element.waitForExistence(timeout: 5)
+        }
+        return false
     }
 
     private func dismissShareSheet(_ app: XCUIApplication) {

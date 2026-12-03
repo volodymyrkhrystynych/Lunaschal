@@ -10,6 +10,7 @@ vi.mock('../../hooks/api', () => ({
     chat: { resolveProposal: vi.fn() },
     todos: { update: vi.fn() },
     chatTodos: { update: vi.fn() },
+    tasks: { complete: vi.fn() },
   },
 }));
 
@@ -559,6 +560,29 @@ describe('unlock_gaming', () => {
       rating: 3,
       stopAt: '23:00',
     });
+  });
+
+  it('lists each choice with its time and ticks a habit off', async () => {
+    vi.mocked(api.tasks.complete).mockResolvedValue({ success: true });
+    renderProposals([
+      {
+        id: 'e1',
+        kind: 'extend_gaming',
+        status: 'pending',
+        data: {
+          day: '2026-11-11',
+          choices: [
+            { kind: 'habit', id: 'h1', title: 'Stretch', minutes: 5 },
+            { kind: 'todo', id: 't1', title: 'Taxes' },
+          ],
+        },
+      },
+    ]);
+    expect(screen.getByText('Stretch · ~5 m')).toBeTruthy();
+    expect(screen.getByText('Taxes')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Stretch/ }));
+    await waitFor(() => expect(api.tasks.complete).toHaveBeenCalledWith('h1'));
+    expect(api.todos.update).not.toHaveBeenCalled();
   });
 
   it('needs a stop time, and ticks off a to-do from the card', async () => {

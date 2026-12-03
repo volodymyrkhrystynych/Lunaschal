@@ -166,6 +166,31 @@ final class TodoOutboxTests: XCTestCase {
         XCTAssertEqual(shown.applying([TodoOp(change: .addTask(id: "T3", title: "Walk"))], today: "2026-10-05").tasks.count, 2)
     }
 
+    func testAHandSetEstimateShowsAtOnceAndCanBeHandedBack() throws {
+        let shown = server.applying([TodoOp(change: .estimateTodo(id: "D1", TodoEstimate(minutes: 30, important: false)))],
+                                    today: "2026-10-05")
+        let dentist = shown.todos.first { $0.id == "D1" }!
+        XCTAssertEqual(dentist.estMinutes, 30)
+        XCTAssertTrue(dentist.isUnimportant)
+        XCTAssertTrue(dentist.estimateIsMine)
+        XCTAssertEqual(dentist.estimateLabel, "~30 m")
+        let back = shown.applying([TodoOp(change: .reassessTodo(id: "D1"))], today: "2026-10-05")
+        XCTAssertFalse(back.todos.first { $0.id == "D1" }!.estimateIsMine)
+        // The outbox stores the change and reads it back unchanged.
+        let op = TodoOp(change: .estimateTodo(id: "D1", TodoEstimate(minutes: 120, important: nil)))
+        XCTAssertEqual(try JSONDecoder().decode(TodoOp.self, from: JSONEncoder().encode(op)), op)
+    }
+
+    func testAnEstimateGoesOutWithOnlyWhatWasSet() throws {
+        let body = try JSONEncoder().encode(TodoEstimate(minutes: 15, important: nil).body)
+        XCTAssertEqual(String(decoding: body, as: UTF8.self), #"{"estMinutes":15}"#)
+        let item = try JSONDecoder().decode(TodoItem.self, from: Data(
+            #"{"id": "D1", "title": "Dentist", "done": false, "list": "todo", "estMinutes": 120, "important": 1, "assessmentSource": "ai"}"#.utf8))
+        XCTAssertEqual(item.estimateLabel, "~2 h")
+        XCTAssertFalse(item.isUnimportant)
+        XCTAssertFalse(item.estimateIsMine)
+    }
+
     func testNextDueMatchesTheServer() {
         let iso = ISO8601DateFormatter()
         let now = iso.date(from: "2026-10-05T13:00:00Z")!

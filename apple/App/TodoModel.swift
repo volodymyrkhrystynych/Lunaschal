@@ -204,6 +204,12 @@ final class TodoModel: ObservableObject {
 
     func edit(_ todo: TodoItem, _ draft: TodoDraft) { queue(.editTodo(id: todo.id, draft)) }
 
+    /// A hand-set estimate; the assistant never replaces it.
+    func estimate(_ todo: TodoItem, _ estimate: TodoEstimate) { queue(.estimateTodo(id: todo.id, estimate)) }
+
+    /// Let the assistant size this one up again.
+    func reassess(_ todo: TodoItem) { queue(.reassessTodo(id: todo.id)) }
+
     /// The mic beside "Add to-do": the clip is queued and sent, and the
     /// server transcribes it and makes the to-do. Nothing here waits for that.
     func dictated(_ clip: URL) { capture.queueTodoRecording(clip) }

@@ -417,4 +417,6 @@ def insert_bar_row(db, day: str, title: str, now: int, *, notes=None, due=None, 
         (row_id, day, title, notes, due, priority, now, now, source_type, source_id,
          (reason or '').strip()[:300] or None),
     )
+    from backend.ai import todo_assessment
+    todo_assessment.enqueue(db, 'chat_todos', row_id)
     return row_id
