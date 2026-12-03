@@ -899,7 +899,12 @@ CREATE TABLE IF NOT EXISTS daily_tasks (
     -- The if-then half of a habit: "after coffee" for "weigh in". Optional.
     cue TEXT,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    -- How long it takes, in minutes, as the todo.assess job judged it
+    -- (backend/ai/todo_assessment.py), and the words it judged.
+    est_minutes INTEGER,
+    assessed_text TEXT,
+    assessed_at INTEGER
 );
 
 -- The review of one 4am day (backend/coach/CLAUDE.md). The rating is computed
@@ -974,7 +979,7 @@ CREATE TABLE IF NOT EXISTS gaming_unlocks (
 CREATE TABLE IF NOT EXISTS gaming_extensions (
     id TEXT PRIMARY KEY,
     day TEXT NOT NULL,
-    source_kind TEXT NOT NULL CHECK(source_kind IN ('todo','chat_todo','waived')),
+    source_kind TEXT NOT NULL CHECK(source_kind IN ('todo','chat_todo','habit','waived')),
     source_id TEXT NOT NULL,
     title TEXT,
     created_at INTEGER NOT NULL,
@@ -1035,7 +1040,17 @@ CREATE TABLE IF NOT EXISTS todos (
     repeat_unit TEXT,
     priority INTEGER NOT NULL DEFAULT 3,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    -- How long it takes, in minutes, as the todo.assess job judged it
+    -- (backend/ai/todo_assessment.py), and the words it judged.
+    est_minutes INTEGER,
+    assessed_text TEXT,
+    assessed_at INTEGER,
+    -- Whether it matters at all: 1/0, NULL until judged. Only important
+    -- to-dos are offered for game time (backend/gaming/session.py).
+    important INTEGER,
+    -- 'ai', or 'user' once set by hand, which is never re-estimated.
+    assessment_source TEXT
 );
 
 -- A to-do that was spoken (POST /api/tasks/todos/recordings). `id` is the
@@ -1100,7 +1115,12 @@ CREATE TABLE IF NOT EXISTS chat_todos (
     reason TEXT,
     -- A linked repeating to-do's due date before this row's tick moved it on,
     -- so unticking can put that occurrence back.
-    source_prev_due INTEGER
+    source_prev_due INTEGER,
+    -- How long it takes, in minutes, as the todo.assess job judged it
+    -- (backend/ai/todo_assessment.py), and the words it judged.
+    est_minutes INTEGER,
+    assessed_text TEXT,
+    assessed_at INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_chat_todos_day_key ON chat_todos(day_key);

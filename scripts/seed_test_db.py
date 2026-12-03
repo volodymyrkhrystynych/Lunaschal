@@ -3124,6 +3124,19 @@ def seed_coach(db):
                 json.dumps({'kind': 'todo', 'id': new_id(), 'title': 'Take out the recycling'})))
     db.execute("INSERT INTO gaming_extensions (id,day,source_kind,source_id,title,created_at) "
                "VALUES (?,?,'todo',?,'Reply to the landlord',?)", (new_id(), today_key(1), new_id(), ts(1)))
+    # Sized-up to-dos and habits (backend/ai/todo_assessment.py), so the gaming
+    # card has minutes to show and the Todos list has its estimates: one judged
+    # unimportant, never offered, and one sized by hand.
+    for title, minutes, important, source in [
+        ('Renew passport', 30, 1, 'ai'), ('Book flight', 15, 1, 'ai'),
+        ('Call the dentist', 10, 1, 'user'), ('Pick up the dry cleaning', 15, 0, 'ai'),
+    ]:
+        db.execute('UPDATE todos SET est_minutes=?, important=?, assessment_source=?, assessed_at=?,'
+                   " assessed_text=title || COALESCE(char(10) || notes, '') WHERE title=?",
+                   (minutes, important, source, ts(1), title))
+    db.execute("UPDATE daily_tasks SET est_minutes=10, assessed_at=?, assessed_text=title", (ts(1),))
+    db.execute("UPDATE chat_todos SET est_minutes=15, assessed_at=?, assessed_text=title"
+               " || COALESCE(char(10) || notes, '')", (ts(1),))
     db.commit()
     # Three weeks of reminder decisions — sent in each framing, held back as
     # the control, skipped once logged — so Settings → Coach has stats to show.

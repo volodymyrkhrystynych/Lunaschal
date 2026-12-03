@@ -364,10 +364,11 @@ final class ChatModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     func finish(_ choice: GamingChoice) async -> String? {
         guard let api = capture.chatAPI() else { return "Connect to your server to tick this off." }
         do {
-            if choice.kind == "chat_todo" {
-                try await api.updateChatTodo(choice.id, done: true)
-            } else {
-                try await api.setTodo(choice.id, done: true)
+            switch choice.kind {
+            case "chat_todo": try await api.updateChatTodo(choice.id, done: true)
+            // Today's 4am day, as the habit list ticks it.
+            case "habit": try await api.setDailyTask(choice.id, day: DayKey.of(Date()), done: true, at: Date())
+            default: try await api.setTodo(choice.id, done: true)
             }
             await refreshTodos()
             return nil

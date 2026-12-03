@@ -189,6 +189,42 @@ describe('list rendering and switching', () => {
   });
 });
 
+describe('estimates', () => {
+  it('shows how long a to-do takes and edits it on the selected row', async () => {
+    vi.mocked(api.todos.list).mockResolvedValue([
+      todo('e1', 'File taxes', 'todo', {
+        estMinutes: 30,
+        important: 1,
+        assessmentSource: 'ai',
+      }),
+      todo('e2', 'Alphabetise spices', 'todo', {
+        estMinutes: 15,
+        important: 0,
+        assessmentSource: 'user',
+      }),
+    ]);
+    renderTasks();
+    await screen.findByText('File taxes');
+    expect(screen.getByText('~30 m')).not.toBeNull();
+    expect(screen.getByText('not important')).not.toBeNull();
+    // The first click moves focus into the To-Do section, which clears the
+    // selection (index.tsx's effect); the second selects the row.
+    fireEvent.click(document.getElementById('todo-row-e1')!);
+    fireEvent.click(document.getElementById('todo-row-e1')!);
+    fireEvent.change(await screen.findByLabelText('Takes about'), {
+      target: { value: '60' },
+    });
+    await waitFor(() =>
+      expect(api.todos.update).toHaveBeenCalledWith('e1', { estMinutes: 60 })
+    );
+    fireEvent.click(document.getElementById('todo-row-e2')!);
+    fireEvent.click(await screen.findByText('Let the assistant estimate'));
+    await waitFor(() =>
+      expect(api.todos.update).toHaveBeenCalledWith('e2', { reassess: true })
+    );
+  });
+});
+
 describe('habit streaks', () => {
   it('shows the running streak and the week as dots', async () => {
     vi.mocked(api.tasks.list).mockResolvedValue([

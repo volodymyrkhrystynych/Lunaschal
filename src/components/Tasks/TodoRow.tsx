@@ -1,6 +1,8 @@
 import { useDraftState } from '@/hooks/useDraftState';
 import { TodoItem, TodoPayload } from '../../hooks/api';
 import {
+  ESTIMATE_STEPS,
+  estimateLabel,
   formatCompletedAt,
   formatDue,
   priorityFlag,
@@ -95,15 +97,20 @@ export function TodoRow({
         />
       }
       subtitle={
-        todo.notes && (
-          <div
-            className={`text-xs text-[var(--color-text-muted)] mt-0.5 ${
-              selected ? 'whitespace-pre-wrap' : 'truncate'
-            }`}
-          >
-            {todo.notes}
-          </div>
-        )
+        <>
+          {todo.notes && (
+            <div
+              className={`text-xs text-[var(--color-text-muted)] mt-0.5 ${
+                selected ? 'whitespace-pre-wrap' : 'truncate'
+              }`}
+            >
+              {todo.notes}
+            </div>
+          )}
+          {selected && !todo.done && (
+            <EstimateEditor todo={todo} onUpdate={onUpdate} />
+          )}
+        </>
       }
       trailing={
         <>
@@ -131,6 +138,16 @@ export function TodoRow({
               ↻ {repeat}
             </span>
           )}
+          {!todo.done && todo.estMinutes != null && (
+            <span className="text-xs text-[var(--color-text-muted)]">
+              {estimateLabel(todo.estMinutes)}
+            </span>
+          )}
+          {!todo.done && todo.important === 0 && (
+            <span className="text-xs text-[var(--color-text-muted)]">
+              not important
+            </span>
+          )}
           {todo.done && todo.completedAt && (
             <span className="text-xs text-[var(--color-text-muted)]">
               {formatCompletedAt(todo.completedAt)}
@@ -151,5 +168,65 @@ export function TodoRow({
         </>
       }
     />
+  );
+}
+
+/** How long it takes and whether it matters, set by hand on a selected row.
+ *  The assistant sizes every to-do up (backend/ai/todo_assessment.py); a
+ *  value set here is the user's and is never replaced. Only important
+ *  to-dos are offered for game time, quickest first. */
+function EstimateEditor({
+  todo,
+  onUpdate,
+}: {
+  todo: TodoItem;
+  onUpdate: (data: TodoPayload) => void;
+}) {
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  return (
+    <div
+      className="flex flex-wrap items-center gap-3 mt-1.5 text-xs text-[var(--color-text-muted)]"
+      onClick={stop}
+    >
+      <label className="flex items-center gap-1">
+        Takes about
+        <select
+          aria-label="Takes about"
+          value={todo.estMinutes ?? ''}
+          onChange={e =>
+            onUpdate({
+              estMinutes: e.target.value ? Number(e.target.value) : null,
+            })
+          }
+          className="bg-[var(--color-bg)] border border-white/10 rounded px-1"
+        >
+          <option value="">not sized</option>
+          {ESTIMATE_STEPS.map(m => (
+            <option key={m} value={m}>
+              {estimateLabel(m).slice(1)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex items-center gap-1">
+        <input
+          type="checkbox"
+          checked={todo.important !== 0}
+          onChange={e => onUpdate({ important: e.target.checked })}
+        />
+        Important
+      </label>
+      {todo.assessmentSource === 'user' ? (
+        <button
+          type="button"
+          className="underline"
+          onClick={() => onUpdate({ reassess: true })}
+        >
+          Let the assistant estimate
+        </button>
+      ) : (
+        todo.assessmentSource === 'ai' && <span>sized by the assistant</span>
+      )}
+    </div>
   );
 }

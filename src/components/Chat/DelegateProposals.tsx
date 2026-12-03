@@ -792,6 +792,11 @@ function ProposalForm({
   }
 }
 
+/** "Stretch · ~5 m". Mirrors `GamingChoice.label` in the iOS core. */
+export function choiceLabel(c: GamingChoice): string {
+  return c.minutes ? `${c.title} · ~${duration(c.minutes)}` : c.title;
+}
+
 const GAMING_CARDS = ['unlock_gaming', 'start_gaming', 'extend_gaming'];
 
 /** The gaming cards' choices: the open to-dos one of which must be finished. */
@@ -821,12 +826,15 @@ function GamingFields({
     mutationFn: (c: GamingChoice) =>
       c.kind === 'chat_todo'
         ? api.chatTodos.update(c.id, { done: true })
-        : api.todos.update(c.id, { done: true }),
+        : c.kind === 'habit'
+          ? api.tasks.complete(c.id)
+          : api.todos.update(c.id, { done: true }),
     onSuccess: (_, c) => {
       setFinished(f => [...f, c.id]);
       setProblem(null);
       queryClient.invalidateQueries({ queryKey: ['todos'] });
       queryClient.invalidateQueries({ queryKey: ['chatTodos'] });
+      queryClient.invalidateQueries({ queryKey: ['tasks'] });
     },
     onError: e => setProblem(e instanceof Error ? e.message : String(e)),
   });
@@ -870,7 +878,7 @@ function GamingFields({
                 className="flex w-full items-center gap-2 text-left text-sm disabled:opacity-60"
               >
                 <span aria-hidden>{done ? '☑' : '☐'}</span>
-                {c.title}
+                {choiceLabel(c)}
               </button>
             );
           })}

@@ -193,13 +193,14 @@ def answer_note(proposals: list[dict], conversation_id: str | None = None,
     label = CARD_LABELS[card['kind']]
     choices = data.get('choices') or []
     done = ', '.join(c.get('title', '') for c in choices if c.get('done'))
-    todos = ', '.join(c.get('title', '') for c in choices if not c.get('done'))
+    from backend.gaming.session import label as said
+    todos = ', '.join(said(c) for c in choices if not c.get('done'))
     if done:
         todo_line = (f' They already finished {done}, which pays for it: the card works as it is. Say so, '
                      'and do not ask them to finish anything else first.')
     elif todos:
-        todo_line = (f' Before it works they have to finish one of these to-dos: {todos}. Name them and say '
-                     'that ticking one off is what makes the card work.')
+        todo_line = (f' Before it works they have to finish one of these: {todos}. Name them with their '
+                     'rough times, suggest the quickest, and say that ticking one off is what makes the card work.')
     else:
         todo_line = ''
     paid = bool(done)

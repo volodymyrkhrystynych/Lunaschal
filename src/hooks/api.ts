@@ -1812,6 +1812,12 @@ export interface TodoItem {
   priority: number;
   createdAt: string;
   updatedAt: string;
+  /** Roughly how many minutes it takes (backend/ai/todo_assessment.py). */
+  estMinutes?: number | null;
+  /** 1 when it matters, 0 when judged not to (never offered for game time). */
+  important?: number | null;
+  /** 'ai', or 'user' once set by hand — then never re-estimated. */
+  assessmentSource?: 'ai' | 'user' | null;
 }
 
 export interface TodoPayload {
@@ -1823,6 +1829,11 @@ export interface TodoPayload {
   repeatInterval?: number | null;
   repeatUnit?: RepeatUnit | null;
   priority?: number;
+  /** A hand-set estimate, which the assistant never replaces. */
+  estMinutes?: number | null;
+  important?: boolean | null;
+  /** Hand the to-do back to the assistant to size up again. */
+  reassess?: true;
 }
 
 // A day-scoped, ephemeral to-do shown in the Chat tab's bar above the input
@@ -3554,9 +3565,11 @@ export interface CoachSettings {
 
 /** One open to-do a gaming card offers; finishing it buys the next step. */
 export interface GamingChoice {
-  kind: 'todo' | 'chat_todo';
+  kind: 'todo' | 'chat_todo' | 'habit';
   id: string;
   title: string;
+  /** Roughly how long it takes, when it has been sized up. */
+  minutes?: number;
   /** Already finished toward this step when the card was staged: it pays as is. */
   done?: boolean;
 }

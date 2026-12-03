@@ -197,3 +197,15 @@ export function formatCompletedAt(
     minute: '2-digit',
   });
 }
+
+/** The minute steps an estimate can take; the assistant's own
+ *  (backend/ai/todo_assessment.py's MINUTES). */
+export const ESTIMATE_STEPS = [5, 10, 15, 30, 60, 120, 240];
+
+/** "~15 m", "~2 h", "~1 h 30 m". */
+export function estimateLabel(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `~${m} m`;
+  return m === 0 ? `~${h} h` : `~${h} h ${m} m`;
+}

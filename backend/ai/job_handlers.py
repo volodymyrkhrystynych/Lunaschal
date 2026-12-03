@@ -99,6 +99,12 @@ def _todo_refine_spoken(target_id, payload):
     refine_spoken_todo(target_id, payload)
 
 
+@jobs.handler('todo.assess')
+def _todo_assess(target_id, payload):
+    from backend.ai.todo_assessment import assess
+    assess(target_id)
+
+
 @jobs.handler('todo.from_entry')
 def _todo_from_entry(target_id, payload):
     from backend.routes.tasks import todo_from_entry

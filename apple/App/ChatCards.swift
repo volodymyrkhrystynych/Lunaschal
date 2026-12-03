@@ -376,7 +376,7 @@ private struct GamingCardFields: View {
                 Button {
                     Task { await finish(choice) }
                 } label: {
-                    Label(choice.title, systemImage: done ? "checkmark.circle.fill" : "circle")
+                    Label(choice.label, systemImage: done ? "checkmark.circle.fill" : "circle")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.borderless)

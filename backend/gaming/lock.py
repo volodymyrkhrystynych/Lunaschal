@@ -35,6 +35,7 @@ DEFAULT_DAYS = [0, 1, 2, 3, 4]  # Monday–Friday, date.weekday()
 DEFAULT_PATTERNS = ['steam', 'steam.sh', 'steamwebhelper', 'Battle.net.exe', 'Battle.net Launcher.exe',
                     'Agent.exe', 'lutris', 'heroic', 'legendary']
 METHODS = ('review', 'override', 'start')
+CHOICE_KINDS = ('todo', 'chat_todo', 'habit')
 MIN_REASON = 10
 
 
@@ -288,7 +289,7 @@ def extend_with(db, choice: dict | None, now: int | None = None) -> dict:
         return extend(db, {'waived': True}, now)
     if not session.completed_since(db, choice, paid_since(db, day, row)):
         raise ValueError('That to-do has not been finished since your last hour')
-    table = 'todos' if choice['kind'] == 'todo' else 'chat_todos'
+    table = {'todo': 'todos', 'chat_todo': 'chat_todos', 'habit': 'daily_tasks'}[choice['kind']]
     found = db.execute(f'SELECT title FROM {table} WHERE id=?', (choice['id'],)).fetchone()
     return extend(db, {**choice, 'title': found['title'] if found else None}, now)
 
@@ -316,7 +317,7 @@ def earned_for(db, day: str, data: dict, now: int) -> dict:
     row = unlock_row(db, day)
     used = session.spent(db, day, row)
     offered = [c for c in (data.get('choices') or [])
-               if isinstance(c, dict) and c.get('kind') in ('todo', 'chat_todo') and isinstance(c.get('id'), str)]
+               if isinstance(c, dict) and c.get('kind') in CHOICE_KINDS and isinstance(c.get('id'), str)]
     if not offered:
         if next_choices(db, day, row):
             raise ValueError('There are open to-dos now — ask me again for a fresh card')

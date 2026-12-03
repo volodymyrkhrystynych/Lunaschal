@@ -90,4 +90,10 @@ final class GamingLockTests: XCTestCase {
         XCTAssertNil(GamingLockRefusal.message(from: Data("<html>Bad Gateway</html>".utf8)))
         XCTAssertNil(GamingLockRefusal.message(from: Data(#"{"error": ""}"#.utf8)))
     }
+
+    func testChoicesCarryTheirMinutesAndHabitsAreAKind() {
+        let card = ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "extend_gaming", "data": {"choices": [{"kind": "habit", "id": "h1", "title": "Stretch", "minutes": 5}, {"kind": "todo", "id": "t1", "title": "Taxes"}]}}"#)!)!
+        XCTAssertEqual(card.gamingChoices.map(\.label), ["Stretch · ~5 m", "Taxes"])
+        XCTAssertEqual(card.gamingChoices[0].kind, "habit")
+    }
 }

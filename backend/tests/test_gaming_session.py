@@ -85,20 +85,7 @@ def closer(log):
 
 # --- the list of five -----------------------------------------------------------
 
-def test_choices_are_soonest_due_then_priority_then_oldest_without_duplicates():
-    db = get_db()
-    late = todo('Late', due=NOW + 9000)
-    soon = todo('Soon', due=NOW + 100)
-    urgent = todo('Urgent', priority=1)
-    old = todo('Old', created=NOW - 9000)
-    todo('New', created=NOW - 10)
-    chat_todo('Restates Soon', source=soon)
-    bar = chat_todo('Bar only')
-    picked = session.choices(db, DAY)
-    assert [c['title'] for c in picked] == ['Soon', 'Late', 'Urgent', 'Old', 'Bar only']
-    assert picked[0] == {'kind': 'todo', 'id': soon, 'title': 'Soon'}
-    assert picked[4] == {'kind': 'chat_todo', 'id': bar, 'title': 'Bar only'}
-    assert late and urgent and old
+# The order of the five is covered in test_gaming_picks.py.
 
 
 # --- unlocking ------------------------------------------------------------------

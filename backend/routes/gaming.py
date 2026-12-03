@@ -56,7 +56,7 @@ def extend():
     body = request.get_json(silent=True) or {}
     choice = None
     if body.get('id') is not None:
-        if body.get('kind') not in ('todo', 'chat_todo') or not isinstance(body.get('id'), str):
-            raise ValueError("kind must be 'todo' or 'chat_todo', with an id")
+        if body.get('kind') not in lock.CHOICE_KINDS or not isinstance(body.get('id'), str):
+            raise ValueError("kind must be 'todo', 'chat_todo' or 'habit', with an id")
         choice = {'kind': body['kind'], 'id': body['id']}
     return jsonify(lock.extend_with(get_db(), choice))

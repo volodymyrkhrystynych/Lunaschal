@@ -76,7 +76,8 @@ struct TodoView: View {
         }
         .sheet(item: $editing) { item in
             TodoEditor(heading: "To-do", draft: TodoDraft(item), onSave: { todo.edit(item, $0) },
-                       onDelete: { todo.delete(item) })
+                       onDelete: { todo.delete(item) }, existing: item,
+                       onEstimate: { todo.estimate(item, $0) }, onReassess: { todo.reassess(item) })
         }
         .sheet(item: $goalEditing) { editing in
             GoalEditor(editing: editing) { title, details in
@@ -558,7 +559,7 @@ private struct TodoRow: View {
         let due = TodoRules.dueLabel(todo)
         let flag = TodoRules.priorityFlag(todo.priority)
         let repeating = TodoRules.repeatLabel(todo.repeatInterval, todo.repeatUnit)
-        if due != nil || flag != nil || repeating != nil {
+        if due != nil || flag != nil || repeating != nil || todo.estimateLabel != nil || todo.isUnimportant {
             HStack(spacing: 8) {
                 if let flag {
                     Label(flag.label, systemImage: "flag.fill")
@@ -571,6 +572,14 @@ private struct TodoRow: View {
                         .accessibilityLabel(due.overdue ? "Overdue, \(due.label)" : "Due \(due.label)")
                 }
                 if let repeating { Label(repeating, systemImage: "repeat").foregroundStyle(.secondary) }
+                if let estimate = todo.estimateLabel {
+                    Label(estimate, systemImage: "clock").foregroundStyle(.secondary)
+                        .accessibilityLabel("Takes about \(estimate.dropFirst())")
+                }
+                if todo.isUnimportant {
+                    Text("not important").foregroundStyle(.secondary)
+                        .accessibilityIdentifier("todo-unimportant")
+                }
             }
             .font(.caption)
             .labelStyle(CompactLabel())
@@ -616,6 +625,13 @@ private struct TodoEditor: View {
     @State var draft: TodoDraft
     let onSave: (TodoDraft) -> Void
     var onDelete: (() -> Void)?
+    /// The to-do being edited, whose estimate the form shows and can set.
+    var existing: TodoItem?
+    var onEstimate: ((TodoEstimate) -> Void)?
+    var onReassess: (() -> Void)?
+    @State private var minutes: Int?
+    @State private var important = true
+    @State private var estimateTouched = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -655,6 +671,29 @@ private struct TodoEditor: View {
                         }
                     }
                 }
+                if let existing, onEstimate != nil {
+                    Section {
+                        Picker("Takes about", selection: Binding(
+                            get: { minutes ?? 0 },
+                            set: { minutes = $0 == 0 ? nil : $0; estimateTouched = true })) {
+                            Text("Not sized yet").tag(0)
+                            ForEach(TodoEstimate.steps, id: \.self) { Text(TodoEstimate.duration($0)).tag($0) }
+                        }
+                        .accessibilityIdentifier("todo-estimate")
+                        Toggle("Important", isOn: Binding(get: { important },
+                                                         set: { important = $0; estimateTouched = true }))
+                            .accessibilityIdentifier("todo-important")
+                        if existing.estimateIsMine, let onReassess {
+                            Button("Let the assistant estimate") { onReassess(); dismiss() }
+                        }
+                    } header: {
+                        Text("Size")
+                    } footer: {
+                        Text(existing.estimateIsMine
+                             ? "Set by you. Only important to-dos can buy game time, quickest first."
+                             : "Sized up by the assistant; changing it here makes it yours. Only important to-dos can buy game time, quickest first.")
+                    }
+                }
                 if let onDelete {
                     Section {
                         Button("Delete to-do", role: .destructive) {
@@ -665,10 +704,20 @@ private struct TodoEditor: View {
             }
             .navigationTitle(heading)
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                minutes = existing?.estMinutes
+                important = existing?.important != 0
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { onSave(draft); dismiss() }
+                    Button("Save") {
+                        onSave(draft)
+                        if estimateTouched {
+                            onEstimate?(TodoEstimate(minutes: minutes, important: important))
+                        }
+                        dismiss()
+                    }
                     .disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("todo-editor-save")
                 }

@@ -328,6 +328,7 @@ def init_db() -> None:
     _ensure_coach_columns(db)
     _ensure_gaming_lock_settings(db)
     _ensure_gaming_session(db)
+    _ensure_todo_estimates(db)
     _ensure_push_device_columns(db)
     _ensure_research_settings(db)
     _ensure_timeout_settings(db)
@@ -2490,6 +2491,41 @@ def _ensure_gaming_session(db: sqlite3.Connection) -> None:
         if name not in cols:
             db.execute(f'ALTER TABLE gaming_unlocks ADD COLUMN {name} {definition}')
     db.commit()
+
+
+def _ensure_todo_estimates(db: sqlite3.Connection) -> None:
+    """Time estimates on to-dos, chat to-dos and habits, and importance on
+    to-dos (backend/ai/todo_assessment.py); plus `habit` as a way to pay for
+    game time, which widens gaming_extensions' CHECK and so rebuilds it."""
+    columns = {
+        'todos': (('est_minutes', 'INTEGER'), ('assessed_text', 'TEXT'), ('assessed_at', 'INTEGER'),
+                  ('important', 'INTEGER'), ('assessment_source', 'TEXT')),
+        'chat_todos': (('est_minutes', 'INTEGER'), ('assessed_text', 'TEXT'), ('assessed_at', 'INTEGER')),
+        'daily_tasks': (('est_minutes', 'INTEGER'), ('assessed_text', 'TEXT'), ('assessed_at', 'INTEGER')),
+    }
+    for table, wanted in columns.items():
+        cols = {r[1] for r in db.execute(f'PRAGMA table_info({table})')}
+        for name, definition in wanted:
+            if name not in cols:
+                db.execute(f'ALTER TABLE {table} ADD COLUMN {name} {definition}')
+    db.commit()
+    sql = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='gaming_extensions'").fetchone()
+    if sql is None or "'habit'" in sql[0]:
+        return
+    schema = (Path(__file__).parent / 'schema.sql').read_text()
+    ddl = re.search(r'CREATE TABLE IF NOT EXISTS gaming_extensions \(.*?\n\);', schema, re.S).group(0)
+    try:
+        db.execute('BEGIN')
+        db.execute(ddl.replace('IF NOT EXISTS gaming_extensions (', 'gaming_extensions_new (', 1))
+        db.execute('INSERT INTO gaming_extensions_new SELECT id, day, source_kind, source_id, title, created_at'
+                   ' FROM gaming_extensions')
+        db.execute('DROP TABLE gaming_extensions')
+        db.execute('ALTER TABLE gaming_extensions_new RENAME TO gaming_extensions')
+        db.execute('CREATE INDEX IF NOT EXISTS idx_gaming_extensions_day ON gaming_extensions(day)')
+        db.execute('COMMIT')
+    except Exception:
+        db.execute('ROLLBACK')
+        raise
 
 
 def _ensure_microsoft_oauth_settings(db: sqlite3.Connection) -> None:

@@ -15,7 +15,9 @@ import FoundationNetworking
 
 /// One to-do on offer: finishing it buys the next step. A card lists any
 /// already finished toward that step first, ticked (`done`).
-/// `kind` is "todo" (the Todos list) or "chat_todo" (today's chat bar).
+/// `kind` is "chat_todo" (today's chat bar), "habit" (a habit not yet ticked
+/// today) or "todo" (the Todos list — only ones judged important). The card
+/// offers the bar and habits first, quickest first.
 public struct GamingChoice: Codable, Equatable, Identifiable, Hashable {
     public var kind: String
     public var id: String
@@ -23,23 +25,32 @@ public struct GamingChoice: Codable, Equatable, Identifiable, Hashable {
     /// Already finished toward this step when the card was staged, so the card
     /// can be accepted as it is. Absent (nil) on an open to-do.
     public var done: Bool?
+    /// Roughly how long it takes, when it has been sized up.
+    public var minutes: Int?
 
-    public init(kind: String, id: String, title: String, done: Bool? = nil) {
+    public init(kind: String, id: String, title: String, done: Bool? = nil, minutes: Int? = nil) {
         self.kind = kind
         self.id = id
         self.title = title
         self.done = done
+        self.minutes = minutes
     }
 
     /// Whether it was finished before the card appeared.
     public var isDone: Bool { done == true }
+
+    /// "Stretch · ~5 m", as the card lists it.
+    public var label: String {
+        minutes.map { "\(title) · ~\(TodoEstimate.duration($0))" } ?? title
+    }
 
     /// The choices on a gaming card's `data.choices`.
     public static func list(_ value: JSONValue?) -> [GamingChoice] {
         (value?.array ?? []).compactMap { item in
             guard let kind = item["kind"]?.string, let id = item["id"]?.string else { return nil }
             return GamingChoice(kind: kind, id: id, title: item["title"]?.string ?? "",
-                                done: item["done"]?.bool == true ? true : nil)
+                                done: item["done"]?.bool == true ? true : nil,
+                                minutes: item["minutes"]?.int)
         }
     }
 }

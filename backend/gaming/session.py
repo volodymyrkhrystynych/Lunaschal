@@ -46,35 +46,116 @@ def stop_moment(day: str, stop_at: str) -> int:
     return int(when.timestamp())
 
 
+def _excused_habits(db, day: str) -> set[str]:
+    """Habits the user said were out of their hands today, or every habit when
+    the whole day was: never asked for as the price of a game."""
+    rows = db.execute("SELECT target_kind, target_id FROM day_excuses WHERE day=? AND kind != 'internal'"
+                      " AND target_kind IN ('habit','day')", (day,)).fetchall()
+    if any(r['target_kind'] == 'day' for r in rows):
+        return {r['id'] for r in db.execute('SELECT id FROM daily_tasks')}
+    return {r['target_id'] for r in rows if r['target_id']}
+
+
+def _choice(kind: str, row, minutes=None) -> dict:
+    choice = {'kind': kind, 'id': row['id'], 'title': row['title']}
+    if minutes:
+        choice['minutes'] = minutes
+    return choice
+
+
+def _smallest(rows: list[tuple]) -> list[dict]:
+    """(choice, minutes, tiebreak) rows, quickest first; unestimated after the rest."""
+    rows.sort(key=lambda r: (r[1] is None, r[1] or 0, r[2]))
+    return [r[0] for r in rows]
+
+
 def choices(db, day: str, limit: int = CHOICES) -> list[dict]:
-    """The open to-dos one of which buys the next step: the Todos list and
-    today's chat bar together, soonest due first, then highest priority (1),
-    then oldest. A bar row that restates a listed to-do is left out, since
-    ticking either ticks both."""
-    rows = [{'kind': 'todo', 'id': r['id'], 'title': r['title'], 'due': r['due'],
-             'priority': r['priority'], 'created': r['created_at']}
-            for r in db.execute("SELECT id, title, due, priority, created_at FROM todos"
-                                " WHERE list='todo' AND done=0")]
-    listed = {r['id'] for r in rows}
-    rows += [{'kind': 'chat_todo', 'id': r['id'], 'title': r['title'], 'due': r['due'],
-              'priority': r['priority'], 'created': r['created_at']}
-             for r in db.execute('SELECT id, title, due, priority, created_at, source_type, source_id'
-                                 ' FROM chat_todos WHERE day_key=? AND done=0', (day,))
-             if not (r['source_type'] == 'todo' and r['source_id'] in listed)]
-    rows.sort(key=lambda r: (r['due'] is None, r['due'] or 0, r['priority'] or 3, r['created'] or 0))
-    return [{'kind': r['kind'], 'id': r['id'], 'title': r['title']} for r in rows[:limit]]
+    """What one of which buys the next step, in two tiers, quickest first in each:
+
+    1. Today's open chat to-dos and the habits not yet ticked today. These
+       are the day's own plan, so they come before anything else. A bar row
+       restating a habit is offered as the habit, since ticking either ticks
+       both.
+    2. Todos-list items the assistant judged important
+       (backend/ai/todo_assessment.py), only for the slots the first tier
+       leaves. Items it judged unimportant are never offered; items not judged
+       yet come last, so a list nobody has sized up still has something on it.
+
+    Anything still unestimated is queued for an estimate on the way.
+    """
+    from backend.ai import todo_assessment
+    queued = False
+
+    def note(table, row):
+        nonlocal queued
+        if todo_assessment.needs_assessment(table, row):
+            todo_assessment.enqueue(db, table, row['id'])
+            queued = True
+
+    excused = _excused_habits(db, day)
+    ticked = {r['task_id'] for r in db.execute('SELECT task_id FROM daily_task_completions WHERE date=?', (day,))}
+    habits = {}
+    for r in db.execute('SELECT id, title, cue, est_minutes, assessed_text, position FROM daily_tasks'):
+        note('daily_tasks', r)
+        if r['id'] not in ticked and r['id'] not in excused:
+            habits[r['id']] = (_choice('habit', r, r['est_minutes']), r['est_minutes'], r['position'] or 0)
+    first = list(habits.values())
+    for r in db.execute('SELECT id, title, notes, est_minutes, assessed_text, created_at, source_type, source_id'
+                        ' FROM chat_todos WHERE day_key=? AND done=0', (day,)):
+        if r['source_type'] == 'daily':
+            continue  # the habit itself is offered, or was ticked
+        note('chat_todos', r)
+        first.append((_choice('chat_todo', r, r['est_minutes']), r['est_minutes'], r['created_at'] or 0))
+    picked = _smallest(first)
+    bar_todos = {r['source_id'] for r in db.execute(
+        "SELECT source_id FROM chat_todos WHERE day_key=? AND source_type='todo'", (day,))}
+    important, unjudged = [], []
+    for r in db.execute("SELECT id, title, notes, due, est_minutes, important, assessed_text, assessment_source,"
+                        " created_at FROM todos WHERE list='todo' AND done=0"):
+        note('todos', r)
+        if r['id'] in bar_todos:
+            continue  # already on the list as its bar row
+        row = (_choice('todo', r, r['est_minutes']), r['est_minutes'], (r['due'] or float('inf'), r['created_at'] or 0))
+        if r['important'] == 1:
+            important.append(row)
+        elif r['important'] is None:
+            unjudged.append(row)
+    picked += _smallest(important) + _smallest(unjudged)
+    if queued:
+        db.commit()
+    return picked[:limit]
+
+
+def label(choice: dict) -> str:
+    """A choice as the chat says it: "Stretch (~5 m)", so how small the step
+    is comes across."""
+    title = str(choice.get('title') or '')
+    minutes = choice.get('minutes')
+    return f'{title} (~{minutes} m)' if minutes else title
+
+
+def pays(db, choice: dict) -> bool:
+    """Whether finishing this can buy game time at all: everything but a
+    Todos-list item the assistant judged unimportant (a hand-set estimate is
+    the user's own say)."""
+    if choice.get('kind') != 'todo':
+        return True
+    row = db.execute('SELECT important FROM todos WHERE id=?', (choice.get('id'),)).fetchone()
+    return row is None or row['important'] != 0
 
 
 def completed_since(db, choice: dict, since: int) -> bool:
-    """Whether a to-do was finished at or after `since`. A to-do is read from
-    the completion log, because a repeating one resets `done` the moment it
-    is ticked."""
+    """Whether a to-do or habit was finished at or after `since`. To-dos and
+    habits are read from the completion log, because a repeating to-do resets
+    `done` the moment it is ticked, and a habit has no `done` at all. An
+    unimportant to-do never counts (`pays`)."""
     kind, ref = choice.get('kind'), choice.get('id')
-    if not isinstance(ref, str):
+    if not isinstance(ref, str) or not pays(db, choice):
         return False
-    if kind == 'todo':
-        return db.execute("SELECT 1 FROM task_events WHERE kind='todo_completed' AND ref_id=?"
-                          ' AND created_at >= ?', (ref, since)).fetchone() is not None
+    if kind in ('todo', 'habit'):
+        event = 'todo_completed' if kind == 'todo' else 'daily_completed'
+        return db.execute('SELECT 1 FROM task_events WHERE kind=? AND ref_id=? AND created_at >= ?',
+                          (event, ref, since)).fetchone() is not None
     if kind == 'chat_todo':
         return db.execute('SELECT 1 FROM chat_todos WHERE id=? AND done=1 AND completed_at >= ?',
                           (ref, since)).fetchone() is not None
@@ -82,21 +163,29 @@ def completed_since(db, choice: dict, since: int) -> bool:
 
 
 def finished(db, since: int, used: set[tuple[str, str]], limit: int = CHOICES) -> list[dict]:
-    """To-dos finished at or after `since` that have not bought anything yet,
-    newest first, marked `done`. These go at the top of a gaming card, so a
-    to-do ticked off before asking still pays for the step it was done for.
-    Read from the completion log for the same reason as `completed_since`; a
-    bar row that restates a to-do is left out, since ticking either ticks both."""
+    """To-dos and habits finished at or after `since` that have not bought
+    anything yet, newest first, marked `done`. These go at the top of a gaming
+    card, so one ticked off before asking still pays for the step it was done
+    for. Read from the completion log for the same reason as
+    `completed_since`; a bar row that restates a to-do or a habit is left
+    out, since ticking either ticks both. An unimportant to-do is left out
+    too: it never pays."""
     rows = [('todo', r['ref_id'], r['title'], r['at']) for r in db.execute(
         "SELECT e.ref_id, COALESCE(t.title, e.title) AS title, MAX(e.created_at) AS at"
         " FROM task_events e LEFT JOIN todos t ON t.id = e.ref_id"
         " WHERE e.kind='todo_completed' AND e.ref_id IS NOT NULL AND e.created_at >= ?"
+        " AND COALESCE(t.important, 1) != 0 GROUP BY e.ref_id", (since,))]
+    rows += [('habit', r['ref_id'], r['title'], r['at']) for r in db.execute(
+        "SELECT e.ref_id, COALESCE(d.title, e.title) AS title, MAX(e.created_at) AS at"
+        " FROM task_events e LEFT JOIN daily_tasks d ON d.id = e.ref_id"
+        " WHERE e.kind='daily_completed' AND e.ref_id IS NOT NULL AND e.created_at >= ?"
         " GROUP BY e.ref_id", (since,))]
-    listed = {ref for _, ref, _, _ in rows}
+    listed = {(kind, ref) for kind, ref, _, _ in rows}
     rows += [('chat_todo', r['id'], r['title'], r['completed_at']) for r in db.execute(
         'SELECT id, title, completed_at, source_type, source_id FROM chat_todos'
         ' WHERE done=1 AND completed_at >= ?', (since,))
-        if not (r['source_type'] == 'todo' and r['source_id'] in listed)]
+        if not ((r['source_type'] == 'todo' and ('todo', r['source_id']) in listed)
+                or (r['source_type'] == 'daily' and ('habit', r['source_id']) in listed))]
     rows = [r for r in rows if (r[0], r[1]) not in used]
     rows.sort(key=lambda r: -(r[3] or 0))
     return [{'kind': kind, 'id': ref, 'title': title or '', 'done': True} for kind, ref, title, _ in rows[:limit]]

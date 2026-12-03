@@ -7,7 +7,7 @@ from flask import Blueprint, jsonify, request
 from ulid import ULID
 
 from backend import authorship, todo_storage
-from backend.ai import jobs
+from backend.ai import jobs, todo_assessment
 from backend.ai.service import InferencePaused, Preempted
 from backend.capture_time import optional_capture_time
 from backend import day_plan
@@ -167,6 +167,7 @@ def insert_daily_task(db, title: str, *, task_id: str | None = None, cue: str | 
         'INSERT INTO daily_tasks(id, title, position, cue, created_at, updated_at) VALUES (?,?,?,?,?,?)',
         (task_id, title, count + 1, (cue or '').strip()[:200] or None, now, now),
     )
+    todo_assessment.enqueue(db, 'daily_tasks', task_id)
     db.commit()
     return task_id
 
@@ -191,6 +192,8 @@ def update_task(task_id):
             return jsonify({'error': 'cue must be text'}), 400
         cue = (cue or '').strip()[:200] or None
         db.execute('UPDATE daily_tasks SET cue=?, updated_at=? WHERE id=?', (cue, now, task_id))
+    if 'title' in body:
+        todo_assessment.enqueue(db, 'daily_tasks', task_id)
     db.commit()
     return jsonify({'success': True})
 
@@ -312,7 +315,9 @@ def uncomplete_daily_task(db, task_id: str, day: str, now: int) -> None:
 
 _TODO_COLS = (
     'id, title, done, completed_at, list, notes, due, '
-    'repeat_interval, repeat_unit, priority, created_at, updated_at'
+    'repeat_interval, repeat_unit, priority, created_at, updated_at, '
+    # How long it takes and whether it matters (backend/ai/todo_assessment.py).
+    'est_minutes, important, assessment_source'
 )
 
 
@@ -376,6 +381,7 @@ def _insert_todo_row(db, body: dict) -> tuple[str | None, str | None]:
         ' VALUES (?,?,0,?,?,?,?,?,?,?,?)',
         (todo_id, title, todo_list, notes, due, repeat[0], repeat[1], priority, now, now),
     )
+    todo_assessment.enqueue(db, 'todos', todo_id)
     return todo_id, None
 
 
@@ -505,12 +511,27 @@ def update_todo(todo_id):
         values.append(repeat[0])
         fields.append('repeat_unit=?')
         values.append(repeat[1])
+    # A hand-set estimate (backend/ai/todo_assessment.py): it wins and is never
+    # re-estimated, until `reassess` hands the to-do back to the assistant.
+    estimate = []
+    if 'estMinutes' in body:
+        minutes = body.get('estMinutes')
+        if minutes is not None and (isinstance(minutes, bool) or not isinstance(minutes, int)
+                                    or not 1 <= minutes <= 24 * 60):
+            return jsonify({'error': 'estMinutes must be a whole number of minutes'}), 400
+        estimate.append(('est_minutes', minutes))
+    if 'important' in body:
+        important = body.get('important')
+        if important is not None and not isinstance(important, bool):
+            return jsonify({'error': 'important must be true, false or null'}), 400
+        estimate.append(('important', None if important is None else int(important)))
+    reassess = body.get('reassess') is True
     # Applied after the field UPDATE below, so completing alongside an edit
     # (e.g. a new `due` on a repeating todo) advances from the edited values.
     completion_change = None
     if 'done' in body:
         completion_change = 'complete' if body['done'] else 'uncomplete'
-    if not fields and completion_change is None:
+    if not fields and completion_change is None and not estimate and not reassess:
         return jsonify({'error': 'nothing to update'}), 400
 
     now = int(time.time())
@@ -523,6 +544,14 @@ def update_todo(todo_id):
         fields.append('updated_at=?')
         values.extend([now, todo_id])
         db.execute(f'UPDATE todos SET {", ".join(fields)} WHERE id=?', values)
+    if estimate:
+        sets = ', '.join(f'{name}=?' for name, _ in estimate)
+        db.execute(f"UPDATE todos SET {sets}, assessment_source='user', assessed_at=? WHERE id=?",
+                   [v for _, v in estimate] + [now, todo_id])
+    elif reassess:
+        db.execute("UPDATE todos SET assessment_source=NULL, assessed_text=NULL WHERE id=?", (todo_id,))
+    if reassess or ('title' in body or 'notes' in body) and not estimate:
+        todo_assessment.enqueue(db, 'todos', todo_id)
     if completion_change == 'complete':
         complete_todo_row(db, todo_id, acted)
     elif completion_change == 'uncomplete':
@@ -732,6 +761,8 @@ def update_chat_todo(chat_todo_id):
         fields.append('updated_at=?')
         values.extend([now, chat_todo_id])
         db.execute(f'UPDATE chat_todos SET {", ".join(fields)} WHERE id=?', values)
+        if 'title' in body or 'notes' in body:
+            todo_assessment.enqueue(db, 'chat_todos', chat_todo_id)
     linked = (row['source_type'] in day_plan.LIST_SOURCES
               and day_plan.source_exists(db, row['source_type'], row['source_id']))
     if linked and completion_change and bool(row['done']) == (completion_change == 'complete'):

@@ -23,6 +23,10 @@ public enum TodoChange: Codable, Equatable {
     case createTodo(TodoDraft)
     case editTodo(id: String, TodoDraft)
     case setTodo(id: String, done: Bool)
+    /// A hand-set estimate, which the assistant never replaces.
+    case estimateTodo(id: String, TodoEstimate)
+    /// Hand a to-do back to the assistant to size up again.
+    case reassessTodo(id: String)
     case moveTodo(id: String, list: String)
     case deleteTodo(id: String)
     /// A goal for a horizon; `.overarching` replaces the overarching goal.
@@ -126,6 +130,14 @@ public struct TodoLists: Codable, Equatable {
                     todo.completedAt = done ? (todo.completedAt ?? TodoRules.iso(now)) : nil
                 }
             }
+        case let .estimateTodo(id, estimate):
+            updateTodo(id) { todo in
+                if let minutes = estimate.minutes { todo.estMinutes = minutes }
+                if let important = estimate.important { todo.important = important ? 1 : 0 }
+                todo.assessmentSource = "user"
+            }
+        case let .reassessTodo(id):
+            updateTodo(id) { $0.assessmentSource = nil }
         case let .moveTodo(id, list):
             updateTodo(id) { $0.list = list }
         case let .deleteTodo(id):
