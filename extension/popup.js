@@ -21,6 +21,7 @@ async function openControlTab(page) {
 
 $('ffn').addEventListener('click', () => openControlTab('ffn.html'));
 $('archive').addEventListener('click', () => openControlTab('archive.html'));
+$('canon').addEventListener('click', () => openControlTab('canon.html'));
 
 function send(type, payload = {}) {
   return new Promise((resolve, reject) => {

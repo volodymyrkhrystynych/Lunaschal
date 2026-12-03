@@ -1677,8 +1677,97 @@ export interface WritingProject {
   id: string;
   title: string;
   description: string | null;
+  dailyWordGoal?: number | null;
+  // Chaos Gacha / Celestial Grimoire (backend/writing/rolls.py).
+  gachaEnabled?: boolean;
+  gachaFilters?: GachaFilters;
+  grimoireEnabled?: boolean;
+  grimoirePointsPer1000?: number;
+  grimoireBonusPoints?: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface GachaFilters {
+  noNsfw: boolean;
+  noTech: boolean;
+  noCharacterFamiliars: boolean;
+}
+
+// One roll on either system. A rerolled one keeps its row (rerolledAt,
+// replacedBy) and leaves the kept list; see backend/writing/rolls.py.
+export interface WritingRoll {
+  id: string;
+  system: 'gacha' | 'grimoire';
+  category: string;
+  requestedCategory: string | null;
+  tier: string | null;
+  name: string;
+  rarity: number | null;
+  rarityName: string | null;
+  colour: string | null;
+  cost: number | null;
+  description: string;
+  entryId: string | null;
+  note: string;
+  rerolledAt: number | null;
+  replacedBy: string | null;
+  createdAt: string;
+}
+
+export interface GachaTier {
+  name: string;
+  min: number;
+  avg: number;
+  max: number;
+  colour: string;
+}
+
+export interface GachaState {
+  enabled: boolean;
+  filters: GachaFilters;
+  tiers: GachaTier[];
+  categories: string[];
+  counts: Record<string, number>;
+  credit: string;
+  kept: WritingRoll[];
+  rerolled: WritingRoll[];
+}
+
+export interface GrimoireEntry {
+  id: string;
+  name: string;
+  domain: string;
+  cost: number;
+  description: string;
+  position: number;
+}
+
+export interface GrimoireState {
+  enabled: boolean;
+  points: {
+    words: number;
+    rate: number;
+    bonus: number;
+    earned: number;
+    spent: number;
+    available: number;
+  };
+  /** Domains with how many entries each; the entries themselves are
+   * `grimoireEntries`, read only when the list is opened. */
+  domains: { name: string; count: number }[];
+  entryCount: number;
+  /** The Celestial Grimoire compendium sheet `importGrimoire` reads by default. */
+  importSource: string;
+  importCredit: string;
+  kept: WritingRoll[];
+  rerolled: WritingRoll[];
+}
+
+export interface GrimoireImportResult {
+  added: number;
+  skipped: number;
+  total: number;
 }
 
 /** `conflict` is set by the offline layer, never by the server: a 409 is caught
@@ -1749,7 +1838,16 @@ export interface CanonSource {
   chunks: number;
   error: string | null;
   licence: string;
-  progress?: { stage?: string; pages?: number; chunks?: number };
+  progress?: {
+    stage?: string;
+    pages?: number;
+    chunks?: number;
+    // A browser crawl (backend/writing/canon_browser.py): no extension's
+    // Canon tab is connected, or the wiki refused it and needs a Retry there.
+    waitingForBrowser?: boolean;
+    blocked?: string | null;
+  };
+  method?: 'dump' | 'browser';
   createdAt: string;
   updatedAt: string;
 }
@@ -5379,7 +5477,15 @@ export const api = {
       get<WritingProject>(`/api/writing/projects/${id}`),
     updateProject: (
       id: string,
-      data: { title?: string; description?: string }
+      data: {
+        title?: string;
+        description?: string;
+        gachaEnabled?: boolean;
+        gachaFilters?: GachaFilters;
+        grimoireEnabled?: boolean;
+        grimoirePointsPer1000?: number;
+        grimoireBonusPoints?: number;
+      }
     ) => patch<{ success: boolean }>(`/api/writing/projects/${id}`, data),
     deleteProject: (id: string) =>
       del<{ success: boolean }>(`/api/writing/projects/${id}`),
@@ -5471,6 +5577,63 @@ export const api = {
     setProjectCanon: (projectId: string, sourceIds: string[]) =>
       put<{ sourceIds: string[] }>(`/api/writing/projects/${projectId}/canon`, {
         sourceIds,
+      }),
+
+    gacha: (projectId: string) =>
+      get<GachaState>(`/api/writing/projects/${projectId}/gacha`),
+    rollGacha: (projectId: string, tier: string, category: string) =>
+      post<WritingRoll>(`/api/writing/projects/${projectId}/gacha/roll`, {
+        tier,
+        category,
+      }),
+    grimoire: (projectId: string) =>
+      get<GrimoireState>(`/api/writing/projects/${projectId}/grimoire`),
+    grimoireEntries: (projectId: string) =>
+      get<{ entries: GrimoireEntry[] }>(
+        `/api/writing/projects/${projectId}/grimoire/entries`
+      ),
+    importGrimoire: (projectId: string, url?: string) =>
+      post<GrimoireImportResult>(
+        `/api/writing/projects/${projectId}/grimoire/import`,
+        { url: url || null }
+      ),
+    rollGrimoire: (projectId: string, domain?: string) =>
+      post<WritingRoll>(`/api/writing/projects/${projectId}/grimoire/roll`, {
+        domain: domain || null,
+      }),
+    createGrimoireEntry: (
+      projectId: string,
+      data: {
+        name: string;
+        domain?: string;
+        cost: number;
+        description?: string;
+      }
+    ) =>
+      post<GrimoireEntry>(
+        `/api/writing/projects/${projectId}/grimoire/entries`,
+        data
+      ),
+    updateGrimoireEntry: (
+      projectId: string,
+      entryId: string,
+      data: Partial<Omit<GrimoireEntry, 'id' | 'position'>>
+    ) =>
+      patch<GrimoireEntry>(
+        `/api/writing/projects/${projectId}/grimoire/entries/${entryId}`,
+        data
+      ),
+    deleteGrimoireEntry: (projectId: string, entryId: string) =>
+      del<{ success: boolean }>(
+        `/api/writing/projects/${projectId}/grimoire/entries/${entryId}`
+      ),
+    reroll: (projectId: string, rollId: string) =>
+      post<WritingRoll>(
+        `/api/writing/projects/${projectId}/rolls/${rollId}/reroll`
+      ),
+    noteRoll: (projectId: string, rollId: string, note: string) =>
+      patch<WritingRoll>(`/api/writing/projects/${projectId}/rolls/${rollId}`, {
+        note,
       }),
   },
 

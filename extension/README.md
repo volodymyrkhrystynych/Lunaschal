@@ -48,6 +48,24 @@ closed. Chrome shows a "started debugging this browser" bar while that
 happens. A page that is a wall even here is not printed: the journal shows
 it as needing a login, and Retry on the card re-queues it after you sign in.
 
+## Crawling canon wikis
+
+Toolbar → **Canon wiki crawl** opens a control tab that reads Fandom wikis for
+the Writing tab's canon. Fandom answers the server with HTTP 403, so
+Lunaschal keeps the crawl (`backend/writing/canon_browser.py`) and this tab
+carries its requests: it polls for the next MediaWiki API URL (fifty articles'
+wikitext at a time, then the redirects), fetches it with this browser's
+cookies, and posts the JSON back. The server builds every URL; `lib/canon.js`
+only checks it is an https `api.php`.
+
+The first time a wiki is crawled the tab asks, with an **Allow access** button,
+for permission to read that wiki's origin. It must be a click: Chrome grants
+optional host permissions only from a user gesture, and it is what lets an
+extension page read a cross-origin response. A 403, a rate limit or a
+bot-check page holds the crawl; open the wiki in a tab, get past the check,
+then press **Retry**. Nothing is lost while the tab is closed — the position
+is on the server, and the crawl resumes when the tab reconnects.
+
 ## How it is put together
 
 | file                      | role                                                         |
@@ -58,6 +76,8 @@ it as needing a login, and Retry on the card re-queues it after you sign in.
 | `lib/filename.js`         | pure: mirrors `backend/jobs/render.py`'s sanitizer           |
 | `lib/archive.js`          | journal link archive: wall classifier + print runner, tested |
 | `archive.html` / `.js`    | the archive control tab that owns the poll timer             |
+| `lib/canon.js`            | canon wiki crawl: URL check, batch fetch, runner, tested     |
+| `canon.html` / `.js`      | the canon control tab: poll timer, permission, Retry         |
 | `popup.js` / `options.js` | extension pages                                              |
 
 Three constraints shaped all of it:

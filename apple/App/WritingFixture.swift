@@ -26,7 +26,8 @@ struct WritingFixture {
 
     let projects = [
         WritingProject(id: salt, title: "The Salt Roads",
-                       description: "A smuggler story set in the canon's port city, ten years after the war."),
+                       description: "A smuggler story set in the canon's port city, ten years after the war.",
+                       gachaEnabled: true, grimoireEnabled: true),
         WritingProject(id: keeper, title: "Notes on lighthouse keeping",
                        description: "A short piece inspired by research on 19th-century lighthouses."),
     ]
@@ -116,6 +117,68 @@ struct WritingFixture {
     func passageDiscussion(chapter: String, passage: String) -> WritingDiscussion {
         WritingDiscussion(id: Self.passageDiscussionID, title: "Rewrite: \(passage.prefix(40))",
                           writingChapterId: chapter, writingPassage: passage)
+    }
+
+    // MARK: Rolls
+
+    static let gachaTiers = [
+        GachaTier(name: "bronze", min: 0.1, avg: 1.3, max: 3.3, colour: "#9c7e5a"),
+        GachaTier(name: "silver", min: 0.5, avg: 2.3, max: 4.3, colour: "#aed1d1"),
+        GachaTier(name: "gold", min: 1.5, avg: 3.3, max: 5.3, colour: "#11d939"),
+        GachaTier(name: "divine", min: 6.5, avg: 8.3, max: 10.0, colour: "#ff8c00"),
+    ]
+
+    /// What a roll in the fixture lands on, in turn: no server, no lists.
+    static let gachaPool = [
+        WritingRoll(id: "", system: "gacha", category: "skill", tier: "gold", name: "Iaijutsu", rarity: 3.4,
+                    rarityName: "Rare", colour: "#11d939",
+                    description: "A refined blade art that strikes as the sword leaves its sheath."),
+        WritingRoll(id: "", system: "gacha", category: "item", tier: "gold", name: "Tide Compass", rarity: 4.1,
+                    rarityName: "Elite", colour: "#1172d9",
+                    description: "Always points to the nearest water deep enough to drown in."),
+    ]
+
+    func gachaState(_ project: String) -> GachaState {
+        GachaState(enabled: project == Self.salt, tiers: Self.gachaTiers,
+                   categories: ["ability", "item", "familiar", "trait", "skill", "random"],
+                   counts: ["ability": 1383, "item": 849, "familiar": 460, "trait": 631, "skill": 302],
+                   credit: "Chaos Gacha entries by Bronzdeck — github.com/Bronzdeck/ChaosGacha",
+                   kept: project == Self.salt ? [WritingRoll(
+                    id: "01K7WRITINGFIXTUREROLL0001", system: "gacha", category: "trait", tier: "silver",
+                    name: "Reef Lungs", rarity: 2.6, rarityName: "Uncommon", colour: "#aed1d1",
+                    description: "You can hold your breath three times longer than anyone you know.",
+                    note: "Why Mara dives the wreck alone.")] : [])
+    }
+
+    static let grimoireEntries = [
+        GrimoireEntry(id: "01K7WRITINGFIXTUREENTRY001", name: "Tidecalling", domain: "Water", cost: 50,
+                      description: "Call the tide in or hold it out for a minute."),
+        GrimoireEntry(id: "01K7WRITINGFIXTUREENTRY002", name: "Lantern Ward", domain: "Light", cost: 100,
+                      description: "A lantern no one outside its light can see.", position: 1),
+        GrimoireEntry(id: "01K7WRITINGFIXTUREENTRY003", name: "Starsight", domain: "Cosmic", cost: 600,
+                      description: "Navigate by stars that are not in this sky.", position: 2),
+    ]
+
+    /// What importing the compendium adds in fixture mode: two of its perks.
+    static let compendiumSample = [
+        GrimoireEntry(id: "01K7WRITINGFIXTUREENTRY004", name: "Barriers and Shields", domain: "Benevolence", cost: 0,
+                      description: "From Lyrical Nanoha.\n\nA barrier against what you cannot dodge.", position: 3),
+        GrimoireEntry(id: "01K7WRITINGFIXTUREENTRY005", name: "Heart Container", domain: "Benevolence", cost: 50,
+                      description: "From Hyrule Warriors.\n\nOne more heart's worth of life.", position: 4),
+    ]
+
+    func grimoireState(_ project: String) -> GrimoireState {
+        GrimoireState(
+            enabled: project == Self.salt,
+            points: GrimoirePoints(words: 3100, rate: 100, bonus: 0, earned: 310, spent: 50, available: 260),
+            domains: WritingRolls.domains(Self.grimoireEntries),
+            entryCount: Self.grimoireEntries.count,
+            importSource: "https://docs.google.com/spreadsheets/d/1wTlbwB1o3STt2TKzc5UbytCarS52hxXICYrRN6f2YLA/edit",
+            importCredit: "Celestial Grimoire: A Complete Compendium, Second Edition — sheet by DeAD Scholar (Broovian).",
+            kept: project == Self.salt ? [WritingRoll(
+                id: "01K7WRITINGFIXTUREROLL0002", system: "grimoire", category: "Water", name: "Tidecalling",
+                cost: 50, description: "Call the tide in or hold it out for a minute.",
+                entryId: "01K7WRITINGFIXTUREENTRY001")] : [])
     }
 
     // MARK: Canon
