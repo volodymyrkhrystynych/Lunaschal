@@ -791,6 +791,15 @@ CREATE TABLE IF NOT EXISTS writing_projects (
     description TEXT,
     -- Words a day the author is aiming for; NULL means no goal.
     daily_word_goal INTEGER,
+    -- Chaos Gacha (backend/writing/gacha.py): on/off and the content filters
+    -- as a JSON object ({"noNsfw": true, ...}).
+    gacha_enabled INTEGER NOT NULL DEFAULT 0,
+    gacha_filters TEXT,
+    -- Celestial Grimoire (backend/writing/grimoire.py): points earned per
+    -- 1000 words of the story as it stands, plus a hand adjustment.
+    grimoire_enabled INTEGER NOT NULL DEFAULT 0,
+    grimoire_points_per_1000 INTEGER NOT NULL DEFAULT 100,
+    grimoire_bonus_points INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -881,6 +890,12 @@ CREATE TABLE IF NOT EXISTS writing_canon_sources (
     chunks INTEGER NOT NULL DEFAULT 0,
     error TEXT,
     licence TEXT NOT NULL DEFAULT 'CC BY-SA 3.0',
+    -- 'dump' (an XML dump, parsed on a thread) or 'browser' (crawled through
+    -- the MediaWiki API by the extension, backend/writing/canon_browser.py).
+    -- A browser crawl resumes from crawl_phase/crawl_continue after a restart.
+    method TEXT NOT NULL DEFAULT 'dump',
+    crawl_phase TEXT,
+    crawl_continue TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -891,6 +906,51 @@ CREATE TABLE IF NOT EXISTS writing_project_canon (
     created_at INTEGER NOT NULL,
     PRIMARY KEY (project_id, source_id)
 );
+
+-- A book's Celestial Grimoire: the author's own list of what can be rolled,
+-- each with a point cost (backend/writing/grimoire.py).
+CREATE TABLE IF NOT EXISTS writing_grimoire_entries (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES writing_projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    domain TEXT NOT NULL DEFAULT '',
+    cost INTEGER NOT NULL DEFAULT 0,
+    description TEXT NOT NULL DEFAULT '',
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_writing_grimoire_entries_project ON writing_grimoire_entries(project_id, position);
+
+-- Everything rolled on a book's Chaos Gacha or Celestial Grimoire. A reroll
+-- stamps rerolled_at and points replaced_by at the roll that took its place:
+-- the row leaves the kept list (and a grimoire roll's cost stops counting)
+-- but stays as history. Name/description/cost are copied, not joined, so an
+-- edited or deleted grimoire entry never rewrites what was rolled.
+CREATE TABLE IF NOT EXISTS writing_rolls (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES writing_projects(id) ON DELETE CASCADE,
+    system TEXT NOT NULL CHECK(system IN ('gacha', 'grimoire')),
+    -- gacha: ability|item|familiar|trait|skill; grimoire: the entry's domain
+    category TEXT NOT NULL DEFAULT '',
+    -- gacha: the ticket the roll was made with ('random' category is recorded
+    -- as the category it landed in, with requested_category kept for rerolls)
+    tier TEXT,
+    requested_category TEXT,
+    name TEXT NOT NULL,
+    rarity REAL,
+    cost INTEGER,
+    description TEXT NOT NULL DEFAULT '',
+    entry_id TEXT,
+    note TEXT NOT NULL DEFAULT '',
+    rerolled_at INTEGER,
+    replaced_by TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_writing_rolls_project ON writing_rolls(project_id, system, created_at);
 
 CREATE TABLE IF NOT EXISTS daily_tasks (
     id TEXT PRIMARY KEY,

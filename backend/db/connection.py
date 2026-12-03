@@ -305,6 +305,7 @@ def init_db() -> None:
     _ensure_writing_project_id(db)
     _ensure_writing_note_pinned(db)
     _ensure_writing_editor_columns(db)
+    _ensure_writing_overhaul_columns(db)
     _ensure_conversation_day_key(db)
     _ensure_conversation_mode(db)
     _ensure_websearch_settings(db)
@@ -3071,13 +3072,34 @@ def _ensure_writing_editor_columns(db: sqlite3.Connection) -> None:
     db.commit()
 
 
+def _ensure_writing_overhaul_columns(db: sqlite3.Connection) -> None:
+    """The browser canon crawl's resumable state, and a book's Chaos Gacha /
+    Celestial Grimoire settings (backend/writing/gacha.py, grimoire.py)."""
+    for table, column, definition in (
+        ('writing_canon_sources', 'method', "TEXT NOT NULL DEFAULT 'dump'"),
+        ('writing_canon_sources', 'crawl_phase', 'TEXT'),
+        ('writing_canon_sources', 'crawl_continue', 'TEXT'),
+        ('writing_projects', 'gacha_enabled', 'INTEGER NOT NULL DEFAULT 0'),
+        ('writing_projects', 'gacha_filters', 'TEXT'),
+        ('writing_projects', 'grimoire_enabled', 'INTEGER NOT NULL DEFAULT 0'),
+        ('writing_projects', 'grimoire_points_per_1000', 'INTEGER NOT NULL DEFAULT 100'),
+        ('writing_projects', 'grimoire_bonus_points', 'INTEGER NOT NULL DEFAULT 0'),
+    ):
+        cols = {r[1] for r in db.execute(f'PRAGMA table_info({table})')}
+        if column not in cols:
+            db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {definition}')
+    db.commit()
+
+
 def _reset_stale_canon_imports(db: sqlite3.Connection) -> None:
-    """An import runs on a daemon thread and dies with the process; a row left
-    'importing' would show a progress bar for work nobody is doing."""
+    """A dump import runs on a daemon thread and dies with the process; a row
+    left 'importing' would show a progress bar for work nobody is doing. A
+    browser crawl is different: its position is on the row and its pages are
+    in the staging file, so it simply resumes when the extension next polls."""
     db.execute(
         "UPDATE writing_canon_sources SET status='error',"
         " error='Import was interrupted by a restart; import the dump again'"
-        " WHERE status='importing'"
+        " WHERE status='importing' AND method != 'browser'"
     )
     db.commit()
 

@@ -13,24 +13,33 @@ import FoundationNetworking
 // day off. The override here is the way round all of that: it takes a reason,
 // counts as a missed item in that day's review, and has no time limit.
 
-/// One open to-do on offer: finishing it buys the next step.
+/// One to-do on offer: finishing it buys the next step. A card lists any
+/// already finished toward that step first, ticked (`done`).
 /// `kind` is "todo" (the Todos list) or "chat_todo" (today's chat bar).
 public struct GamingChoice: Codable, Equatable, Identifiable, Hashable {
     public var kind: String
     public var id: String
     public var title: String
+    /// Already finished toward this step when the card was staged, so the card
+    /// can be accepted as it is. Absent (nil) on an open to-do.
+    public var done: Bool?
 
-    public init(kind: String, id: String, title: String) {
+    public init(kind: String, id: String, title: String, done: Bool? = nil) {
         self.kind = kind
         self.id = id
         self.title = title
+        self.done = done
     }
+
+    /// Whether it was finished before the card appeared.
+    public var isDone: Bool { done == true }
 
     /// The choices on a gaming card's `data.choices`.
     public static func list(_ value: JSONValue?) -> [GamingChoice] {
         (value?.array ?? []).compactMap { item in
             guard let kind = item["kind"]?.string, let id = item["id"]?.string else { return nil }
-            return GamingChoice(kind: kind, id: id, title: item["title"]?.string ?? "")
+            return GamingChoice(kind: kind, id: id, title: item["title"]?.string ?? "",
+                                done: item["done"]?.bool == true ? true : nil)
         }
     }
 }

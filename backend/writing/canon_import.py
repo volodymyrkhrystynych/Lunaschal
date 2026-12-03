@@ -330,6 +330,89 @@ def iter_pages(stream):
                 root.clear()
 
 
+class CanonWriter:
+    """Appends pages to a docpack-format SQLite file and, at the end, turns it
+    into the source's file. Shared by the dump import (one pass, one process)
+    and the browser crawl (many batches, possibly across restarts) — so the
+    two produce the same chunks from the same wikitext."""
+
+    def __init__(self, path: Path, *, fresh: bool):
+        self.path = path
+        if fresh:
+            path.unlink(missing_ok=True)
+        self.conn = sqlite3.connect(path)
+        if fresh:
+            self.conn.executescript(SCHEMA)
+        self.pages = 0
+        self.chunks = 0
+        self._batch: list[tuple] = []
+
+    def add_page(self, title: str, text: str, redirect: str | None = None) -> None:
+        if not title:
+            return
+        text = text or ''
+        target = redirect
+        if not target and text.lstrip().upper().startswith('#REDIRECT'):
+            m = re.search(r'\[\[([^\]|#]+)', text)
+            target = m.group(1).strip() if m else None
+        if target:
+            self.add_redirect(title, target)
+            return
+        rows = page_chunks(title, text)
+        if not rows:
+            return
+        self.pages += 1
+        for heading, content in rows:
+            self._batch.append((title, title, heading, content, len(content) // 4))
+            self.chunks += 1
+        if len(self._batch) >= 500:
+            self.flush()
+
+    def add_redirect(self, title: str, target: str) -> None:
+        if not title or not target or title == target:
+            return
+        self._batch.append((target, title, '', f'{title} — another name for {target}.', 8))
+        self.chunks += 1
+
+    def flush(self) -> None:
+        if self._batch:
+            self.conn.executemany(
+                'INSERT INTO chunks (doc_path, doc_title, section_title, content, tokens)'
+                ' VALUES (?,?,?,?,?)', self._batch)
+            self._batch.clear()
+        self.conn.commit()
+
+    def finish(self, *, name: str, description: str, source_url: str) -> None:
+        self.flush()
+        if not self.conn.execute('SELECT 1 FROM chunks LIMIT 1').fetchone():
+            raise CanonImportError('The wiki had no articles in it')
+        self.conn.execute('DELETE FROM meta')
+        self.conn.executemany('INSERT INTO meta (key, value) VALUES (?, ?)', [
+            ('name', name), ('version', time.strftime('%Y-%m-%d')),
+            ('description', description), ('source_url', source_url),
+            ('licence', 'CC BY-SA 3.0'),
+        ])
+        self.conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
+        self.conn.commit()
+        self.close()
+
+    def close(self) -> None:
+        if self.conn is not None:
+            self.conn.close()
+            self.conn = None
+
+
+def install(source_id: str, part: Path) -> str:
+    """Validate a finished file and move it into place. Returns its filename."""
+    try:
+        docpacks.validate(part)
+    except docpacks.DocPackError as e:
+        raise CanonImportError(f'The import produced an unreadable file: {e}') from e
+    filename = f'{source_id}.sqlite'
+    os.replace(part, canon_root() / filename)
+    return filename
+
+
 def build(source_id: str, dump_path: Path, *, name: str = '',
           source_url: str = '') -> dict:
     """Parse `dump_path` into `<CANON_ROOT>/<source_id>.sqlite`. Returns
@@ -337,78 +420,37 @@ def build(source_id: str, dump_path: Path, *, name: str = '',
     root = canon_root()
     root.mkdir(parents=True, exist_ok=True)
     part = root / f'.{source_id}.part'
-    part.unlink(missing_ok=True)
     workdir = Path(tempfile.mkdtemp(prefix='canon-', dir=root))
     stream = raw = None
-    conn = sqlite3.connect(part)
+    writer = CanonWriter(part, fresh=True)
     try:
-        conn.executescript(SCHEMA)
         stream, raw = open_dump(dump_path, workdir)
         site = {'name': '', 'base': ''}
-        pages = chunks = 0
-        batch: list[tuple] = []
-
-        def flush():
-            conn.executemany(
-                'INSERT INTO chunks (doc_path, doc_title, section_title, content, tokens)'
-                ' VALUES (?,?,?,?,?)', batch)
-            batch.clear()
-
         for kind, item in iter_pages(stream):
             if kind == 'site':
                 site = item
                 continue
-            if item['ns'] != '0' or not item['title']:
+            if item['ns'] != '0':
                 continue
-            title = item['title']
-            text = item['text'] or ''
-            target = item['redirect']
-            if not target and text.lstrip().upper().startswith('#REDIRECT'):
-                m = re.search(r'\[\[([^\]|#]+)', text)
-                target = m.group(1).strip() if m else None
-            if target:
-                batch.append((target, title, '', f'{title} — another name for {target}.', 8))
-                chunks += 1
-            else:
-                rows = page_chunks(title, text)
-                if not rows:
-                    continue
-                pages += 1
-                for heading, content in rows:
-                    batch.append((title, title, heading, content, len(content) // 4))
-                    chunks += 1
-            if len(batch) >= 500:
-                flush()
-                _set_progress(source_id, pages=pages, chunks=chunks)
-        flush()
-        if not chunks:
+            writer.add_page(item['title'], item['text'], item['redirect'])
+            if writer.pages % 200 == 0:
+                _set_progress(source_id, pages=writer.pages, chunks=writer.chunks)
+        if not writer.chunks:
             raise CanonImportError('The dump had no articles in it')
 
         host = urlparse(site['base']).hostname or ''
         label = name or site['name'] or host or 'Canon wiki'
-        conn.executemany('INSERT INTO meta (key, value) VALUES (?, ?)', [
-            ('name', label), ('version', time.strftime('%Y-%m-%d')),
-            ('description', f'{label} — imported from a MediaWiki XML dump'),
-            ('source_url', source_url or site['base']),
-            ('licence', 'CC BY-SA 3.0'),
-        ])
-        conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
-        conn.commit()
-        conn.close()
-        conn = None
-        try:
-            docpacks.validate(part)
-        except docpacks.DocPackError as e:
-            raise CanonImportError(f'The import produced an unreadable file: {e}') from e
-        filename = f'{source_id}.sqlite'
-        os.replace(part, root / filename)
+        pages, chunks = writer.pages, writer.chunks
+        writer.finish(name=label,
+                      description=f'{label} — imported from a MediaWiki XML dump',
+                      source_url=source_url or site['base'])
+        filename = install(source_id, part)
         return {'filename': filename, 'pages': pages, 'chunks': chunks,
                 'name': label, 'wiki_host': host}
     except ET.ParseError as e:
         raise CanonImportError(f'The XML could not be parsed: {e}') from e
     finally:
-        if conn is not None:
-            conn.close()
+        writer.close()
         for fh in (stream, raw):
             try:
                 if fh is not None:

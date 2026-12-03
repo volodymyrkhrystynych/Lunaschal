@@ -860,7 +860,7 @@ function GamingFields({
               : 'Finish one of these first:'}
           </p>
           {choices.map(c => {
-            const done = finished.includes(c.id);
+            const done = !!c.done || finished.includes(c.id);
             return (
               <button
                 key={c.id}

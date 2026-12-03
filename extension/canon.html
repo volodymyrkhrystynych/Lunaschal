@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Lunaschal — canon wiki crawl</title>
+    <link rel="stylesheet" href="ffn.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Canon wiki crawl</h1>
+      <p>
+        Wikis you import in Lunaschal's Writing tab are read here, through this
+        browser, because Fandom refuses the server. Leave this tab open: it asks
+        the wiki's API for fifty articles at a time and hands them to Lunaschal,
+        which builds the searchable canon.
+      </p>
+      <p>
+        If the wiki shows a bot check, open the wiki in a tab, get past it, then
+        press Retry here. The crawl picks up where it stopped.
+      </p>
+      <button id="settings">Settings</button>
+      <button id="connect">Connect browser</button>
+      <button id="disconnect" disabled>Disconnect</button>
+      <button id="grant" hidden>Allow access to the wiki</button>
+      <button id="retry" hidden>Retry</button>
+      <p id="status" role="status">Not connected.</p>
+      <p id="error" role="alert"></p>
+    </main>
+    <script type="module" src="canon.js"></script>
+  </body>
+</html>

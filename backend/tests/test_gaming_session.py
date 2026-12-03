@@ -119,26 +119,79 @@ def test_the_unlock_card_needs_one_of_its_todos_finished_after_it_was_staged():
     assert state['session']['stopAt'] == '23:00' and state['session']['budgetMinutes'] == 120
 
 
-def test_a_staged_time_sent_back_as_a_float_still_counts():
+def test_a_todo_finished_earlier_today_pays_for_the_unlock_and_is_listed_ticked():
+    db = get_db()
+    enable()
+    stretch, dishes = todo('Stretch'), todo('Dishes')
+    finish(stretch, at=NOW - 60)
+    choices = lock.card_choices(db, DAY)
+    assert choices[0] == {'kind': 'todo', 'id': stretch, 'title': 'Stretch', 'done': True}
+    assert [c['id'] for c in choices] == [stretch, dishes]
+    card = {'day': DAY, 'stopAt': '23:00', 'stagedAt': NOW, 'choices': choices}
+    state = lock.accept_card(db, 'unlock_gaming', card, now=NOW + 120)
+    assert state['locked'] is False and state['earnedBy']['id'] == stretch
+
+
+def test_a_todo_finished_yesterday_does_not_count():
     db = get_db()
     enable()
     stretch = todo('Stretch')
-    finish(stretch, at=NOW - 60)
+    finish(stretch, at=NOW - 24 * 3600)
+    assert lock.card_choices(db, DAY) == []
     card = {'day': DAY, 'stopAt': '23:00', 'stagedAt': float(NOW),
             'choices': [{'kind': 'todo', 'id': stretch, 'title': 'Stretch'}]}
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match='Finish one of these first'):
         lock.accept_card(db, 'unlock_gaming', card, now=NOW + 120)
 
 
-def test_a_todo_finished_before_the_card_does_not_count():
+def test_a_todo_ticked_off_before_asking_for_another_hour_pays_for_it():
+    """The reported bug: tick a to-do, then ask. The to-do was no longer open,
+    so no card listed it, and the card only counted what came after it."""
     db = get_db()
     enable()
-    stretch = todo('Stretch')
-    finish(stretch, at=NOW - 60)
-    card = {'day': DAY, 'stopAt': '23:00', 'stagedAt': NOW,
-            'choices': [{'kind': 'todo', 'id': stretch, 'title': 'Stretch'}]}
-    with pytest.raises(ValueError):
-        lock.accept_card(db, 'unlock_gaming', card, now=NOW + 120)
+    lock.lift(db, 'review', stop_at=STOP, now=NOW)
+    dishes, stretch = todo('Dishes'), todo('Stretch')
+    finish(dishes, at=NOW + 600)
+    _, event = tools.end_workday({}, now=NOW + 630)
+    data = event['proposal']['data']
+    assert event['proposal']['kind'] == 'extend_gaming'
+    assert data['choices'] == [{'kind': 'todo', 'id': dishes, 'title': 'Dishes', 'done': True},
+                               {'kind': 'todo', 'id': stretch, 'title': 'Stretch'}]
+    note = tools.answer_note([event['proposal']])
+    assert 'already finished Dishes' in note and 'tap Another hour now' in note
+    state = lock.accept_card(db, 'extend_gaming', data, now=NOW + 660)
+    assert state['session']['budgetMinutes'] == 180
+    # It paid once: the next card no longer lists it as done.
+    assert all(not c.get('done') for c in lock.card_choices(db, DAY, lock.unlock_row(db, DAY)))
+
+
+def test_a_todo_finished_before_the_last_hour_was_bought_cannot_be_saved_up():
+    db = get_db()
+    enable()
+    lock.lift(db, 'review', stop_at=STOP, now=NOW)
+    dishes, stretch = todo('Dishes'), todo('Stretch')
+    finish(dishes, at=NOW + 60)
+    finish(stretch, at=NOW + 70)
+    lock.extend_with(db, {'kind': 'todo', 'id': dishes}, now=NOW + 100)
+    assert lock.card_choices(db, DAY, lock.unlock_row(db, DAY)) == []
+    card = {'day': DAY, 'stagedAt': NOW + 200, 'choices': [{'kind': 'todo', 'id': stretch, 'title': 'Stretch'}]}
+    with pytest.raises(ValueError, match='Finish one of these first'):
+        lock.accept_card(db, 'extend_gaming', card, now=NOW + 300)
+
+
+def test_a_card_offering_a_todo_that_already_paid_moves_on_to_the_next_one():
+    db = get_db()
+    enable()
+    lock.lift(db, 'review', stop_at=STOP, now=NOW)
+    dishes, stretch = todo('Dishes'), todo('Stretch')
+    finish(dishes, at=NOW + 60)
+    card = {'day': DAY, 'stagedAt': NOW + 90, 'choices': lock.card_choices(db, DAY, lock.unlock_row(db, DAY))}
+    lock.accept_card(db, 'extend_gaming', card, now=NOW + 100)
+    finish(stretch, at=NOW + 110)
+    # An older copy of the card, still pending, lists Dishes (spent) then Stretch.
+    card['choices'].append({'kind': 'todo', 'id': stretch, 'title': 'Stretch'})
+    state = lock.accept_card(db, 'extend_gaming', card, now=NOW + 120)
+    assert state['session']['budgetMinutes'] == 240
 
 
 def test_no_open_todos_waives_the_requirement_but_an_emptied_card_does_not():
@@ -311,6 +364,22 @@ def test_ten_minutes_left_warns_once_with_an_extend_card(tmp_path, no_push):
     assert card['kind'] == 'extend_gaming' and card['status'] == 'pending'
     assert card['data']['choices'] == [{'kind': 'todo', 'id': dishes, 'title': 'Dishes'}]
     assert len(no_push) == 1
+
+
+def test_the_warning_says_when_a_finished_todo_already_pays(tmp_path):
+    db = get_db()
+    enable()
+    lock.lift(db, 'review', stop_at=STOP, now=NOW)
+    dishes = todo('Dishes')
+    todo('Stretch')
+    finish(dishes, at=NOW + 1)
+    play(111 * 60)
+    proc = fake_proc(tmp_path, [GAME])
+    enforcer.tick(NOW + 2, proc=proc, close=closer([]))
+    enforcer.tick(NOW + 7, proc=proc, close=closer([]))
+    [(content, meta)] = _messages()
+    assert 'Dishes is already done' in content
+    assert meta['proposals'][0]['data']['choices'][0]['done'] is True
 
 
 def test_with_no_todos_left_the_warning_adds_the_hour(tmp_path):

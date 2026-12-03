@@ -17,6 +17,12 @@ final class WritingModel: ObservableObject {
     /// Every imported wiki, and which of them each book is linked to.
     @Published private(set) var canonSources: [WritingCanonSource] = []
     @Published private(set) var linkedCanon: [String: Set<String>] = [:]
+    /// Each book's Chaos Gacha and Celestial Grimoire, as the server last said
+    /// (WritingRollViews.swift). Read over the network, like canon.
+    @Published var gacha: [String: GachaState] = [:]
+    @Published var grimoire: [String: GrimoireState] = [:]
+    /// A book's Grimoire list, read only when it is opened (see GrimoireState).
+    @Published var grimoireEntries: [String: [GrimoireEntry]] = [:]
     @Published var problem: String?
 
     let capture: CaptureModel
@@ -39,7 +45,7 @@ final class WritingModel: ObservableObject {
     }
 
     /// Says why something that needs the server didn't happen.
-    private func report(needing action: String) { problem = "\(action) needs your server." }
+    func report(needing action: String) { problem = "\(action) needs your server." }
 
     func chapters(_ project: String) -> [WritingDocument] {
         (documents[project] ?? []).filter { $0.kind == .chapter }
@@ -349,7 +355,7 @@ final class WritingModel: ObservableObject {
         } catch { report(error); return false }
     }
 
-    private func report(_ error: Error) {
+    func report(_ error: Error) {
         if Task.isCancelled || (error as? URLError)?.code == .cancelled { return }
         problem = error.localizedDescription
     }

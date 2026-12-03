@@ -14,6 +14,8 @@ def isolate(monkeypatch, tmp_path):
     monkeypatch.setenv('NEWSPAPERS_ARCHIVE_ROOT', str(tmp_path / 'archive'))
     (tmp_path / 'private').mkdir()
     monkeypatch.setenv('PRESSREADER_SESSION_PATH', str(tmp_path / 'private' / 'session.json'))
+    # Every tick now syncs front pages; never let that reach frontpages.com.
+    monkeypatch.setattr(scheduler.sync, 'sync_today', lambda: [])
 
 
 def pdf_bytes():
@@ -46,6 +48,84 @@ def test_successful_download_triggers_front_page_sync(monkeypatch):
 
     assert job()['status'] == 'complete'
     assert calls == ['sync']
+
+
+def test_failed_download_still_syncs_front_pages(monkeypatch):
+    """Front pages come from a different site; a PressReader failure used to
+    skip them too, leaving the day with neither."""
+    calls = []
+    def fail(date):
+        raise pressreader.DownloadError('redirected to the catalog')
+    monkeypatch.setattr(pressreader, 'download_issue', fail)
+    monkeypatch.setattr(scheduler.sync, 'sync_today', lambda: calls.append('sync'))
+
+    scheduler.queue_issue('2026-09-06')
+    scheduler.tick()
+
+    assert job()['status'] == 'failed'
+    assert calls == ['sync']
+
+
+def test_browser_user_agent_does_not_say_headless():
+    agent = pressreader.browser_user_agent('140.0.7339.16')
+    assert 'Headless' not in agent
+    assert 'Chrome/140.0.0.0' in agent
+
+
+def test_worker_browser_context_uses_the_desktop_user_agent(monkeypatch, tmp_path):
+    """PressReader redirects HeadlessChrome to /catalog, so the context must
+    be created with a desktop user agent, not Playwright's default."""
+    sync_api = pytest.importorskip('playwright.sync_api')
+    pressreader.session_path().write_text('{}')
+    seen = {}
+    class Stop(Exception):
+        pass
+    class Browser:
+        version = '140.0.7339.16'
+        def new_context(self, **kwargs):
+            seen.update(kwargs)
+            raise Stop()
+        def close(self):
+            pass
+    class Chromium:
+        def launch(self, **kwargs):
+            return Browser()
+    class Playwright:
+        chromium = Chromium()
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            return False
+    monkeypatch.setattr(sync_api, 'sync_playwright', lambda: Playwright())
+    with pytest.raises(Stop):
+        pressreader.fetch_to_file('2026-09-06', tmp_path / 'issue.pdf')
+    assert seen['user_agent'] == pressreader.browser_user_agent('140')
+
+
+def test_failure_description_names_the_place_and_page_but_not_the_message():
+    try:
+        pressreader.open_pdf_menu(None, '2026-09-06')
+    except AttributeError as exc:
+        line = pressreader.describe_failure(exc, 'https://x.pressreader.com/catalog?token=SECRET')
+    assert line.startswith('AttributeError in open_pdf_menu:')
+    assert line.endswith(' on /catalog')
+    assert 'SECRET' not in line and 'goto' not in line
+
+
+def test_worker_failure_is_logged_rather_than_discarded(monkeypatch, caplog):
+    pytest.importorskip('playwright')
+    pressreader.session_path().write_text('{}')
+    class Process:
+        pid = 1
+        def __init__(self, argv, stderr=None, **kwargs):
+            stderr.write(b'Traceback noise\nTimeoutError in open_pdf_menu:123 on /catalog\n')
+        def wait(self, timeout=None):
+            return 1
+    monkeypatch.setattr(pressreader.subprocess, 'Popen', Process)
+    with caplog.at_level('WARNING', logger='backend.newspapers.pressreader'):
+        with pytest.raises(pressreader.DownloadError):
+            pressreader.download_issue('2026-09-06')
+    assert 'exited 1: TimeoutError in open_pdf_menu:123 on /catalog' in caplog.text
 
 
 def test_manual_queue_idempotent_and_worker_archives(client, monkeypatch):

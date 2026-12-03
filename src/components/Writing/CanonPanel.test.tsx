@@ -96,4 +96,34 @@ describe('CanonPanel', () => {
       expect(api.writing.setProjectCanon).toHaveBeenCalledWith('p1', ['s2'])
     );
   });
+
+  it('says when a crawl is waiting for the browser extension', async () => {
+    vi.mocked(api.writing.listCanon).mockResolvedValue([
+      source({
+        status: 'importing',
+        method: 'browser',
+        progress: { stage: 'pages', pages: 1200, waitingForBrowser: true },
+      }),
+    ]);
+    renderPanel();
+    expect(
+      await screen.findByText(/Waiting for the browser extension.*1,200 pages/)
+    ).not.toBeNull();
+    // A crawl has no thread to wait for, so it can be stopped.
+    expect(screen.getByTitle('Stop importing')).not.toBeNull();
+  });
+
+  it('shows a block the extension reported', async () => {
+    vi.mocked(api.writing.listCanon).mockResolvedValue([
+      source({
+        status: 'importing',
+        method: 'browser',
+        progress: { stage: 'pages', blocked: 'The wiki answered HTTP 403.' },
+      }),
+    ]);
+    renderPanel();
+    expect(
+      await screen.findByText('Blocked: The wiki answered HTTP 403.')
+    ).not.toBeNull();
+  });
 });

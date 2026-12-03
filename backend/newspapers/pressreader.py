@@ -5,17 +5,21 @@ fallback. The browser state is created by the user's own interactive sign-in.
 """
 import argparse
 import json
+import logging
 import os
 import re
 import signal
 import subprocess
 import sys
 import tempfile
+import traceback
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from backend.newspapers import issues
+
+logger = logging.getLogger(__name__)
 
 HOST = 'https://torontostar.pressreader.com'
 ISSUE_LABEL = re.compile(r'^Download issue (?:as|in) PDF$', re.I)
@@ -49,6 +53,38 @@ def _playwright_env():
 
 def _use_durable_browsers():
     os.environ['PLAYWRIGHT_BROWSERS_PATH'] = _playwright_env()['PLAYWRIGHT_BROWSERS_PATH']
+
+
+def browser_user_agent(version):
+    """A desktop Chrome user agent for the installed browser's major version.
+
+    Headless Chromium announces itself as `HeadlessChrome/<version>`, and since
+    late November 2026 PressReader answers that by redirecting every issue URL
+    to /catalog -- the menu the worker waits for never appears, and each
+    download failed as a timeout. The browser underneath is the same Chrome;
+    only the name it gives is changed.
+    """
+    major = str(version).split('.', 1)[0] or '0'
+    return (f'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) '
+            f'Chrome/{major}.0.0.0 Safari/537.36')
+
+
+def describe_failure(exc, page_url=None):
+    """One log line saying where a worker failed, with no exception message.
+
+    Messages are left out on purpose: Playwright's carry its call log, which can
+    hold a signed download URL. The exception type, the frames in this module
+    and the path the page had reached (no query) are enough to tell a sign-in
+    problem from a redirect from a slow page, which an exit code of 1 is not.
+    """
+    frames = [f'{f.name}:{f.lineno}' for f in traceback.extract_tb(exc.__traceback__)
+              if f.filename == __file__]
+    where = ' > '.join(frames) or '?'
+    path = ''
+    if page_url:
+        from urllib.parse import urlsplit
+        path = f' on {urlsplit(page_url).path or "/"}'
+    return f'{type(exc).__name__} in {where}{path}'
 
 
 def session_path():
@@ -128,17 +164,24 @@ def fetch_to_file(date, destination):
                 raise
             try:
                 session_version = session_path().stat().st_mtime_ns
-                context = browser.new_context(storage_state=str(session_path()), accept_downloads=True, locale='en-US')
+                context = browser.new_context(
+                    storage_state=str(session_path()), accept_downloads=True, locale='en-US',
+                    user_agent=browser_user_agent(browser.version),
+                )
                 page = context.new_page()
                 page.set_default_timeout(20000)
-                download = download_from_page(page, date)
-                path = download.path()  # Wait for the completed download, before archive publication.
-                if path is None:
-                    raise DownloadError('PressReader did not return a PDF file. Please retry.')
-                count = re.search(r'\bof\s+(\d+)\b', page.get_by_role('banner').get_by_role('heading', level=1).inner_text())
-                if count is None or len(PdfReader(path).pages) != int(count[1]):
-                    raise DownloadError('Downloaded PDF does not match the full issue page count.')
-                download.save_as(str(destination))
+                try:
+                    download = download_from_page(page, date)
+                    path = download.path()  # Wait for the completed download, before archive publication.
+                    if path is None:
+                        raise DownloadError('PressReader did not return a PDF file. Please retry.')
+                    count = re.search(r'\bof\s+(\d+)\b', page.get_by_role('banner').get_by_role('heading', level=1).inner_text())
+                    if count is None or len(PdfReader(path).pages) != int(count[1]):
+                        raise DownloadError('Downloaded PDF does not match the full issue page count.')
+                    download.save_as(str(destination))
+                except Exception as exc:
+                    print(describe_failure(exc, page.url), file=sys.stderr, flush=True)
+                    raise
                 # An interactive reconnect must not be overwritten by an older worker.
                 if session_path().stat().st_mtime_ns == session_version:
                     save_session(context)
@@ -150,11 +193,11 @@ def fetch_to_file(date, destination):
         raise DownloadError('PressReader download did not finish. Check the browser installation, reconnect your subscription, or retry later.') from None
 
 
-def _run(argv, timeout, env):
+def _run(argv, timeout, env, stderr=subprocess.DEVNULL):
     """Run a child in its own process group; None on timeout (group killed)."""
     process = subprocess.Popen(
         argv, cwd=Path(__file__).resolve().parents[2], env=env,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+        stdout=subprocess.DEVNULL, stderr=stderr, start_new_session=True,
     )
     try:
         return process.wait(timeout=timeout)
@@ -169,10 +212,25 @@ def _run(argv, timeout, env):
 
 def _run_fetch(date, destination):
     env = {**_playwright_env(), 'PRESSREADER_SESSION_PATH': str(session_path())}
-    code = _run([sys.executable, '-m', 'backend.newspapers.pressreader', 'fetch', date, str(destination)], 240, env)
+    log_path = destination.with_name('worker.log')
+    with log_path.open('wb') as log:
+        code = _run([sys.executable, '-m', 'backend.newspapers.pressreader', 'fetch', date, str(destination)], 240, env, stderr=log)
     if code is None:
         raise DownloadError('Issue download timed out after four minutes. Please retry later.')
+    if code != 0:
+        _log_worker_failure(date, code, log_path)
     return code
+
+
+def _log_worker_failure(date, code, log_path):
+    """The worker's last stderr line: describe_failure's summary when it got
+    that far, otherwise whatever Python printed on the way down."""
+    try:
+        lines = [line for line in log_path.read_text(errors='replace').splitlines() if line.strip()]
+    except OSError:
+        lines = []
+    logger.warning('PressReader worker for %s exited %s: %s', date, code,
+                   lines[-1][:500] if lines else 'no output')
 
 
 def install_browser():
