@@ -93,6 +93,35 @@ enum JobsFixture {
                                   text: "Rebuilt the billing pipeline in Python.", ord: 0),
             ])],
             skills: [JobProfile.Skill(id: "01K7ZZZZZZZZZZZZZZZZZZZZS1", name: "Swift")]))
+        // Applications: two ready to send (one whose rewrite adds things the
+        // original never said), one still being built, one already sent.
+        let ready = JobApplication(id: "01K7ZZZZZZZZZZZZZZZZZZZZA1", jobID: "01K7ZZZZZZZZZZZZZZZZZZZZJ1", status: "ready",
+                                   title: "Senior iOS Engineer", company: "Northwind Labs", location: "Toronto, ON",
+                                   jobURL: "https://example.com/jobs/ios", readyAt: daysAgo(1))
+        let applications = [
+            ready,
+            JobApplication(id: "01K7ZZZZZZZZZZZZZZZZZZZZA2", status: "ready", title: "Backend Developer (Python)",
+                           company: "Fable & Finch", readyAt: daysAgo(3)),
+            JobApplication(id: "01K7ZZZZZZZZZZZZZZZZZZZZA3", status: "draft", title: "Full-Stack Engineer",
+                           company: "Harbourfront Health", queuedAt: daysAgo(0)),
+            JobApplication(id: "01K7ZZZZZZZZZZZZZZZZZZZZA4", status: "submitted", title: "Platform Engineer",
+                           company: "Meridian Bank", appliedAt: daysAgo(6)),
+        ]
+        try store.saveApplications(applications)
+        try store.saveApplication(JobApplicationDetail(application: ready, resumes: [ResumeVersion(
+            id: "01K7ZZZZZZZZZZZZZZZZZZZZV1", label: "Senior iOS Engineer",
+            content: TailoredContent(
+                summary: "iOS engineer who owns offline sync end to end.",
+                selectedBullets: [
+                    TailoredBullet(bulletID: "01K7ZZZZZZZZZZZZZZZZZZZZB1", company: "Acme", roleTitle: "Senior Engineer",
+                                   original: "Helped rebuild the billing pipeline in Python.",
+                                   text: "Led the billing pipeline rebuild in Python and Kafka, cutting costs 40%."),
+                    TailoredBullet(bulletID: "01K7ZZZZZZZZZZZZZZZZZZZZB2", company: "Acme", roleTitle: "Senior Engineer",
+                                   original: "Shipped the offline sync layer in SwiftUI.",
+                                   text: "Shipped the offline sync layer in SwiftUI."),
+                ],
+                matched: ["swift", "swiftui"], missing: ["kotlin"]),
+            createdAt: daysAgo(1))]))
     }
 }
 #endif
