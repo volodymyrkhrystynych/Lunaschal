@@ -46,7 +46,7 @@
   "OfflineCaptureTests/testJobsFeedOpensFromMoreWithoutAServer": 28.128,
   "OfflineCaptureTests/testJournalContextRecordingSurvivesRelaunchAndQueuesOffline": 76.249,
   "OfflineCaptureTests/testJournalContextSaveFailureKeepsTypedWords": 35.553,
-  "OfflineCaptureTests/testJournalContextSuggestionsSaveAndDismissInJournal": 49.932,
+  "OfflineCaptureTests/testJournalContextFeedAnswersCardsInPlaceWithConfirmedTags": 35.577,
   "OfflineCaptureTests/testJournalFeedShowsMediaInsideTheCalendarBorder": 79.589,
   "OfflineCaptureTests/testJournalFeedShowsSharedPages": 24.273,
   "OfflineCaptureTests/testJournalHasSyncOnTheLeftAndSwitchesToTheCalendar": 24.83,

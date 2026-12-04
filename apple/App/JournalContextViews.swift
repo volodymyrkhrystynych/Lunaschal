@@ -55,6 +55,66 @@ final class JournalContextModel: ObservableObject {
     private func remove(_ prompt: JournalContextPrompt) {
         generation += 1
         prompts.removeAll { $0.id == prompt.id }
+        feed.remove(prompt.id)
+    }
+
+    // MARK: The Context page's endless feed
+
+    @Published private(set) var feed = JournalContextFeed()
+    @Published private(set) var feedProblem: String?
+    @Published private(set) var feedLoaded = false
+    @Published private(set) var loadingMore = false
+    /// Bumped by every reload: a page that started before one is thrown away,
+    /// so pull-to-refresh cannot be followed by a stale page's cards.
+    private var feedGeneration = 0
+
+    /// An entry with recordings already queued for it has its answer.
+    private func unanswered(_ page: JournalContextBacklogPage) -> JournalContextBacklogPage {
+        JournalContextBacklogPage(items: page.items.filter { capture.pendingAdditions(to: $0.id).isEmpty }, next: page.next)
+    }
+
+    func reloadFeed() async {
+        guard let transport else {
+            feedProblem = capture.server == nil ? "Connect to your server in Settings to see entries waiting for context."
+                                                : "Sign in again in Settings to see entries waiting for context."
+            feedLoaded = true
+            return
+        }
+        feedGeneration += 1
+        let started = feedGeneration
+        do {
+            let page = try await transport.journalContextBacklog(before: nil)
+            guard started == feedGeneration else { return }
+            feed.reset(with: unanswered(page))
+            feedProblem = nil
+        } catch {
+            if Task.isCancelled || started != feedGeneration { return }
+            feedProblem = "Couldn't load the entries waiting for context."
+        }
+        feedLoaded = true
+    }
+
+    /// The next page, once the last card has scrolled into view.
+    func loadMore() async {
+        guard let transport, feedLoaded, feed.hasMore, !loadingMore, let cursor = feed.cursor else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        let started = feedGeneration
+        do {
+            let page = try await transport.journalContextBacklog(before: cursor)
+            guard started == feedGeneration else { return }
+            feed.append(unanswered(page))
+        } catch {
+            if !Task.isCancelled && started == feedGeneration { feedProblem = "Couldn't load more entries." }
+        }
+    }
+
+    /// What the model would call this screenshot run, from words not saved
+    /// yet. Nil when it couldn't say (no server, paused, down).
+    func suggestCategories(_ prompt: JournalContextPrompt, text: String) async -> [String]? {
+        guard let transport else { return nil }
+        return try? await transport.suggestJournalContextCategories(
+            prompt.id, content: text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     func dismiss(_ prompt: JournalContextPrompt) async -> String? {
@@ -66,15 +126,25 @@ final class JournalContextModel: ObservableObject {
         } catch { return error.localizedDescription }
     }
 
-    func save(_ prompt: JournalContextPrompt, text: String) async -> String? {
+    /// `categories` are the screenshot run's, as confirmed on the card; none
+    /// leaves the run to the server's classifier, which reads the context.
+    func save(_ prompt: JournalContextPrompt, text: String, categories: [String] = []) async -> String? {
         let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let confirmed = prompt.calendarEvent == nil ? [] : (JournalContextCategories.confirmed(categories) ?? [])
         // Text first: a fast transcript must not race the context write. The
         // clip stays in its durable draft if this request fails.
         if !content.isEmpty {
             guard let transport else { return "Connect to your server to save typed context. Your recordings remain on this device." }
             do {
-                try await transport.resolveJournalContext(prompt.id, resolution: .init(action: .save, content: content))
+                try await transport.resolveJournalContext(prompt.id, resolution: .init(
+                    action: .save, content: content, categories: confirmed))
             } catch { return error.localizedDescription }
+        } else if let event = prompt.calendarEvent, !confirmed.isEmpty {
+            // Answered by recording alone: the ticks go the way an event's
+            // detail page sends them, through the calendar's offline queue.
+            guard capture.queueCalendar(.categories(id: event.id, tags: confirmed)) else {
+                return capture.message ?? "Couldn't save the tags."
+            }
         }
         guard capture.commitJournalContextClips(prompt.id) else { return capture.message ?? "Couldn't save the recording." }
         remove(prompt)
@@ -83,75 +153,227 @@ final class JournalContextModel: ObservableObject {
 }
 
 /// Journal → Context: the third page of the Journal tab, beside Calendar.
+/// Every entry still waiting for words, answered in place one card after
+/// another, with the next page fetched as the end scrolls into view — so the
+/// whole backlog can be cleared in one sitting.
 struct JournalContextPage: View {
     @ObservedObject var context: JournalContextModel
     @ObservedObject var capture: CaptureModel
     /// Chat's voice message holds the microphone too.
     @ObservedObject var chat: ChatModel
-    @State private var opened: JournalContextPrompt?
-    @State private var busy: String?
-    @State private var problem: String?
 
     var body: some View {
         List {
-            if let error = problem ?? context.problem {
+            if let error = context.feedProblem {
                 Section {
                     Text(error).font(.footnote).foregroundStyle(.red)
-                    Button("Retry") { Task { await context.refresh() } }
+                    Button("Retry") { Task { await context.reloadFeed() } }
                 }
             }
-            if !context.prompts.isEmpty {
-                Section {
-                    ForEach(context.prompts) { prompt in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(prompt.displayTitle).font(.subheadline.bold())
-                            if let date = JournalTimestamp.parse(prompt.createdAt) {
-                                Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Text(summary(prompt)).font(.caption).foregroundStyle(.secondary)
-                            ViewThatFits(in: .horizontal) {
-                                HStack { actions(prompt) }
-                                VStack(alignment: .leading) { actions(prompt) }
-                            }
-                        }
-                        .padding(.vertical, 4)
+            ForEach(context.feed.items) { prompt in
+                JournalContextCard(context: context, capture: capture, recorder: capture.recorder,
+                                   prompt: prompt, otherRecording: chat.isRecording, canDismiss: true)
+                    .onAppear {
+                        if prompt.id == context.feed.items.last?.id { Task { await context.loadMore() } }
                     }
-                } footer: {
-                    Text("Photos and recordings saved without a word about them. What you add goes into the original entry; its date stays the same.")
+            }
+            if context.feedLoaded {
+                if context.feed.isEmpty && context.feedProblem == nil {
+                    ContentUnavailableView("Nothing waiting", systemImage: "checkmark.circle",
+                        description: Text("Photos and recordings saved without any words show up here."))
+                } else if !context.feed.isEmpty {
+                    Section {
+                        if context.feed.hasMore {
+                            HStack { Spacer(); ProgressView(); Spacer() }
+                                .onAppear { Task { await context.loadMore() } }
+                                .accessibilityIdentifier("journal-context-loading")
+                        } else {
+                            Text("All caught up").font(.footnote).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .accessibilityIdentifier("journal-context-end")
+                        }
+                    } footer: {
+                        Text("What you add goes into the original entry; its date stays the same.")
+                    }
                 }
-            } else if context.loaded && context.problem == nil {
-                ContentUnavailableView("Nothing waiting", systemImage: "checkmark.circle",
-                    description: Text("Photos and recordings saved without any words show up here: all of today's, and a few older ones a day."))
             }
         }
-        .refreshable { await context.refresh() }
-        .task { await context.refresh() }
-        .sheet(item: $opened) { prompt in
-            JournalContextSheet(context: context, capture: capture, recorder: capture.recorder,
-                                prompt: prompt, otherRecording: chat.isRecording)
+        // Moving on to the next card puts the keyboard away.
+        .scrollDismissesKeyboard(.immediately)
+        .animation(.default, value: context.feed.items.map(\.id))
+        .refreshable { await context.reloadFeed() }
+        .task { await context.reloadFeed() }
+    }
+}
+
+/// One entry waiting for words: its media, a box and a mic for what was
+/// happening, and — for a screenshot run — the categories its calendar event
+/// will be drawn in, suggested from those words for the person to confirm.
+/// A Section, so the feed is a list of them and the sheet a Form of one.
+struct JournalContextCard: View {
+    @ObservedObject var context: JournalContextModel
+    @ObservedObject var capture: CaptureModel
+    @ObservedObject var recorder: Recorder
+    let prompt: JournalContextPrompt
+    var otherRecording = false
+    /// The feed offers "Dismiss permanently"; Daily keeps it in its row menu.
+    var canDismiss = false
+    var onSaved: () -> Void = {}
+    @State private var text = ""
+    @State private var chips: JournalContextCategories
+    @State private var suggesting = false
+    @State private var suggestFailed = false
+    @State private var saving = false
+    @State private var problem: String?
+    @FocusState private var typing: Bool
+
+    init(context: JournalContextModel, capture: CaptureModel, recorder: Recorder, prompt: JournalContextPrompt,
+         otherRecording: Bool = false, canDismiss: Bool = false, onSaved: @escaping () -> Void = {}) {
+        self.context = context
+        self.capture = capture
+        self.recorder = recorder
+        self.prompt = prompt
+        self.otherRecording = otherRecording
+        self.canDismiss = canDismiss
+        self.onSaved = onSaved
+        _chips = State(initialValue: JournalContextCategories(existing: prompt.calendarEvent?.categoryTags ?? []))
+    }
+
+    private var draft: CaptureDraft { capture.entryDrafts[prompt.id] ?? CaptureDraft() }
+    private var recordingHere: Bool {
+        guard let id = recorder.activeID else { return false }
+        return draft.clips.contains { $0.attachmentID == id }
+    }
+    private var blank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.isEmpty }
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(prompt.displayTitle).font(.headline)
+                if let date = JournalTimestamp.parse(prompt.createdAt) {
+                    Text(date.formatted(date: .abbreviated, time: .shortened))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            let photos = prompt.media.filter { $0.media == .image }
+            if !photos.isEmpty { PhotoStrip(model: capture, photos: photos) }
+            ForEach(prompt.media.filter { $0.media == .audio }) { item in
+                AudioRow(model: capture, item: item)
+            }
+            ZStack(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text("What was happening?").foregroundStyle(.tertiary)
+                        .padding(.top, 8).padding(.leading, 5).allowsHitTesting(false)
+                }
+                TextEditor(text: $text).frame(minHeight: 88)
+                    .focused($typing)
+                    .accessibilityIdentifier("journal-context-text-\(prompt.id)")
+            }
+            Button {
+                if recordingHere { recorder.stop() }
+                else { Task { await recorder.startClip(transcribe: true, into: prompt.id) } }
+            } label: {
+                Label(recordingHere ? "Stop" : recorder.isStarting ? "Starting…" : "Transcribe",
+                      systemImage: recordingHere ? "stop.fill" : "mic")
+            }
+            .buttonStyle(.borderless)
+            .tint(recordingHere ? .red : .accentColor)
+            .disabled(saving || recorder.isStarting || otherRecording || (recorder.activeID != nil && !recordingHere))
+            .accessibilityIdentifier("journal-context-record-\(prompt.id)")
+            if !draft.isEmpty {
+                StagedAttachmentRows(model: capture, recorder: recorder, draft: draft)
+            }
+            if prompt.calendarEvent != nil { categories }
+            if let error = problem ?? capture.message {
+                Text(error).foregroundStyle(.red).font(.footnote)
+                    .accessibilityIdentifier("journal-context-error-\(prompt.id)")
+            }
+            HStack {
+                if canDismiss {
+                    Button("Dismiss permanently") {
+                        saving = true
+                        Task {
+                            problem = await context.dismiss(prompt)
+                            saving = false
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(saving)
+                    .accessibilityIdentifier("journal-context-dismiss-\(prompt.id)")
+                }
+                Spacer()
+                Button(saving ? "Saving…" : "Save context") { save() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(saving || recorder.isStarting || blank)
+                    .accessibilityIdentifier("journal-context-save-\(prompt.id)")
+            }
+        }
+        .onChange(of: typing) { _, now in if !now { suggest() } }
+    }
+
+    @ViewBuilder private var categories: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Tags").font(.subheadline.bold())
+                if chips.isSuggested {
+                    Text("Suggested").font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("journal-context-suggested-\(prompt.id)")
+                }
+                Spacer()
+                if suggesting { ProgressView().controlSize(.small) }
+                Button { typing = false; suggest(force: true) } label: { Label("Suggest", systemImage: "sparkles") }
+                    .buttonStyle(.borderless)
+                    .disabled(suggesting || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("journal-context-suggest-\(prompt.id)")
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], alignment: .leading, spacing: 8) {
+                ForEach(CalendarCategory.all, id: \.self) { category in
+                    let on = chips.contains(category)
+                    let color = Color(hex: CalendarCategory.colors[category]!)
+                    Button { chips.toggle(category) } label: {
+                        Text(category.capitalized).font(.subheadline)
+                            .frame(maxWidth: .infinity).padding(.vertical, 6)
+                            .foregroundStyle(on ? Color.white : Color.primary)
+                            .background(Capsule().fill(on ? color : Color.clear))
+                            .overlay(Capsule().strokeBorder(color, lineWidth: 1.5))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!chips.canToggle(category))
+                    .accessibilityIdentifier("journal-context-category-\(prompt.id)-\(category)")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            Text(suggestFailed ? "Couldn't suggest tags right now. Tick them yourself, or save and they're worked out later."
+                 : chips.isSuggested ? "Suggested from what you wrote. Untick anything that's wrong."
+                 : "The screenshot run's calendar colours. Left unticked, they're worked out from your words.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func suggest(force: Bool = false) {
+        guard prompt.calendarEvent != nil, !suggesting else { return }
+        let words = text
+        guard force ? !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    : chips.wantsSuggestion(for: words) else { return }
+        suggesting = true
+        Task {
+            let answer = await context.suggestCategories(prompt, text: words)
+            suggesting = false
+            suggestFailed = answer == nil
+            if let answer { chips.suggest(answer, for: words) }
         }
     }
 
-    private func summary(_ prompt: JournalContextPrompt) -> String {
-        let photos = prompt.media.filter { $0.media == .image }.count
-        let clips = prompt.media.filter { $0.media == .audio }.count
-        return [photos > 0 ? "\(photos) photo\(photos == 1 ? "" : "s")" : nil,
-                clips > 0 ? "\(clips) recording\(clips == 1 ? "" : "s")" : nil]
-            .compactMap { $0 }.joined(separator: " · ")
-    }
-
-    @ViewBuilder private func actions(_ prompt: JournalContextPrompt) -> some View {
-        Button("Dismiss permanently") {
-            busy = prompt.id
-            Task { problem = await context.dismiss(prompt); busy = nil }
+    private func save() {
+        if recordingHere { recorder.stop() }
+        typing = false
+        saving = true
+        Task {
+            problem = await context.save(prompt, text: text, categories: chips.selected)
+            saving = false
+            if problem == nil { onSaved() }
         }
-        .buttonStyle(.borderless)
-        .disabled(busy != nil)
-        .accessibilityIdentifier("journal-context-dismiss-\(prompt.id)")
-        Spacer()
-        Button("Add context") { problem = nil; opened = prompt }
-            .buttonStyle(.borderedProminent)
-            .accessibilityIdentifier("journal-context-open-\(prompt.id)")
     }
 }
 
@@ -239,6 +461,7 @@ extension View {
     }
 }
 
+/// Daily's way into one card, as a sheet.
 private struct JournalContextSheet: View {
     @ObservedObject var context: JournalContextModel
     @ObservedObject var capture: CaptureModel
@@ -246,66 +469,15 @@ private struct JournalContextSheet: View {
     let prompt: JournalContextPrompt
     var otherRecording = false
     @Environment(\.dismiss) private var dismiss
-    @State private var text = ""
-    @State private var saving = false
     @State private var problem: String?
-
-    private var draft: CaptureDraft { capture.entryDrafts[prompt.id] ?? CaptureDraft() }
-    private var recordingHere: Bool {
-        guard let id = recorder.activeID else { return false }
-        return draft.clips.contains { $0.attachmentID == id }
-    }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    Text(prompt.displayTitle).font(.headline)
-                    if let date = JournalTimestamp.parse(prompt.createdAt) {
-                        Text(date.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)
-                    }
-                    let photos = prompt.media.filter { $0.media == .image }
-                    if !photos.isEmpty { PhotoStrip(model: capture, photos: photos) }
-                    ForEach(prompt.media.filter { $0.media == .audio }) { item in
-                        AudioRow(model: capture, item: item)
-                    }
-                }
-                Section("What was happening?") {
-                    TextEditor(text: $text).frame(minHeight: 120)
-                        .accessibilityIdentifier("journal-context-text")
-                    Button {
-                        if recordingHere { recorder.stop() }
-                        else { Task { await recorder.startClip(transcribe: true, into: prompt.id) } }
-                    } label: {
-                        Label(recordingHere ? "Stop" : recorder.isStarting ? "Starting…" : "Transcribe",
-                              systemImage: recordingHere ? "stop.fill" : "mic")
-                    }
-                    .tint(recordingHere ? .red : .accentColor)
-                    .disabled(saving || recorder.isStarting || otherRecording || (recorder.activeID != nil && !recordingHere))
-                    .accessibilityIdentifier("journal-context-record")
-                    Text("Recordings are attached and transcribed into this entry. Its original date stays the same.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if !draft.isEmpty {
-                    Section("Recordings to add") {
-                        StagedAttachmentRows(model: capture, recorder: recorder, draft: draft)
-                    }
-                }
-                if let error = problem ?? capture.message {
-                    Section { Text(error).foregroundStyle(.red).accessibilityIdentifier("journal-context-error") }
-                }
-                Section {
-                    Button(saving ? "Saving…" : "Save context") {
-                        if recordingHere { recorder.stop() }
-                        saving = true
-                        Task {
-                            problem = await context.save(prompt, text: text)
-                            saving = false
-                            if problem == nil { dismiss() }
-                        }
-                    }
-                    .disabled(saving || recorder.isStarting || (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.isEmpty))
-                    .accessibilityIdentifier("journal-context-save")
+                JournalContextCard(context: context, capture: capture, recorder: recorder, prompt: prompt,
+                                   otherRecording: otherRecording, onSaved: { dismiss() })
+                if let problem {
+                    Section { Text(problem).foregroundStyle(.red) }
                 }
             }
             .navigationTitle("Add journal context")
@@ -316,7 +488,7 @@ private struct JournalContextSheet: View {
                         if capture.commitJournalContextClips(prompt.id) { dismiss() }
                         else { problem = capture.message }
                     }
-                    .disabled(saving || recorder.isStarting)
+                    .disabled(recorder.isStarting)
                 }
             }
             // Close explicitly commits stored clips; a swipe must not bypass it.
@@ -336,6 +508,7 @@ enum JournalContextFixture {
 actor JournalContextDemoServer: JournalContextTransport {
     private var prompts: [JournalContextPrompt] = ((try? JSONDecoder().decode([JournalContextPrompt].self, from: Data("""
     [{"id":"01K00000000000000000000001","title":"Game night","createdAt":"2026-10-13T20:00:00Z",
+      "calendarEvent":{"id":"01K00000000000000000000007","categoryTags":[]},
       "attachments":[{"id":"01K00000000000000000000003","kind":"image","name":"Victory screen","mime":"image/jpeg","position":0}]},
      {"id":"01K00000000000000000000002","title":"Evening sounds","createdAt":"2026-10-12T20:00:00Z",
       "attachments":[{"id":"01K00000000000000000000004","kind":"audio","name":"Game audio","mime":"audio/webm","position":0}]}]
@@ -352,5 +525,13 @@ actor JournalContextDemoServer: JournalContextTransport {
         if resolution.action == .save && resolution.content == "fail" { throw ChatError.server("Could not save context. Try again.") }
         prompts.removeAll { $0.id == id }
     }
+    /// Two to a page, so the feed's paging is exercised with the three here.
+    func journalContextBacklog(before: String?) -> JournalContextBacklogPage {
+        let ordered = prompts.sorted { ($0.createdAt ?? "", $0.id) > ($1.createdAt ?? "", $1.id) }
+        let rest = before.map { cursor in ordered.drop { $0.id != cursor }.dropFirst() }.map(Array.init) ?? ordered
+        let page = Array(rest.prefix(2))
+        return JournalContextBacklogPage(items: page, next: rest.count > 2 ? page.last?.id : nil)
+    }
+    func suggestJournalContextCategories(_ id: String, content: String) -> [String] { ["leisure", "indoors"] }
 }
 #endif

@@ -76,17 +76,27 @@ has been validated. Exact commits and CI results are recorded in the
 | Food, Lifestyle                  | Use the existing web app; native Food is Food, plus meals in the Journal feed whose dish/place/notes can be edited and media added offline; native Lifestyle is Capture → Daily only                                                                                                                                                                                                                                                                                                                                                         | Not exposed                                                                                                                                                                              | Existing web app requirements apply                                                                                                                                |
 | Practice and Notebook            | Intentionally omitted from native navigation                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Not exposed                                                                                                                                                                              | Existing Linux/web app remains available                                                                                                                           |
 
-Journal → Context (right of Calendar) shows the journal-context suggestions. They share the web's server-selected daily batch
-and permanent dismissals. iPhone and iPad can preview the original photos/audio,
-type context, or attach a recording that the server transcribes into the original
-entry without changing its date. Loading, typed saves and dismissal need the
-server; staged recordings survive relaunch and queue offline on Save or Close.
+Journal → Context (right of Calendar) is an endless feed of every entry still
+waiting for words, answered in place card after card (the server's
+`/context-prompts/backlog`, paged as the end scrolls into view), so the whole
+backlog can be cleared in one sitting; the web keeps its server-selected daily
+batch, and dismissals are shared. iPhone and iPad can preview the original
+photos/audio, type context, or attach a recording that the server transcribes
+into the original entry without changing its date. A screenshot run's card also
+offers its calendar event's categories: Suggest (or leaving the text box) asks
+the model from the words and the screenshots' captions, the chips are
+pre-ticked for confirming, and a hand tick is never overridden; none ticked
+leaves the run to the server's classifier. Loading, typed saves, suggestions
+and dismissal need the server; staged recordings survive relaunch and queue
+offline on Save or Close, and tags for a recording-only answer go through the
+calendar's offline queue.
 Today's wordless photos and recordings also head Capture → Daily as "Needs
 context", counted in the Daily and Capture-tab badge (the Journal tab is badged
 with everything on the Context page); one still on the device counts before it
-uploads and can be answered once it has. Four iPhone simulator tests cover the
-context sheet, failure recovery, recording persistence across relaunch and the
-Daily to-do, all passed in simulator.
+uploads and can be answered once it has, in a sheet holding the same card.
+Four iPhone simulator tests cover the feed with suggested tags, failure
+recovery, recording persistence across relaunch and the Daily to-do, all
+passed in simulator.
 Physical-device microphone and background-upload behavior remain unverified.
 
 Capture → Daily includes a seven-night sleep graph with selectable nights,

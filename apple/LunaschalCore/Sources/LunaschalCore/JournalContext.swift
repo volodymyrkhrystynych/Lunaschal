@@ -7,6 +7,14 @@ public struct JournalContextPrompt: Decodable, Identifiable, Equatable {
     public let title: String?
     public let createdAt: String?
     public let attachments: [Attachment]
+    /// A screenshot run's calendar event: the context screen offers its
+    /// categories for confirming. Nil for every other entry.
+    public let calendarEvent: LinkedEvent?
+
+    public struct LinkedEvent: Decodable, Equatable {
+        public let id: String
+        public let categoryTags: [String]
+    }
 
     public struct Attachment: Decodable, Equatable {
         public let id: String
@@ -37,16 +45,130 @@ public enum JournalContextAction: String, Encodable { case save, dismiss }
 public struct JournalContextResolution: Encodable {
     public let action: JournalContextAction
     public let content: String?
+    /// The run's categories as the person confirmed them. Nil, or none
+    /// ticked, leaves the event to the server's classifier, which reads the
+    /// context — an empty list would instead stamp it as having no category.
+    public let categories: [String]?
 
-    public init(action: JournalContextAction, content: String? = nil) {
+    public init(action: JournalContextAction, content: String? = nil, categories: [String]? = nil) {
         self.action = action
         self.content = action == .save ? content?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        let confirmed = action == .save ? categories.flatMap(JournalContextCategories.confirmed) : nil
+        self.categories = confirmed?.isEmpty == false ? confirmed : nil
+    }
+}
+
+/// One page of everything waiting for context, from the Context feed's route.
+public struct JournalContextBacklogPage: Decodable, Equatable {
+    public let items: [JournalContextPrompt]
+    /// The cursor for the next page; nil once there is none.
+    public let next: String?
+
+    public init(items: [JournalContextPrompt], next: String?) {
+        self.items = items
+        self.next = next
     }
 }
 
 public protocol JournalContextTransport {
     func journalContextPrompts() async throws -> [JournalContextPrompt]
     func resolveJournalContext(_ id: String, resolution: JournalContextResolution) async throws
+    func journalContextBacklog(before: String?) async throws -> JournalContextBacklogPage
+    func suggestJournalContextCategories(_ id: String, content: String) async throws -> [String]
+}
+
+public extension JournalContextTransport {
+    /// A transport with no feed of its own answers with its daily batch.
+    func journalContextBacklog(before: String?) async throws -> JournalContextBacklogPage {
+        before == nil ? JournalContextBacklogPage(items: try await journalContextPrompts(), next: nil)
+                      : JournalContextBacklogPage(items: [], next: nil)
+    }
+    func suggestJournalContextCategories(_ id: String, content: String) async throws -> [String] { [] }
+}
+
+/// The chips on a screenshot run's context card: what the model suggested
+/// and what the person ticked, kept apart so a suggestion that arrives late
+/// never undoes a tick.
+public struct JournalContextCategories: Equatable {
+    public private(set) var selected: [String]
+    /// The person has ticked or unticked one; suggestions stop applying.
+    public private(set) var touched = false
+    /// The words the shown suggestion was made from.
+    public private(set) var suggestedFor: String?
+
+    public init(existing: [String] = []) {
+        selected = Self.confirmed(existing) ?? []
+    }
+
+    public var isSuggested: Bool { suggestedFor != nil && !touched && !selected.isEmpty }
+
+    public func contains(_ category: String) -> Bool { selected.contains(category) }
+
+    /// Whether this tick is allowed: three at most, as the server keeps.
+    public func canToggle(_ category: String) -> Bool { contains(category) || selected.count < 3 }
+
+    public mutating func toggle(_ category: String) {
+        guard CalendarCategory.all.contains(category), canToggle(category) else { return }
+        touched = true
+        if let at = selected.firstIndex(of: category) { selected.remove(at: at) } else { selected.append(category) }
+    }
+
+    /// Whether `content` is worth asking about: there are words, they are new,
+    /// and nothing has been ticked by hand.
+    public func wantsSuggestion(for content: String) -> Bool {
+        let words = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !touched && !words.isEmpty && words != suggestedFor
+    }
+
+    public mutating func suggest(_ categories: [String], for content: String) {
+        suggestedFor = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !touched else { return }
+        selected = Self.confirmed(categories) ?? []
+    }
+
+    /// Valid, de-duplicated, capped at three, in the server's vocabulary.
+    public static func confirmed(_ categories: [String]) -> [String]? {
+        var out: [String] = []
+        for category in categories where CalendarCategory.all.contains(category) && !out.contains(category) {
+            out.append(category)
+        }
+        return Array(out.prefix(3))
+    }
+}
+
+/// The Context page's endless list: pages appended as the end scrolls into
+/// view, answered cards removed for good — a page that was already on its way
+/// cannot bring one back.
+public struct JournalContextFeed: Equatable {
+    public private(set) var items: [JournalContextPrompt] = []
+    public private(set) var cursor: String?
+    /// False until the first page, and again once a page says there is no next.
+    public private(set) var hasMore = true
+    private var removed: Set<String> = []
+
+    public init() {}
+
+    public var isEmpty: Bool { items.isEmpty }
+
+    /// Starts over from the newest. What was answered stays answered.
+    public mutating func reset(with page: JournalContextBacklogPage) {
+        items = []
+        cursor = nil
+        hasMore = true
+        append(page)
+    }
+
+    public mutating func append(_ page: JournalContextBacklogPage) {
+        let known = Set(items.map(\.id)).union(removed)
+        items += page.items.filter { !known.contains($0.id) }
+        cursor = page.next
+        hasMore = page.next != nil
+    }
+
+    public mutating func remove(_ id: String) {
+        removed.insert(id)
+        items.removeAll { $0.id == id }
+    }
 }
 
 extension JournalAPI: JournalContextTransport {
@@ -59,6 +181,17 @@ extension JournalAPI: JournalContextTransport {
 
     public func resolveJournalContext(_ id: String, resolution: JournalContextResolution) async throws {
         _ = try await postJSON("api/journal/\(try Self.pathID(id))/context-prompt", resolution)
+    }
+
+    public func journalContextBacklog(before: String?) async throws -> JournalContextBacklogPage {
+        try JSONDecoder().decode(JournalContextBacklogPage.self,
+            from: await get("api/journal/context-prompts/backlog", before.map { ["before": $0] } ?? [:]))
+    }
+
+    public func suggestJournalContextCategories(_ id: String, content: String) async throws -> [String] {
+        struct Answer: Decodable { let categories: [String] }
+        return try JSONDecoder().decode(Answer.self, from: await postJSON(
+            "api/journal/\(try Self.pathID(id))/context-prompt/suggest-categories", ["content": content])).categories
     }
 }
 

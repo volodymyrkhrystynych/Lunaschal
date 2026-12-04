@@ -225,7 +225,114 @@ def prepare_context_prompts():
     include_today = isinstance(body, dict) and body.get('includeToday') is True
     db = get_db()
     entries = [row_to_dict(row) for row in context_prompts.prepare(db, include_today=include_today)]
-    return jsonify(_enrich_with_attachments(db, entries))
+    return jsonify(_enrich_with_context_event(db, _enrich_with_attachments(db, entries)))
+
+
+@bp.get('/context-prompts/backlog')
+def context_prompt_backlog():
+    """Every entry waiting for context, a page at a time: the phone's Context
+    feed. `before` is the previous page's `next` cursor."""
+    before = None
+    raw = request.args.get('before')
+    if raw:
+        stamp, _, last_id = raw.partition(':')
+        try:
+            before = (int(stamp), last_id)
+        except ValueError:
+            return jsonify({'error': 'before must be <created_at>:<id>'}), 400
+        if not last_id:
+            return jsonify({'error': 'before must be <created_at>:<id>'}), 400
+    try:
+        limit = int(request.args.get('limit', context_prompts.BACKLOG_PAGE))
+    except ValueError:
+        return jsonify({'error': 'limit must be a number'}), 400
+    db = get_db()
+    rows, cursor = context_prompts.backlog(db, before=before, limit=limit)
+    entries = [row_to_dict(row) for row in rows]
+    return jsonify({
+        'items': _enrich_with_context_event(db, _enrich_with_attachments(db, entries)),
+        'next': f'{cursor[0]}:{cursor[1]}' if cursor else None,
+    })
+
+
+def _context_event(db, entry_id: str):
+    """The calendar event a context answer also describes: a screenshot run's.
+    The oldest, should a second ever be linked to the same entry."""
+    return db.execute(
+        'SELECT id, description, category_tags, classified_at FROM calendar_events'
+        ' WHERE journal_id=? ORDER BY created_at, id LIMIT 1', (entry_id,),
+    ).fetchone()
+
+
+def _enrich_with_context_event(db, entries: list[dict]) -> list[dict]:
+    """`calendarEvent: {id, categoryTags}` on each prompt whose entry has an
+    event, so the context screen can offer its categories for confirming."""
+    for entry in entries:
+        event = _context_event(db, entry['id'])
+        entry['calendarEvent'] = None if event is None else {
+            'id': event['id'],
+            'categoryTags': _json_list(event['category_tags']),
+        }
+    return entries
+
+
+def _json_list(raw) -> list:
+    try:
+        value = json.loads(raw) if raw else []
+    except (TypeError, ValueError):
+        return []
+    return value if isinstance(value, list) else []
+
+
+@bp.post('/<id>/context-prompt/suggest-categories')
+def suggest_context_categories(id):
+    """Categories for a context answer not saved yet, for the person to
+    confirm before saving. Someone is waiting: a P1 call, 503 while paused."""
+    from backend.ai import calendar as calendar_ai
+    from backend.ai.provider import is_ai_configured
+
+    body = request.get_json(silent=True) or {}
+    content = body.get('content', '') if isinstance(body, dict) else ''
+    if not isinstance(content, str):
+        return jsonify({'error': 'content must be a string'}), 400
+    db = get_db()
+    if db.execute('SELECT 1 FROM journal_entries WHERE id=?', (id,)).fetchone() is None:
+        return jsonify({'error': 'Not found'}), 404
+    linked = calendar_ai.linked_entry_context(db, id, words=content)
+    if not linked or not is_ai_configured():
+        return jsonify({'categories': []})
+    title = db.execute('SELECT title FROM journal_entries WHERE id=?', (id,)).fetchone()['title']
+    return jsonify({'categories': calendar_ai.suggest_categories(
+        calendar_ai.category_prompt_text(title, None, linked))})
+
+
+def _apply_context_to_event(db, entry_id: str, content: str, categories: dict) -> None:
+    """A context answer describes the screenshot run's event too: its words
+    become the event's description if it has none, and the categories the
+    person confirmed are its tags. Without confirmed ones the classifier
+    judges it from those words, in the background. Runs before the entry's
+    text is appended, so `_append_entry_text` sees it already decided."""
+    event = _context_event(db, entry_id)
+    if event is None:
+        return
+    updates = dict(categories)
+    if content and not (event['description'] or '').strip():
+        authorship.record_change(db, 'calendar_events', event['id'], 'description', content,
+                                 author=authorship.USER)
+        updates['description'] = content
+    if 'classified_at' not in categories:
+        updates.update(classified_at=None, classification_error=None)
+    if updates:
+        build_update(db, 'calendar_events', updates, 'id=?', (event['id'],))
+    if 'classified_at' not in categories:
+        jobs.enqueue('calendar.classify', event['id'], commit=False)
+
+
+def _reclassify_context_event(db, entry_id: str) -> None:
+    """A transcript landed on an entry whose event has never been judged."""
+    event = _context_event(db, entry_id)
+    if event is not None and event['classified_at'] is None:
+        jobs.enqueue('calendar.classify', event['id'], commit=False)
 
 
 @bp.post('/<id>/context-prompt')
@@ -239,6 +346,12 @@ def resolve_context_prompt(id):
         return jsonify({'error': 'action must be save or dismiss'}), 400
     if action == 'save' and (not isinstance(content, str) or not content.strip()):
         return jsonify({'error': 'Context is required'}), 400
+    categories: dict = {}
+    if action == 'save' and body.get('categories') is not None:
+        from backend.routes.calendar import _category_tags_field
+        categories, error = _category_tags_field({'categoryTags': body['categories']})
+        if error:
+            return jsonify({'error': error}), 400
     db = get_db()
     with context_prompts.lock:
         row = db.execute('SELECT * FROM journal_entries WHERE id=?', (id,)).fetchone()
@@ -256,6 +369,7 @@ def resolve_context_prompt(id):
         if action == 'save':
             if (row['content'] or '').strip() or (row['raw_content'] or '').strip():
                 return jsonify({'error': 'This entry already has context. Open it in Journal to edit it.'}), 409
+            _apply_context_to_event(db, id, content.strip(), categories)
             _append_entry_text(db, id, content.strip())
         db.execute(
             'UPDATE journal_entries SET context_prompt_status=? WHERE id=?',
@@ -2395,6 +2509,7 @@ def _append_entry_text(db, entry_id: str, text: str, *, author: str = authorship
     # The body is the raw text again until the next polish (authorship.MIRRORS).
     authorship.clear(db, 'journal_entries', entry_id, 'content')
     _close_screenshot_session(db, entry_id)
+    _reclassify_context_event(db, entry_id)
 
 
 def _entry_raw_text(entry_id: str) -> str | None:
