@@ -2452,6 +2452,13 @@ CREATE TABLE IF NOT EXISTS job_profile (
     email TEXT NOT NULL DEFAULT '',
     phone TEXT NOT NULL DEFAULT '',
     location TEXT NOT NULL DEFAULT '',
+    -- The postal address, for the forms that ask for it in parts. `location`
+    -- stays the one-line "Toronto, ON" the feed's distance reads.
+    street_address TEXT NOT NULL DEFAULT '',
+    city TEXT NOT NULL DEFAULT '',
+    region TEXT NOT NULL DEFAULT '',
+    postal_code TEXT NOT NULL DEFAULT '',
+    country TEXT NOT NULL DEFAULT '',
     -- JSON array of {label, url}: GitHub, LinkedIn, portfolio.
     links TEXT,
     headline TEXT NOT NULL DEFAULT '',

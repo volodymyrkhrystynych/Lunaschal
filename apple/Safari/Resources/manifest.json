@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Lunaschal Apply",
+  "version": "1.0",
+  "description": "Fill job applications from your Lunaschal profile, attach your tailored resume, and draft the rest on request.",
+  "permissions": ["activeTab", "scripting", "storage", "nativeMessaging"],
+  "background": {
+    "scripts": ["background.js"],
+    "persistent": false
+  },
+  "action": {
+    "default_title": "Lunaschal"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.greenhouse.io/*",
+        "https://jobs.lever.co/*",
+        "https://jobs.ashbyhq.com/*",
+        "https://*.myworkdayjobs.com/*",
+        "https://*.icims.com/*",
+        "https://jobs.smartrecruiters.com/*",
+        "https://apply.workable.com/*",
+        "https://*.bamboohr.com/*"
+      ],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "lib/fields.js",
+        "lib/filename.js",
+        "lib/fill.js",
+        "lib/overlay.js"
+      ],
+      "matches": ["https://*/*"]
+    }
+  ]
+}

@@ -1937,6 +1937,8 @@ def _ensure_job_settings(db: sqlite3.Connection) -> None:
         'availability_date', 'relocation_willingness', 'security_clearance',
         'eeo_answers',
         'allowed_locations', 'soft_preferences', 'company_blacklist',
+        # The postal address, in the parts application forms ask for.
+        'street_address', 'city', 'region', 'postal_code', 'country',
     ):
         if field not in profile_cols:
             db.execute(

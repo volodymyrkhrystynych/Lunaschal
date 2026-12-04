@@ -228,6 +228,58 @@ function isHidden(el) {
   return Boolean(el.closest?.('[hidden], [aria-hidden="true"]'));
 }
 
+/**
+ * The field's HTML `autocomplete` hint, minus the values that say nothing
+ * (`on`, `off`). Sent with the label because an author who wrote
+ * `postal-code` meant it, and the server reads it first.
+ */
+export function autocompleteOf(el) {
+  const value = (el.getAttribute?.('autocomplete') || '').trim().toLowerCase();
+  return value === 'on' || value === 'off' ? '' : value;
+}
+
+/**
+ * Whether the control already holds something. A fill never overwrites one:
+ * the candidate typed it, or the ATS filled it from the uploaded resume. A
+ * select still on its placeholder ("Select…", an empty value) counts as empty.
+ */
+export function hasValue(el) {
+  const tag = el.tagName?.toLowerCase();
+  const type = (el.getAttribute?.('type') || '').toLowerCase();
+  if (type === 'checkbox') return Boolean(el.checked);
+  if (type === 'radio') {
+    const scope = el.form || el.ownerDocument;
+    if (!el.name || !scope) return Boolean(el.checked);
+    return Array.from(scope.querySelectorAll('input[type="radio"]')).some(
+      r => r.name === el.name && r.checked
+    );
+  }
+  if (tag === 'select') {
+    const option = el.options?.[el.selectedIndex];
+    if (!option) return false;
+    if (!option.value) return false;
+    return !/^\s*(select|choose|please|--|—)/i.test(option.textContent || '');
+  }
+  return String(el.value ?? '').trim() !== '';
+}
+
+/**
+ * Whether any of the control is inside the visible viewport — what "Fill
+ * visible" means, so a long form fills as it is scrolled through rather than
+ * all at once out of sight.
+ */
+export function isInViewport(el, viewport) {
+  const rect = el.getBoundingClientRect?.();
+  if (!rect) return false;
+  if (rect.width === 0 && rect.height === 0) return false;
+  return (
+    rect.bottom > 0 &&
+    rect.right > 0 &&
+    rect.top < viewport.height &&
+    rect.left < viewport.width
+  );
+}
+
 /** True when this control is one we should offer to fill. */
 export function isFillable(el) {
   if (!el || !el.tagName) return false;
@@ -277,6 +329,8 @@ export function collectFields(root) {
       label,
       type: classify(el),
       options: optionsFor(el),
+      autocomplete: autocompleteOf(el),
+      filled: hasValue(el),
     });
   }
 
