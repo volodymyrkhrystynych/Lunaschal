@@ -54,17 +54,27 @@ about the role."""
 
 # Profile fields that answer themselves, matched on what the label contains.
 # Ordered: the first pattern that matches wins, so 'email' is tested before the
-# broader 'name' catches "email name".
+# broader 'name' catches "email name", and the address parts before the bare
+# 'city|location' that would otherwise take "City" and "Postal code" alike.
 _PROFILE_PATTERNS: list[tuple[str, str]] = [
     (r'\b(e-?mail)\b', 'email'),
     (r'\b(phone|mobile|telephone|cell)\b', 'phone'),
     (r'\b(full name|your name|legal name|candidate name)\b', 'full_name'),
     (r'\b(first name|given name)\b', 'first_name'),
     (r'\b(last name|surname|family name)\b', 'last_name'),
-    (r'\b(city|location|where are you based|current location)\b', 'location'),
+    (r'\b(street address|address line 1|address 1|street|mailing address|home address)\b',
+     'street_address'),
+    (r'\b(postal code|post code|postcode|zip code|zip)\b', 'postal_code'),
+    (r'\b(province|state|region)\b', 'region'),
+    (r'\bcountry\b', 'country'),
+    (r'\bcity\b', 'city'),
+    (r'\b(location|where are you based|current location)\b', 'location'),
     (r'\b(work authori[sz]ation|legally authori[sz]ed|eligible to work)\b',
      'work_authorization'),
-    (r'\b(salary|compensation|pay expectation|expected pay)\b',
+    # Not a bare 'salary': "Do you have a salary history you can share?" is
+    # asking something else entirely.
+    (r'\b((salary|compensation|pay) (expectation|expectations|requirement|requirements|range)'
+     r'|expected (salary|pay|compensation)|desired (salary|pay|compensation))\b',
      'salary_expectation'),
     (r'\b(notice period|how soon can you start)\b', 'notice_period'),
     (r'\b(availability date|available to start|start date)\b',
@@ -78,6 +88,58 @@ _PROFILE_PATTERNS: list[tuple[str, str]] = [
 ]
 
 _LINK_SLUGS = {'linkedin', 'github', 'website'}
+
+# The HTML `autocomplete` tokens a form author sets on purpose. Read before the
+# label, because an author who wrote `postal-code` meant it, while a label is
+# whatever the designer put above the box.
+_AUTOCOMPLETE_SLUGS = {
+    'name': 'full_name', 'given-name': 'first_name', 'family-name': 'last_name',
+    'email': 'email', 'tel': 'phone', 'tel-national': 'phone',
+    'street-address': 'street_address', 'address-line1': 'street_address',
+    'address-level2': 'city', 'address-level1': 'region',
+    'postal-code': 'postal_code', 'country': 'country', 'country-name': 'country',
+    'url': 'website',
+}
+
+# A question is not a slot. "Are you willing to work at this location?"
+# contains 'location' and wants a yes or no. A contact fact answers a field that
+# names the fact, so a question phrased to the candidate goes past the contact
+# block. The screening answers are the opposite: the candidate wrote them *for*
+# questions like "Are you legally authorized to work in Canada?", so they are
+# not held back by the phrasing (`_CONTACT_SLUGS` is what the rule applies to).
+_CONTACT_SLUGS = {
+    'email', 'phone', 'full_name', 'first_name', 'last_name', 'street_address',
+    'postal_code', 'region', 'country', 'city', 'location', 'linkedin', 'github', 'website',
+}
+_YES_NO_QUESTION = re.compile(
+    r'^(are|do|does|did|have|has|had|will|would|can|could|is|were|was|should)\s+(you|your)\b'
+)
+
+# Labels that merely mention a profile word. "How did you hear about us?
+# (Company website)" is not asking for a website; "Start date of your most
+# recent role" is not asking when you can start.
+_NOT_A_PROFILE_FIELD = re.compile(
+    r'\bhow did you (hear|find|learn)\b|\breferr(ed|al)\b'
+    r'|\b(previous|prior|former|most recent|current|last)\s+(role|job|position|employer|employment)\b'
+)
+
+# Questions whose answer is the candidate's to give and no one else's:
+# demographics, and the legal questions an employer screens on. These are
+# answered only from what the candidate wrote themselves — the profile and the
+# saved answers — and never drafted, even when the model is available. A
+# plausible guess here is worse than a blank: it is a statement about someone's
+# identity or legal status, made in their name.
+_SENSITIVE = re.compile(
+    r'\b(gender|sex|race|racial|ethnic(ity)?|hispanic|latin[oax]|veteran|disabilit(y|ies)|disabled'
+    r'|sexual orientation|transgender|lgbt|pronouns?|indigenous|aboriginal|first nations|visible minority'
+    r'|sponsor(ship)?|visa|criminal|convict(ed|ion)?|felony|offen[cs]e|background check'
+    r'|citizenship|immigration|date of birth|birth ?date|age)\b'
+)
+
+
+def is_sensitive(label: str) -> bool:
+    """True when the question must never be answered by the model."""
+    return bool(_SENSITIVE.search(_normalize(label)))
 
 
 def _normalize(text: str) -> str:
@@ -105,23 +167,61 @@ def _link_for(profile: dict, slug: str) -> str:
     return ''
 
 
-def profile_answer(question: str, profile: dict) -> str | None:
-    """A direct answer from the contact block, or None."""
-    label = _normalize(question)
-    if not label:
+def profile_answer(question: str, profile: dict, *, autocomplete: str = '',
+                   kind: str = 'text', options: list[str] | None = None) -> str | None:
+    """A direct answer from the contact block, or None.
+
+    `autocomplete` is the field's own HTML hint, trusted before the label. For
+    a dropdown or yes/no field the profile value must be one of the field's
+    options, or it is no answer at all: putting "Toronto, ON" into a select
+    that offers Ontario and Quebec would pick nothing, or the wrong thing.
+    """
+    slug = _AUTOCOMPLETE_SLUGS.get((autocomplete or '').strip().lower().split(' ')[-1])
+    if slug is None:
+        label = _normalize(question)
+        if not label or _NOT_A_PROFILE_FIELD.search(label):
+            return None
+        slug = next((s for pattern, s in _PROFILE_PATTERNS if re.search(pattern, label)), None)
+        if slug in _CONTACT_SLUGS and _YES_NO_QUESTION.search(label):
+            return None
+    if slug is None:
         return None
-    for pattern, slug in _PROFILE_PATTERNS:
-        if not re.search(pattern, label):
-            continue
-        if slug in _LINK_SLUGS:
-            return _link_for(profile, slug) or None
-        if slug == 'first_name':
-            return (profile.get('full_name') or profile.get('fullName') or '').split(' ')[0] or None
-        if slug == 'last_name':
-            parts = (profile.get('full_name') or profile.get('fullName') or '').split(' ')
-            return parts[-1] if len(parts) > 1 else None
-        value = profile.get(slug) or profile.get(_camel(slug))
-        return value or None
+    value = _profile_value(profile, slug)
+    if not value:
+        return None
+    if kind in ('select', 'boolean') and options:
+        return _matching_option(value, options)
+    return value
+
+
+def _profile_value(profile: dict, slug: str) -> str | None:
+    full_name = profile.get('full_name') or profile.get('fullName') or ''
+    if slug in _LINK_SLUGS:
+        return _link_for(profile, slug) or None
+    if slug == 'first_name':
+        return full_name.split(' ')[0] or None
+    if slug == 'last_name':
+        parts = full_name.split(' ')
+        return parts[-1] if len(parts) > 1 else None
+    value = profile.get(slug) or profile.get(_camel(slug))
+    if not value and slug == 'city':
+        # Before the address fields existed, "Toronto, ON" in `location` was
+        # the only place a city lived; its first part is still a city.
+        location = profile.get('location') or ''
+        value = location.split(',')[0].strip()
+    return value or None
+
+
+def _matching_option(value: str, options: list[str]) -> str | None:
+    """The option that is this value, or that this value plainly names."""
+    wanted = _normalize(value)
+    for option in options:
+        if _normalize(option) == wanted:
+            return option
+    for option in options:
+        normalized = _normalize(option)
+        if normalized and (normalized in wanted or wanted in normalized):
+            return option
     return None
 
 
@@ -160,11 +260,19 @@ def bank_answer(question: str, bank: list[dict]) -> str | None:
     return best['answer'] if best and best_score >= BANK_MATCH_THRESHOLD else None
 
 
+# Recorded answers worth reusing: the ones a person wrote or kept. A model's
+# draft that went into a form unedited is a guess, and reusing it on the next
+# form would launder it into a "saved answer" the candidate never gave.
+_REUSABLE_SOURCES = ('profile', 'bank', 'edited', 'typed')
+
+
 def recorded_answer_bank(db) -> list[dict]:
-    """Latest non-empty answer for each prior form question, across applications."""
+    """Latest non-empty answer each prior form question got from a person."""
+    placeholders = ', '.join('?' for _ in _REUSABLE_SOURCES)
     rows = db.execute(
         "SELECT question, answer FROM application_answers WHERE answer<>'' "
-        'ORDER BY updated_at DESC'
+        f'AND source IN ({placeholders}) ORDER BY updated_at DESC',
+        _REUSABLE_SOURCES,
     ).fetchall()
     seen = set(); result = []
     for row in rows:
@@ -233,13 +341,19 @@ def build_prompt(
 
 
 def answer_questions(
-    questions: list[dict], loaded: dict, job: dict, steer: str = ''
+    questions: list[dict], loaded: dict, job: dict, steer: str = '',
+    *, facts_only: bool = False,
 ) -> list[dict]:
     """Answer every question, tagging each with where the answer came from.
 
     Never raises and never returns a short list: a question the model could not
     answer comes back with an empty answer and source 'unanswered', because a
     silently dropped field is one the user pastes a blank into.
+
+    `facts_only` stops at the profile and the saved answers — no model call at
+    all. That is what "Fill visible" asks for: instant, and only things the
+    candidate has already said. A sensitive question is never sent to the
+    model either way, and comes back flagged so the client can say why.
     """
     questions = questions[:MAX_QUESTIONS]
     profile = loaded.get('profile', {})
@@ -250,16 +364,22 @@ def answer_questions(
 
     for i, q in enumerate(questions):
         label = q.get('label') or ''
-        direct = profile_answer(label, profile)
+        kind = q.get('type') or 'text'
+        options = q.get('options') or []
+        direct = profile_answer(label, profile, autocomplete=q.get('autocomplete') or '',
+                                kind=kind, options=options)
         if direct:
             resolved.append({'answer': direct, 'source': 'profile'})
             continue
         saved = bank_answer(label, bank)
+        if saved and kind in ('select', 'boolean') and options:
+            saved = _matching_option(saved, options)
         if saved:
             resolved.append({'answer': saved, 'source': 'bank'})
             continue
         resolved.append(None)
-        pending.append((i, q))
+        if not facts_only and not is_sensitive(label):
+            pending.append((i, q))
 
     if pending and is_ai_configured():
         pending_questions = [q for _, q in pending]
@@ -288,5 +408,6 @@ def answer_questions(
             'options': q.get('options') or [],
             'answer': entry['answer'],
             'source': entry['source'],
+            'sensitive': entry['source'] == 'unanswered' and is_sensitive(q.get('label') or ''),
         })
     return out

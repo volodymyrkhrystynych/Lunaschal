@@ -672,6 +672,34 @@ agent that sends applications on its own is a different and much riskier
 product, and the review step is the only thing standing between a model's
 wording and an employer.
 
-**No Firefox build**, though MV3 keeps it close. **No iOS**: Chrome on Android
-and iOS have no extensions, which is exactly why the phone's job is triage and
-the desktop's is applying, and why the Answer Kit stays.
+**No Firefox build**, though MV3 keeps it close. iOS has one now, as a Safari
+extension inside the app (see `extension/README.md`); Android still has none.
+
+## What a fill may say
+
+`answers.py` resolves profile → saved answers → model, and the rules around the
+first two matter more than the model's prompt, because "Fill visible" sends
+`mode: 'facts'` and never reaches the model at all:
+
+- **The field's own `autocomplete` is read before its label.** `postal-code`
+  was written on purpose; a label is whatever was above the box.
+- **A yes/no question is not a contact field.** "Are you willing to work at
+  this location?" contains `location`; `_YES_NO_QUESTION` keeps it from getting
+  your city. The rule covers `_CONTACT_SLUGS` only — the screening answers
+  (work authorization, relocation…) exist _for_ yes/no questions.
+  `_NOT_A_PROFILE_FIELD` catches the rest of the false matches a probe of real
+  labels found ("How did you hear… (Company website)", "Start date of your most
+  recent role"), and salary needs "expectation/range/desired", not a bare word.
+- **A dropdown gets one of its own options or nothing** (`_matching_option`).
+- **Sensitive questions are never drafted** (`_SENSITIVE`: demographics and
+  legal screening). They take your profile or saved answer, else come back
+  `unanswered` with `sensitive: true` so the client can say why.
+- **Only a person's words are reused.** `recorded_answer_bank` reads
+  `application_answers` rows whose source is `profile`, `bank`, `edited` or
+  `typed`; an untouched `generated` draft would otherwise come back next time as
+  a "saved answer" nobody gave.
+
+The address the address fields need is five `job_profile` columns
+(`street_address`, `city`, `region`, `postal_code`, `country`); `location` stays
+the one-line "Toronto, ON" the feed's distance reads, and is the fallback for a
+City field on a profile that predates them.

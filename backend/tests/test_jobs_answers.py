@@ -53,8 +53,10 @@ def test_contact_fields_come_from_the_profile_not_the_model(monkeypatch):
          {'label': 'Full name'}, {'label': 'City'}],
         LOADED, JOB,
     )
+    # A City field gets the city, not the one-line "Toronto, ON" location —
+    # read from `location` here because this profile predates the address.
     assert [r['answer'] for r in result] == [
-        'ada@example.com', '+1 416 555 0100', 'Ada Lovelace', 'Toronto, ON',
+        'ada@example.com', '+1 416 555 0100', 'Ada Lovelace', 'Toronto',
     ]
     assert {r['source'] for r in result} == {'profile'}
 
@@ -141,6 +143,111 @@ def test_screening_defaults_come_directly_from_the_profile(monkeypatch):
     assert [r['source'] for r in result] == ['profile'] * 7
     assert result[0]['answer'].startswith('Canadian citizen')
     assert result[-1]['answer'] == 'Prefer not to answer.'
+
+
+# --- what the profile may answer, and what it may not ----------------------
+
+ADDRESSED = {**LOADED, 'profile': {
+    **LOADED['profile'], 'streetAddress': '100 Example Street', 'city': 'Toronto',
+    'region': 'Ontario', 'postalCode': 'M5V 0A1', 'country': 'Canada',
+}}
+
+
+def _boom(*a, **k):
+    raise AssertionError('the model must not be called')
+
+
+def test_address_fields_come_from_the_profile(monkeypatch):
+    no_model(monkeypatch)
+    result = answers.answer_questions(
+        [{'label': 'Street address'}, {'label': 'City'}, {'label': 'Province'},
+         {'label': 'Postal code'}, {'label': 'Country'}],
+        ADDRESSED, JOB,
+    )
+    assert [r['answer'] for r in result] == [
+        '100 Example Street', 'Toronto', 'Ontario', 'M5V 0A1', 'Canada',
+    ]
+
+
+def test_the_fields_own_autocomplete_hint_beats_its_label(monkeypatch):
+    """An author who wrote `postal-code` meant it; the label may say anything."""
+    no_model(monkeypatch)
+    result = answers.answer_questions(
+        [{'label': 'Line 3', 'autocomplete': 'shipping postal-code'},
+         {'label': 'Your details', 'autocomplete': 'given-name'}],
+        ADDRESSED, JOB,
+    )
+    assert [r['answer'] for r in result] == ['M5V 0A1', 'Ada']
+
+
+def test_labels_that_only_mention_a_profile_word_are_not_profile_fields(monkeypatch):
+    """The four false matches a probe of real labels turned up."""
+    no_model(monkeypatch)
+    labels = [
+        'Are you willing to work at this location?',
+        'How did you hear about us? (Company website)',
+        'Start date of your most recent role',
+        'Do you have a salary history you can share?',
+    ]
+    result = answers.answer_questions([{'label': l} for l in labels], ADDRESSED, JOB)
+    assert [r['source'] for r in result] == ['unanswered'] * 4
+
+
+def test_a_dropdown_only_gets_one_of_its_own_options(monkeypatch):
+    no_model(monkeypatch)
+    result = answers.answer_questions([
+        {'label': 'Province', 'type': 'select', 'options': ['Select…', 'Ontario', 'Quebec']},
+        {'label': 'Country', 'type': 'select', 'options': ['United States', 'Mexico']},
+    ], ADDRESSED, JOB)
+    assert result[0]['answer'] == 'Ontario'
+    # Canada is not offered: no answer, rather than a value the select can't take.
+    assert result[1]['source'] == 'unanswered'
+
+
+def test_a_yes_no_dropdown_takes_the_option_a_saved_answer_names(monkeypatch):
+    no_model(monkeypatch)
+    result = answers.answer_questions([
+        {'label': 'Are you legally authorized to work?', 'type': 'boolean', 'options': ['Yes', 'No']},
+    ], LOADED, JOB)
+    assert result[0]['answer'] == 'Yes'
+
+
+def test_a_sensitive_question_is_never_drafted(monkeypatch):
+    """Demographics and legal screening are the candidate's to answer: even
+    with the model available, they come back blank and flagged."""
+    monkeypatch.setattr(answers, 'is_ai_configured', lambda: True)
+    monkeypatch.setattr(answers, 'chat_json', _boom)
+    labels = ['What is your gender?', 'Race / Ethnicity', 'Veteran status',
+              'Do you have a disability?', 'Will you now or in the future require visa sponsorship?',
+              'Have you ever been convicted of a criminal offence?']
+    result = answers.answer_questions(
+        [{'label': l, 'type': 'select', 'options': ['Yes', 'No', 'Decline']} for l in labels],
+        LOADED, JOB,
+    )
+    assert [r['source'] for r in result] == ['unanswered'] * len(labels)
+    assert all(r['sensitive'] for r in result)
+
+
+def test_a_sensitive_question_can_still_take_the_candidates_own_saved_answer(monkeypatch):
+    no_model(monkeypatch)
+    loaded = {**LOADED, 'answers': LOADED['answers'] + [
+        {'question': 'Will you require visa sponsorship?', 'answer': 'No'},
+    ]}
+    result = answers.answer_questions(
+        [{'label': 'Will you now or in the future require visa sponsorship?'}], loaded, JOB,
+    )
+    assert result[0] == {**result[0], 'answer': 'No', 'source': 'bank', 'sensitive': False}
+
+
+def test_facts_only_never_calls_the_model(monkeypatch):
+    monkeypatch.setattr(answers, 'is_ai_configured', lambda: True)
+    monkeypatch.setattr(answers, 'chat_json', _boom)
+    result = answers.answer_questions(
+        [{'label': 'Email'}, {'label': 'Why do you want to work here?'}],
+        LOADED, JOB, facts_only=True,
+    )
+    assert [r['source'] for r in result] == ['profile', 'unanswered']
+    assert result[1]['sensitive'] is False
 
 
 # --- per-question schema bounds -------------------------------------------
@@ -279,3 +386,45 @@ def test_missing_renderer_degrades_instead_of_raising(tmp_path, monkeypatch):
     monkeypatch.setattr(builtins, '__import__', fake_import)
     assert render.is_pdf_available() is False
     assert render.render_pdf('<p>x</p>', tmp_path / 'r.pdf') is False
+
+
+# --- what a recorded answer may become --------------------------------------
+
+def test_only_answers_a_person_gave_are_reused(client):
+    """A model draft that went into a form unedited is a guess. Reusing it on
+    the next form would turn it into a "saved answer" nobody gave."""
+    from backend.db.connection import get_db
+    db = get_db()
+    db.execute("INSERT INTO jobs (id, source, source_id, url, company, title, created_at, updated_at)"
+               " VALUES ('J', 'manual', 'J', 'https://x.test', 'Globex', 'Engineer', 1, 1)")
+    db.execute("INSERT INTO applications (id, job_id, status, created_at, updated_at)"
+               " VALUES ('A', 'J', 'ready', 1, 1)")
+    for i, (question, answer, source) in enumerate([
+        ('Why us?', 'A drafted paragraph.', 'generated'),
+        ('Notice period?', 'Two weeks', 'edited'),
+        ('Pronouns?', 'they/them', 'typed'),
+        ('Referral?', '', 'unanswered'),
+    ]):
+        db.execute("INSERT INTO application_answers (id, application_id, question, answer, source,"
+                   " created_at, updated_at) VALUES (?, 'A', ?, ?, ?, 1, 1)",
+                   (f'R{i}', question, answer, source))
+    db.commit()
+    assert {row['question'] for row in answers.recorded_answer_bank(db)} == {'Notice period?', 'Pronouns?'}
+
+
+def test_the_route_passes_the_hint_and_the_facts_mode_through(client, monkeypatch):
+    from backend.db.connection import get_db
+    monkeypatch.setattr(answers, 'is_ai_configured', lambda: True)
+    monkeypatch.setattr(answers, 'chat_json', _boom)
+    client.patch('/api/jobs/profile', json={'postalCode': 'M5V 0A1', 'fullName': 'Ada Lovelace'})
+    db = get_db()
+    db.execute("INSERT INTO jobs (id, source, source_id, url, company, title, created_at, updated_at)"
+               " VALUES ('J', 'manual', 'J', 'https://x.test', 'Globex', 'Engineer', 1, 1)")
+    db.execute("INSERT INTO applications (id, job_id, status, created_at, updated_at)"
+               " VALUES ('A', 'J', 'ready', 1, 1)")
+    db.commit()
+    body = client.post('/api/jobs/applications/A/answers', json={'mode': 'facts', 'questions': [
+        {'label': 'Line 3', 'autocomplete': 'postal-code'},
+        {'label': 'Why do you want to work here?'},
+    ]}).get_json()
+    assert [a['answer'] for a in body['answers']] == ['M5V 0A1', '']

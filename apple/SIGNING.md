@@ -30,6 +30,14 @@ its registered App ID cannot get a distribution profile.
 | Watch face complications | `com.lunaschal.mobile.watchkitapp.widgets` | `LunaschalWatchWidgets` |
 | iPhone widgets           | `com.lunaschal.mobile.widgets`             | `LunaschalWidgets`      |
 | Share sheet              | `com.lunaschal.mobile.share`               | `LunaschalShare`        |
+| Lunaschal Safari         | `com.lunaschal.mobile.safari`              | `LunaschalSafari`       |
+
+`com.lunaschal.mobile.safari` is the Safari web extension that fills job
+applications (registered by the user 2026-12-04). It makes every request with
+the session the app copies into `group.com.lunaschal.mobile`, so its App ID
+needs App Groups with that group selected **before** its App Store profile is
+made; `release.py` refuses the profile otherwise. The profile reaches the
+release as the `APPLE_SAFARI_PROFILE_BASE64` secret.
 
 `com.lunaschal.mobile.widgets` is the iPhone's Home Screen widgets (Habits
 and To-Do), embedded in the iPhone app. It has its entry in
@@ -41,9 +49,9 @@ in the release workflow, as the complications and the share sheet have — so
 Two App Groups are registered in the team (confirmed by the user on
 2026-10-07):
 
-| Registered as   | App Group                          | Used by                                      |
-| --------------- | ---------------------------------- | -------------------------------------------- |
-| Lunaschal Watch | `group.com.lunaschal.mobile.watch` | `LunaschalWatch` and `LunaschalWatchWidgets` |
+| Registered as   | App Group                          | Used by                                              |
+| --------------- | ---------------------------------- | ---------------------------------------------------- |
+| Lunaschal Watch | `group.com.lunaschal.mobile.watch` | `LunaschalWatch` and `LunaschalWatchWidgets`         |
 | Lunaschal       | `group.com.lunaschal.mobile`       | `Lunaschal`, `LunaschalShare` and `LunaschalWidgets` |
 
 The Watch app and its complications extension share
