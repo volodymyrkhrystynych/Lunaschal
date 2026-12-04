@@ -104,3 +104,34 @@ def prepare(db, *, now=None, include_today=False):
             ' AND e.context_prompt_day=? AND e.created_at<?'
             ' ORDER BY e.created_at DESC, e.id DESC', (today, end),
         ).fetchall()
+
+
+BACKLOG_PAGE = 20
+BACKLOG_PAGE_MAX = 50
+
+
+def backlog(db, *, now=None, before=None, limit=BACKLOG_PAGE):
+    """Every entry still waiting for context, newest first, a page at a time.
+
+    The phone's Context page, which is for clearing the lot in one sitting:
+    no daily slots, and `context_prompt_day` is left alone so the Daily page
+    and the web's cards keep their own few. Today's entries are listed only
+    once settled, as in `prepare`. `before` is the last row's
+    `(created_at, id)`; returns `(rows, next_cursor or None)`.
+    """
+    now = int(time.time()) if now is None else now
+    today_start, _ = day_bounds(day_key_for(now))
+    limit = max(1, min(int(limit), BACKLOG_PAGE_MAX))
+    settled = now - TODAY_SETTLE_SECONDS
+    where = f'{_ELIGIBLE} AND (e.created_at<? OR ({_TODAY_SETTLED}))'
+    params: list = [today_start, settled, settled]
+    if before is not None:
+        where += ' AND (e.created_at<? OR (e.created_at=? AND e.id<?))'
+        params += [before[0], before[0], before[1]]
+    rows = db.execute(
+        f'SELECT e.* FROM journal_entries e WHERE {where}'
+        ' ORDER BY e.created_at DESC, e.id DESC LIMIT ?', (*params, limit + 1),
+    ).fetchall()
+    more = len(rows) > limit
+    rows = rows[:limit]
+    return rows, ((rows[-1]['created_at'], rows[-1]['id']) if more else None)

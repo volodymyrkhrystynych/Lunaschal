@@ -68,6 +68,9 @@ export interface CollectionScan {
 
 export interface JournalEntry {
   id: string;
+  /** On context prompts only: the screenshot run's event, whose categories
+   * the context screen offers for confirming. */
+  calendarEvent?: { id: string; categoryTags: string[] } | null;
   content: string;
   rawContent: string | null;
   title: string | null;
@@ -3916,12 +3919,21 @@ export const api = {
     resolveContextPrompt: (
       id: string,
       action: 'save' | 'dismiss',
-      content?: string
+      content?: string,
+      categories?: string[]
     ) =>
       post<{ success: boolean }>(`/api/journal/${id}/context-prompt`, {
         action,
         content,
+        categories,
       }),
+    // What the classifier would call a screenshot run, from context not saved
+    // yet, for the person to confirm before saving.
+    suggestContextCategories: (id: string, content: string) =>
+      post<{ categories: string[] }>(
+        `/api/journal/${id}/context-prompt/suggest-categories`,
+        { content }
+      ),
     list: (params?: {
       limit?: number;
       offset?: number;
