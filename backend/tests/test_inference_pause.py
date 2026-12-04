@@ -520,3 +520,19 @@ def test_the_wrapper_marks_a_paused_failure_at_the_source(client, monkeypatch):
     with pytest.raises(PolishUnavailable) as caught:
         journal_ai.polish_journal_entry('some raw text')
     assert caught.value.paused is False
+
+
+# ------------------------------------------------------------- switching model
+
+def test_switching_the_chat_model_unloads_the_old_one(client, router):
+    """Both chat presets are GPU presets; the card holds one of them."""
+    assert client.patch('/api/settings/ai', json={'llamaModel': 'qwen4'}).status_code == 200
+
+    assert router == [('/models/unload', {'model': 'qwen36'})]
+
+
+def test_saving_settings_without_a_model_change_unloads_nothing(client, router):
+    client.patch('/api/settings/ai', json={'llamaModel': 'qwen36'})
+    client.patch('/api/settings/ai', json={'llmThinking': True})
+
+    assert router == []

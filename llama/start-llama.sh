@@ -17,8 +17,10 @@ if [ ! -x "$LLAMA_BIN" ]; then
   exit 1
 fi
 
-# --models-max 3: exactly the three presets in presets.ini — qwen36,
-# gemma4-12b-omni and embed — resident together. Three rather than two because
+# --models-max 3: one chat model (qwen36 or qwen4 — whichever Settings →
+# llama.cpp names; switching there unloads the other, since both are GPU
+# presets and the card holds one), one omni model and embed, resident
+# together. Three rather than two because
 # evicting any of them is expensive on the interactive path: re-loading 22 GB of
 # Qwen costs tens of seconds, and the embedder is called from the Learning flow
 # while a card is on screen. If the omni model ever causes memory pressure
