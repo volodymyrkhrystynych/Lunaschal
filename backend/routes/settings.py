@@ -302,6 +302,8 @@ def update_ai():
                 if value is None:
                     continue
             updates[snake] = value
+    from backend.ai.provider import get_model
+    previous_model = get_model()
     db = get_db()
     s = _get_settings()
     now = int(time.time())
@@ -316,6 +318,13 @@ def update_ai():
     db.commit()
     if 'preventSleep' in body:
         _set_sleep_inhibitor(bool(body['preventSleep']))
+    if get_model() != previous_model:
+        # Every chat preset is a GPU preset ([qwen36], [qwen4]) and the card
+        # holds one. The router evicts by count, not by VRAM, so the old alias
+        # would otherwise stay resident and the new one fail to load beside it.
+        # Best effort, like the pause's unload: a router that is down has
+        # nothing loaded to free.
+        _router_post('/models/unload', {'model': previous_model})
     return jsonify({'success': True})
 
 
