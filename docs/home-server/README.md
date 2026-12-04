@@ -162,6 +162,16 @@ Mockup: [dashboard-mockup.html](dashboard-mockup.html), sample data only. Open i
 - Budget 0.5–1 GB RAM for the browser. Measure before adding Jellyfin.
 - Update Arch deliberately, after a backup.
 
+### Checked on the Surface (2026-12-04)
+
+- **Hardware:** Surface Pro 3, i5-4300U, 3.7 GB RAM plus 8 GB swap, 128 GB SSD (84 GB free). Arch, stock kernel, Hyprland with a Lua config.
+- **Screen:** 2160×1440 at Hyprland scale 2, so pages see **1080×720**. Chromium is installed, and the kiosk runs under Hyprland rather than `cage`. Touch is already disabled in the Hyprland config.
+- **Battery:** 81% of design capacity after 634 cycles, held at 100%, with **no charge limit available**. This model is prone to swelling, so inspect it regularly.
+- **Ethernet adapter:** RTL8152, **100 Mbps only**, on a USB 2.0 hub, with no link when checked. Enough for Luna and five 1080p streams; an RTL8153 adapter would give gigabit.
+- **Fonts:** `system-ui` resolves to Adwaita Mono there, so the page names `Adwaita Sans` first.
+- **Memory:** the kiosk adds about 0.3–0.4 GB.
+- **Fit:** at text 20 on 1080×720, the rain chart and the morning briefing do not fit and are dropped. Choose between a smaller default and different priorities.
+
 ## 6. If the Pi is unusable
 
 Skip a Pi 1 or Zero, or anything without security updates. Then the Surface runs the gateway too, as separate users or containers. Luna binds to loopback, the local-request fix must already be in, mTLS stays on, and guests use WireGuard only. Do not put Jellyfin on the gateway Pi.
