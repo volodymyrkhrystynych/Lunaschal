@@ -150,9 +150,9 @@ Today a job is deferred only when inference is paused or preempted. Any other ex
 
 ## 5. Wall dashboard
 
-Mockup: [dashboard-mockup.html](dashboard-mockup.html), sample data only. Open it in a browser; `+`/`-` change the text size, `m` cycles the modes.
+Mockup: [dashboard-mockup.html](dashboard-mockup.html), sample data only. Open it in a browser; `+`/`-` change the text size, `m` cycles the modes. It is running on the Surface as a Chromium kiosk.
 
-**You decided:** a Surface-only web app, separate from the regular one and exempt from iOS-first. Weather gets the most space, with some to-dos and past performance. Landscape (the Surface is taped to the wall), manually adjustable text size, default 20. Touch stays off because of phantom touch.
+**You decided:** a Surface-only web app, separate from the regular one and exempt from iOS-first. Weather gets the most space, with some to-dos and past performance. Landscape (the Surface is taped to the wall), manually adjustable text size, default 18. Touch stays off because of phantom touch. A Weather Network-style radar map takes the most space; current temperature with feels-like, high, low and humidity (low/medium/high) sits beside the clock. Night mode (clock only) runs from midnight to 06:00. The pointer hides when the mouse is still. Brightness follows the room's light and never goes above 50%, because the Surface runs warm.
 
 **Recommended:** display-only with its own read-only token; weather always for the saved Home, never posting a location; no weight, spending, journal, selfies or email on screen; Chromium under `cage`. Show the last data and its age if Luna is down.
 
@@ -170,7 +170,11 @@ Mockup: [dashboard-mockup.html](dashboard-mockup.html), sample data only. Open i
 - **Ethernet adapter:** RTL8152, **100 Mbps only**, on a USB 2.0 hub, with no link when checked. Enough for Luna and five 1080p streams; an RTL8153 adapter would give gigabit.
 - **Fonts:** `system-ui` resolves to Adwaita Mono there, so the page names `Adwaita Sans` first.
 - **Memory:** the kiosk adds about 0.3–0.4 GB.
-- **Fit:** at text 20 on 1080×720, the rain chart and the morning briefing do not fit and are dropped. Choose between a smaller default and different priorities.
+- **Fit:** at text 20 on 1080×720, the rain chart and the morning briefing did not fit, so the default is now 18. Sections that still do not fit are dropped in a fixed order. The fit check measures the page's own box: the once-a-minute burn-in shift used to count as overflow and made sections vanish every other minute.
+- **Radar:** Environment Canada's GeoMet WMS (`RADAR_1KM_RRAI`, a frame every 6 minutes) over a darkened OpenStreetMap image at zoom 7, centred on Toronto. The last hour loops.
+- **Time zone:** the Surface was on UTC, which put the page in night mode all evening. The kiosk is launched with `TZ=America/Toronto`; set the system zone with `timedatectl` to fix it for good.
+- **Pointer:** Hyprland's `cursor.inactive_timeout = 3`. The page's own `cursor: none` only works after the mouse has moved over it once.
+- **Brightness:** [als-brightness.py](als-brightness.py) with [als-brightness.service](als-brightness.service), a `systemd --user` unit. It reads the ambient light sensor (`iio` device `als`) every 2 s and sets the backlight on a log curve from 4% in the dark to the 50% cap at about 170 lux. It averages over about 15 s and moves at most 1% per step, so it never flickers. It writes through logind's `SetBrightness` on the seat0 session, so it needs no root or udev rule.
 
 ## 6. If the Pi is unusable
 
@@ -191,7 +195,7 @@ Moving Luna before changing public access avoids debugging both at once.
 ## Open questions
 
 - [ ] Any signs of battery swelling on the Surface?
-- [ ] Is text size 20 readable from where you stand?
+- [ ] Is text size 18 readable from where you stand?
 - [ ] OK to create the two branches?
 - [ ] mTLS or WireGuard for your own devices?
 - [ ] Which Pi and OS? `cat /proc/device-tree/model; cat /etc/os-release`
