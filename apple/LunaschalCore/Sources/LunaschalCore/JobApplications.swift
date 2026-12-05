@@ -258,14 +258,15 @@ public enum NewClaims {
 
     public static func added(original: String, rewritten: String) -> [String] {
         let before = tokens(original)
+        // Whole words only: a substring test let "Led" through because the
+        // original said "handled", and "own" because it said "known".
         let known = Set(before.map { $0.lowercased() })
-        let haystack = original.lowercased()
         var seen = Set<String>()
         var out: [String] = []
         for (index, token) in tokens(rewritten).enumerated() {
             let lower = token.lowercased()
             guard notable(token, isFirst: index == 0), !known.contains(lower),
-                  !haystack.contains(lower), seen.insert(lower).inserted else { continue }
+                  seen.insert(lower).inserted else { continue }
             out.append(token)
         }
         return out

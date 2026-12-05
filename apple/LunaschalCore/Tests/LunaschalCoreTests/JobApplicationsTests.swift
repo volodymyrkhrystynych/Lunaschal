@@ -96,6 +96,12 @@ final class JobApplicationsTests: XCTestCase {
         XCTAssertEqual(added, ["Led", "Kafka", "40%"])
     }
 
+    func testAWordHiddenInsideAnOriginalWordIsStillNew() {
+        XCTAssertEqual(NewClaims.added(original: "Handled the known billing migrations.",
+                                       rewritten: "Led and owned the billing migrations."), ["Led", "owned"])
+        XCTAssertEqual(NewClaims.added(original: "Cut costs 40%.", rewritten: "Cut costs by 4 points."), ["4"])
+    }
+
     func testAnUnchangedOrMerelyReorderedBulletFlagsNothing() {
         XCTAssertEqual(NewClaims.added(original: "Built billing in Python; cut costs 40%.",
                                        rewritten: "Cut costs 40% by building billing in Python."), [])
