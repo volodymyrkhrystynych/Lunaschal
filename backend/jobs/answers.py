@@ -213,15 +213,39 @@ def _profile_value(profile: dict, slug: str) -> str | None:
 
 
 def _matching_option(value: str, options: list[str]) -> str | None:
-    """The option that is this value, or that this value plainly names."""
+    """The option that is this value, or that this value plainly names.
+
+    Containment is by whole words, never characters: "Yes, I am now
+    authorized" contains the letters of "No", and a character match would
+    answer a work-authorization question with the opposite of what was saved.
+    When the value names several options, the one it names first wins.
+    """
     wanted = _normalize(value)
     for option in options:
         if _normalize(option) == wanted:
             return option
+    wanted_words = wanted.split()
+    best: tuple[int, str] | None = None
     for option in options:
-        normalized = _normalize(option)
-        if normalized and (normalized in wanted or wanted in normalized):
-            return option
+        words = _normalize(option).split()
+        if not words:
+            continue
+        at = _word_run_at(wanted_words, words)
+        if at is not None:
+            if best is None or at < best[0]:
+                best = (at, option)
+        elif _word_run_at(words, wanted_words) is not None and best is None:
+            best = (len(wanted_words), option)
+    return best[1] if best else None
+
+
+def _word_run_at(words: list[str], run: list[str]) -> int | None:
+    """Where `run` first appears as consecutive whole words in `words`."""
+    if not run:
+        return None
+    for i in range(len(words) - len(run) + 1):
+        if words[i:i + len(run)] == run:
+            return i
     return None
 
 

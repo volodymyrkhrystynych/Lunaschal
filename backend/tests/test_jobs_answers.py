@@ -212,6 +212,16 @@ def test_a_yes_no_dropdown_takes_the_option_a_saved_answer_names(monkeypatch):
     assert result[0]['answer'] == 'Yes'
 
 
+def test_option_matching_is_by_whole_words():
+    """'now' contains 'no': a character match flipped an authorized answer."""
+    match = answers._matching_option
+    assert match('Yes, I am now authorized to work', ['No', 'Yes']) == 'Yes'
+    assert match('I do not know yet', ['Yes', 'No']) is None
+    assert match('No, I will not need sponsorship. Yes to relocation', ['Yes', 'No']) == 'No'
+    assert match('Ontario', ['Select…', 'Ontario (ON)', 'Quebec']) == 'Ontario (ON)'
+    assert match('Nottingham', ['Yes', 'No']) is None
+
+
 def test_a_sensitive_question_is_never_drafted(monkeypatch):
     """Demographics and legal screening are the candidate's to answer: even
     with the model available, they come back blank and flagged."""
