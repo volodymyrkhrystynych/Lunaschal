@@ -52,10 +52,67 @@ _CATEGORY_SCHEMA = {
 }
 
 
-def _prompt_text(row) -> str:
-    title = row['title'] or ''
-    description = row['description'] or ''
-    return f'Title: {title}\n\n{description}'
+# A screenshot run's event is titled "Screenshots" and has no description of
+# its own; what it was is in the linked entry's words and the shots' captions.
+MAX_LINKED_CAPTIONS = 8
+MAX_LINKED_CHARS = 2000
+
+
+def category_prompt_text(title: str | None, description: str | None,
+                         linked: str | None = None) -> str:
+    text = f'Title: {title or ""}\n\n{description or ""}'
+    if linked:
+        text += f'\n\nFrom the linked journal entry:\n{linked}'
+    return text
+
+
+def linked_entry_context(db, journal_id: str | None, *, words: str | None = None,
+                         description: str | None = None) -> str | None:
+    """The linked entry's words (or `words`, when the caller has them first)
+    and its photos' captions, clipped. None when there is nothing to add.
+
+    Words the event's `description` already holds are left out: a context
+    answer is copied there, and the prompt carries the description anyway.
+    The captions get their share of the budget first, so a long answer
+    cannot crowd out the screenshots it was describing."""
+    if not journal_id:
+        return None
+    if words is None:
+        row = db.execute('SELECT raw_content, content FROM journal_entries WHERE id=?',
+                         (journal_id,)).fetchone()
+        words = (row['raw_content'] or row['content'] or '') if row else ''
+    words = (words or '').strip()
+    if words and words == (description or '').strip():
+        words = ''
+    captions = [
+        r['transcript'].strip() for r in db.execute(
+            "SELECT transcript FROM journal_attachments WHERE entry_id=? AND kind='image'"
+            " AND transcript_status='done' ORDER BY position, created_at, id",
+            (journal_id,),
+        ).fetchall() if (r['transcript'] or '').strip()
+    ][:MAX_LINKED_CAPTIONS]
+    caption_text = '\n'.join(f'Screenshot: {c}' for c in captions)
+    if words:
+        caption_text = caption_text[:MAX_LINKED_CHARS // 2]
+    words = words[:max(0, MAX_LINKED_CHARS - len(caption_text) - 1)].strip()
+    text = '\n'.join(part for part in (words, caption_text) if part)
+    return text[:MAX_LINKED_CHARS] or None
+
+
+def _parse_categories(data) -> list[str]:
+    raw = data.get('categories') if isinstance(data, dict) else None
+    categories: list[str] = []
+    if isinstance(raw, list):
+        for c in raw:
+            if c in EVENT_CATEGORIES and c not in categories:
+                categories.append(c)
+    return categories[:3]
+
+
+def suggest_categories(text: str) -> list[str]:
+    """The classifier's answer for text nobody has saved yet, for a person to
+    confirm. Raises whatever the model call raises (InferencePaused → 503)."""
+    return _parse_categories(chat_json(text, system=_CATEGORY_SYSTEM, schema=_CATEGORY_SCHEMA))
 
 
 def classify_event_categories(event_id: str) -> None:
@@ -68,15 +125,11 @@ def classify_event_categories(event_id: str) -> None:
         if not row or not is_ai_configured():
             return
 
-        text = _prompt_text(row)
-        data = chat_json(text, system=_CATEGORY_SYSTEM, schema=_CATEGORY_SCHEMA)
-        raw = data.get('categories')
-        categories: list[str] = []
-        if isinstance(raw, list):
-            for c in raw:
-                if c in EVENT_CATEGORIES and c not in categories:
-                    categories.append(c)
-        categories = categories[:3]
+        text = category_prompt_text(row['title'], row['description'],
+                                    linked_entry_context(db, row['journal_id'],
+                                                         description=row['description']))
+        categories = _parse_categories(
+            chat_json(text, system=_CATEGORY_SYSTEM, schema=_CATEGORY_SCHEMA))
 
         build_update(
             db, 'calendar_events',

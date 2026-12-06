@@ -11,7 +11,9 @@ vi.mock('../../hooks/api', () => ({
     journal: {
       contextPrompts: vi.fn(),
       resolveContextPrompt: vi.fn(),
+      suggestContextCategories: vi.fn(),
     },
+    calendar: { update: vi.fn() },
   },
 }));
 vi.mock('../../hooks/useClipStage', () => ({ useClipStage: vi.fn() }));
@@ -99,10 +101,135 @@ it('shows original media and saves typed context into that entry', async () => {
     expect(api.journal.resolveContextPrompt).toHaveBeenCalledWith(
       'entry-one',
       'save',
-      'Won with friends'
+      'Won with friends',
+      undefined
     )
   );
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+it('offers no tags for an entry without a screenshot run', async () => {
+  mount();
+  fireEvent.click(await screen.findByText('Add context'));
+  expect(screen.queryByText('Tags for this screenshot run')).toBeNull();
+});
+
+const run: JournalEntry = {
+  ...entry,
+  calendarEvent: { id: 'event-one', categoryTags: [] },
+};
+
+it('suggests tags from the context and saves the confirmed ones', async () => {
+  vi.mocked(api.journal.contextPrompts).mockResolvedValue([run]);
+  vi.mocked(api.journal.suggestContextCategories).mockResolvedValue({
+    categories: ['leisure', 'indoors'],
+  });
+  mount();
+  fireEvent.click(await screen.findByText('Add context'));
+  const box = screen.getByLabelText('What was happening?');
+  fireEvent.change(box, { target: { value: 'Game night' } });
+  fireEvent.blur(box);
+  await waitFor(() =>
+    expect((screen.getByLabelText('Leisure') as HTMLInputElement).checked).toBe(
+      true
+    )
+  );
+  expect(api.journal.suggestContextCategories).toHaveBeenCalledWith(
+    'entry-one',
+    'Game night'
+  );
+  // Untick one the suggestion got wrong.
+  fireEvent.click(screen.getByLabelText('Indoors'));
+  fireEvent.click(screen.getByText('Save context'));
+  await waitFor(() =>
+    expect(api.journal.resolveContextPrompt).toHaveBeenCalledWith(
+      'entry-one',
+      'save',
+      'Game night',
+      ['leisure']
+    )
+  );
+});
+
+it('does not save a suggestion made from words changed since', async () => {
+  vi.mocked(api.journal.contextPrompts).mockResolvedValue([run]);
+  vi.mocked(api.journal.suggestContextCategories).mockResolvedValue({
+    categories: ['leisure'],
+  });
+  mount();
+  fireEvent.click(await screen.findByText('Add context'));
+  const box = screen.getByLabelText('What was happening?');
+  fireEvent.change(box, { target: { value: 'Game night' } });
+  fireEvent.blur(box);
+  await waitFor(() =>
+    expect((screen.getByLabelText('Leisure') as HTMLInputElement).checked).toBe(
+      true
+    )
+  );
+  fireEvent.change(box, { target: { value: 'Sprint planning at work' } });
+  fireEvent.click(screen.getByText('Save context'));
+  await waitFor(() =>
+    expect(api.journal.resolveContextPrompt).toHaveBeenCalledWith(
+      'entry-one',
+      'save',
+      'Sprint planning at work',
+      undefined
+    )
+  );
+});
+
+it('does not ask for a suggestion when the box is left for Save', async () => {
+  vi.mocked(api.journal.contextPrompts).mockResolvedValue([run]);
+  mount();
+  fireEvent.click(await screen.findByText('Add context'));
+  const box = screen.getByLabelText('What was happening?');
+  fireEvent.change(box, { target: { value: 'Game night' } });
+  const save = screen.getByText('Save context');
+  fireEvent.blur(box, { relatedTarget: save });
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(api.journal.resolveContextPrompt).toHaveBeenCalled()
+  );
+  expect(api.journal.suggestContextCategories).not.toHaveBeenCalled();
+});
+
+it('never lets a suggestion override chips ticked by hand', async () => {
+  vi.mocked(api.journal.contextPrompts).mockResolvedValue([run]);
+  vi.mocked(api.journal.suggestContextCategories).mockResolvedValue({
+    categories: ['work'],
+  });
+  mount();
+  fireEvent.click(await screen.findByText('Add context'));
+  fireEvent.click(screen.getByLabelText('Family'));
+  fireEvent.change(screen.getByLabelText('What was happening?'), {
+    target: { value: 'Dinner' },
+  });
+  fireEvent.click(screen.getByText('Suggest'));
+  await waitFor(() =>
+    expect(api.journal.suggestContextCategories).toHaveBeenCalled()
+  );
+  await waitFor(() => expect(screen.getByText('Suggest')).toBeTruthy());
+  expect((screen.getByLabelText('Work') as HTMLInputElement).checked).toBe(
+    false
+  );
+  expect((screen.getByLabelText('Family') as HTMLInputElement).checked).toBe(
+    true
+  );
+});
+
+it('tags a run answered only by recording through the calendar', async () => {
+  vi.mocked(api.journal.contextPrompts).mockResolvedValue([run]);
+  stage.clips = [{ id: 'clip' }] as ClipStage['clips'];
+  mount();
+  fireEvent.click(await screen.findByText('Add context'));
+  fireEvent.click(screen.getByLabelText('Exercise'));
+  fireEvent.click(screen.getByText('Save context'));
+  await waitFor(() =>
+    expect(api.calendar.update).toHaveBeenCalledWith('event-one', {
+      categoryTags: ['exercise'],
+    })
+  );
+  expect(api.journal.resolveContextPrompt).not.toHaveBeenCalled();
 });
 
 it('sends recorded context through the existing clip stage for the original entry', async () => {

@@ -267,3 +267,204 @@ def test_migration_is_idempotent_and_existing_rows_start_pending():
     _ensure_journal_context_prompts(db)
     assert db.execute('SELECT context_prompt_day, context_prompt_status FROM journal_entries').fetchone() == (None, 'pending')
     db.close()
+
+
+# --- the phone's endless Context feed ----------------------------------------
+
+
+def backlog_ids(now=NOW, **kwargs):
+    rows, cursor = context_prompts.backlog(get_db(), now=now, **kwargs)
+    return [r['id'] for r in rows], cursor
+
+
+def test_backlog_lists_everything_waiting_newest_first_in_pages():
+    old = [entry(YESTERDAY - i * 86400) for i in range(7)]
+    settled = entry(SETTLED)
+    entry(NOW - 10)  # today's and not settled yet
+    entry(YESTERDAY + 5, content='Has words')
+    first, cursor = backlog_ids(limit=3)
+    assert first == [settled, old[0], old[1]]
+    second, cursor = backlog_ids(limit=3, before=cursor)
+    assert second == old[2:5]
+    third, cursor = backlog_ids(limit=3, before=cursor)
+    assert third == old[5:]
+    assert cursor is None
+
+
+def test_backlog_breaks_created_at_ties_by_id_and_leaves_the_daily_slots_alone():
+    same = sorted(entry(YESTERDAY - 86400) for _ in range(3))
+    first, cursor = backlog_ids(limit=2)
+    second, _ = backlog_ids(limit=2, before=cursor)
+    assert first + second == same[::-1]
+    assert get_db().execute(
+        'SELECT COUNT(*) FROM journal_entries WHERE context_prompt_day IS NOT NULL').fetchone()[0] == 0
+
+
+def test_backlog_route_pages_with_a_cursor(client, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(context_prompts, 'time', SimpleNamespace(time=lambda: NOW))
+    ids = [entry(YESTERDAY - i * 86400) for i in range(3)]
+    page = client.get('/api/journal/context-prompts/backlog?limit=2').get_json()
+    assert [r['id'] for r in page['items']] == ids[:2]
+    assert page['items'][0]['attachments'][0]['kind'] == 'image'
+    assert page['items'][0]['calendarEvent'] is None
+    rest = client.get(f"/api/journal/context-prompts/backlog?limit=2&before={page['next']}").get_json()
+    assert [r['id'] for r in rest['items']] == ids[2:]
+    assert rest['next'] is None
+    assert client.get('/api/journal/context-prompts/backlog?before=nope').status_code == 400
+
+
+# --- confirming a screenshot run's categories ---------------------------------
+
+
+def linked_event(entry_id, *, description=None, tags=None, classified_at=None, run=True):
+    """An event linked to the entry; `run` makes it the entry's screenshot
+    run's, the only kind a context answer describes."""
+    db = get_db()
+    event_id = str(ULID())
+    db.execute(
+        'INSERT INTO calendar_events (id, title, description, date, time, end_time, journal_id,'
+        ' category_tags, classified_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        (event_id, 'Screenshots' if run else 'Dinner', description, '2026-10-13', '12:00',
+         '12:20', entry_id, tags, classified_at, YESTERDAY),
+    )
+    if run:
+        db.execute(
+            'INSERT INTO journal_screenshot_sessions (entry_id, calendar_event_id, is_open,'
+            ' first_captured_at, last_captured_at, first_local_date, first_local_time,'
+            ' last_local_date, last_local_time, created_at, updated_at)'
+            ' VALUES (?,?,0,?,?,?,?,?,?,?,?)',
+            (entry_id, event_id, YESTERDAY, YESTERDAY, '2026-10-13', '12:00:00',
+             '2026-10-13', '12:20:00', YESTERDAY, YESTERDAY),
+        )
+    db.commit()
+    return event_id
+
+
+def event_row(event_id):
+    return get_db().execute('SELECT * FROM calendar_events WHERE id=?', (event_id,)).fetchone()
+
+
+def test_prompts_carry_their_linked_event_and_its_tags(client):
+    id = entry()
+    linked_event(id, tags='["work"]', classified_at=YESTERDAY)
+    prompt = client.post('/api/journal/context-prompts/prepare', json={}).get_json()[0]
+    assert prompt['calendarEvent']['categoryTags'] == ['work']
+
+
+def test_save_with_confirmed_categories_tags_the_event(client, queued_jobs):
+    id = entry()
+    event_id = linked_event(id)
+    response = client.post(f'/api/journal/{id}/context-prompt', json={
+        'action': 'save', 'content': 'Sprint planning', 'categories': ['work', 'indoors', 'work']})
+    assert response.status_code == 200
+    row = event_row(event_id)
+    assert row['category_tags'] == '["work", "indoors"]'
+    assert row['classified_at'] is not None
+    assert row['description'] == 'Sprint planning'
+    assert not [j for j in queued_jobs if j['kind'] == 'calendar.classify']
+
+
+def test_save_without_categories_queues_the_classifier(client, queued_jobs):
+    id = entry()
+    event_id = linked_event(id, description='Kept')
+    assert client.post(f'/api/journal/{id}/context-prompt',
+                       json={'action': 'save', 'content': 'Gaming with friends'}).status_code == 200
+    assert [j for j in queued_jobs if j['kind'] == 'calendar.classify'] == [
+        {'kind': 'calendar.classify', 'target_id': event_id, 'payload': {}}]
+    assert event_row(event_id)['description'] == 'Kept'
+
+
+def test_an_ordinary_event_linked_to_the_entry_is_not_the_runs(client, queued_jobs):
+    id = entry()
+    event_id = linked_event(id, tags='["family"]', classified_at=YESTERDAY, run=False)
+    prompt = client.post('/api/journal/context-prompts/prepare', json={}).get_json()[0]
+    assert prompt['calendarEvent'] is None
+    assert client.post(f'/api/journal/{id}/context-prompt',
+                       json={'action': 'save', 'content': 'Dinner out'}).status_code == 200
+    row = event_row(event_id)
+    assert (row['category_tags'], row['classified_at'], row['description']) == (
+        '["family"]', YESTERDAY, None)
+    assert not [j for j in queued_jobs if j['kind'] == 'calendar.classify']
+
+
+def test_save_rejects_categories_outside_the_vocabulary(client, queued_jobs):
+    id = entry()
+    linked_event(id)
+    response = client.post(f'/api/journal/{id}/context-prompt',
+                           json={'action': 'save', 'content': 'x', 'categories': ['nap']})
+    assert response.status_code == 400
+    assert get_db().execute('SELECT context_prompt_status FROM journal_entries WHERE id=?',
+                            (id,)).fetchone()[0] == 'pending'
+
+
+def test_a_spoken_answer_reopens_an_unjudged_event(client, monkeypatch, tmp_path, queued_jobs):
+    from backend.routes import journal
+    monkeypatch.setenv('JOURNAL_ROOT', str(tmp_path / 'media'))
+    monkeypatch.setattr(journal, '_do_attachment_audio', lambda _: 'Raiding with the guild.')
+    monkeypatch.setattr(journal, '_polish_bg', lambda *a, **k: None)
+    monkeypatch.setattr(journal, '_generate_metadata_bg', lambda *a, **k: None)
+    id = entry()
+    event_id = linked_event(id)
+    response = client.post('/api/journal/recordings', data={
+        'id': id, 'attachmentId': str(ULID()), 'transcribe': 'true',
+        'file': (io.BytesIO(b'\x00' * 2048), 'context.webm', 'audio/webm'),
+    })
+    attachment = response.get_json()['attachment']
+    path = get_db().execute('SELECT path FROM journal_attachments WHERE id=?', (attachment['id'],)).fetchone()[0]
+    journal._transcribe_attachment_bg(attachment['id'], id, 'audio', path, 'Context', into_entry=True, now=True)
+    assert any(j['kind'] == 'calendar.classify' and j['target_id'] == event_id for j in queued_jobs)
+
+
+def test_suggest_reads_the_draft_and_the_captions(client, monkeypatch):
+    from backend.ai import calendar as calendar_ai
+    from backend.ai import provider
+    id = entry(transcript='A boss fight in a video game', status='done')
+    seen = []
+    monkeypatch.setattr(provider, 'is_ai_configured', lambda: True)
+    monkeypatch.setattr(calendar_ai, 'chat_json',
+                        lambda text, system=None, schema=None: seen.append(text) or {'categories': ['leisure', 'bogus']})
+    response = client.post(f'/api/journal/{id}/context-prompt/suggest-categories',
+                           json={'content': 'Evening with friends'})
+    assert response.get_json() == {'categories': ['leisure']}
+    assert 'Evening with friends' in seen[0] and 'A boss fight in a video game' in seen[0]
+    assert client.post('/api/journal/nope/context-prompt/suggest-categories', json={}).status_code == 404
+
+
+def test_suggest_answers_503_while_inference_is_paused(client, monkeypatch):
+    from backend.ai import calendar as calendar_ai
+    from backend.ai import provider
+    from backend.ai.service import InferencePaused
+    monkeypatch.setattr(provider, 'is_ai_configured', lambda: True)
+
+    def paused(*a, **k):
+        raise InferencePaused()
+    monkeypatch.setattr(calendar_ai, 'chat_json', paused)
+    response = client.post(f'/api/journal/{entry()}/context-prompt/suggest-categories',
+                           json={'content': 'Anything'})
+    assert response.status_code == 503
+
+
+def test_suggest_answers_502_when_the_model_fails(client, monkeypatch):
+    from backend.ai import calendar as calendar_ai
+    from backend.ai import provider
+    monkeypatch.setattr(provider, 'is_ai_configured', lambda: True)
+
+    def down(*a, **k):
+        raise ConnectionError('llama-server is down')
+    monkeypatch.setattr(calendar_ai, 'chat_json', down)
+    response = client.post(f'/api/journal/{entry()}/context-prompt/suggest-categories',
+                           json={'content': 'Anything'})
+    assert response.status_code == 502
+
+
+def test_linked_context_skips_words_the_description_holds_and_keeps_the_captions():
+    from backend.ai import calendar as calendar_ai
+    id = entry(transcript='A boss fight', status='done')
+    db = get_db()
+    assert calendar_ai.linked_entry_context(db, id, words='Raid night', description='Raid night') \
+        == 'Screenshot: A boss fight'
+    long = 'x' * (calendar_ai.MAX_LINKED_CHARS * 2)
+    text = calendar_ai.linked_entry_context(db, id, words=long)
+    assert text.endswith('Screenshot: A boss fight')
+    assert len(text) <= calendar_ai.MAX_LINKED_CHARS

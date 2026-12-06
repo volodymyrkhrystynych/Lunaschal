@@ -1,10 +1,15 @@
-import { useState } from 'react';
+import { useRef, useState, type FocusEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type JournalEntry } from '../../hooks/api';
 import { useClipStage } from '../../hooks/useClipStage';
 import { ClipRecorder } from '../ClipRecorder';
 import { Modal } from '../Modal';
 import { ImageLightbox, useLightbox } from '../ImageLightbox';
+import { CategoryTagPicker } from '../Calendar/EventFormFields';
+import {
+  isEventCategory,
+  type EventCategory,
+} from '../../lib/calendarCategories';
 
 const queryKey = ['journal', 'contextPrompts'];
 const buttonClass =
@@ -22,15 +27,56 @@ function ContextModal({
   onDone: (uploads: Promise<void>) => void;
 }) {
   const [text, setText] = useState('');
+  const event = entry.calendarEvent ?? null;
+  const [categories, setCategories] = useState<EventCategory[]>(() =>
+    (event?.categoryTags ?? []).filter(isEventCategory)
+  );
+  // Once the person has ticked a chip, a suggestion never overrides it.
+  const [touched, setTouched] = useState(false);
+  const [suggestedFor, setSuggestedFor] = useState<string | null>(null);
   const clips = useClipStage({ kind: 'journal', entryId: entry.id });
   const lightbox = useLightbox();
   const qc = useQueryClient();
   const recording = clips.recording || clips.busy;
+  const suggest = useMutation({
+    mutationFn: (content: string) =>
+      api.journal.suggestContextCategories(entry.id, content),
+    onSuccess: ({ categories: next }, content) => {
+      setSuggestedFor(content);
+      if (!touched) setCategories(next.filter(isEventCategory));
+    },
+  });
+  // A suggestion made from words since changed says nothing about the new
+  // ones: saving it would mark the run decided and the classifier would never
+  // read what was actually written.
+  const staleSuggestion =
+    !touched && suggestedFor !== null && suggestedFor !== text.trim();
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const suggestFromText = (e: FocusEvent) => {
+    // Leaving the box for Save is not a pause to suggest: the answer would
+    // arrive after the modal closed, and it is a P1 call that preempts.
+    if (e.relatedTarget === saveButton.current) return;
+    const content = text.trim();
+    if (!event || touched || !content || content === suggestedFor) return;
+    if (suggest.isPending) return;
+    suggest.mutate(content);
+  };
   const save = useMutation({
     mutationFn: async () => {
       // Save text before uploading clips so a fast transcript cannot race it.
+      // Unticked chips send nothing, which leaves the run to the classifier.
+      // So does a suggestion made from words that have changed since.
+      const confirmed =
+        event && categories.length && !staleSuggestion ? categories : undefined;
       if (text.trim())
-        await api.journal.resolveContextPrompt(entry.id, 'save', text.trim());
+        await api.journal.resolveContextPrompt(
+          entry.id,
+          'save',
+          text.trim(),
+          confirmed
+        );
+      else if (event && confirmed)
+        await api.calendar.update(event.id, { categoryTags: confirmed });
     },
     onSuccess: () => {
       const uploads = clips.commit();
@@ -111,12 +157,44 @@ function ContextModal({
           autoFocus
           value={text}
           onChange={e => setText(e.target.value)}
+          onBlur={suggestFromText}
           rows={4}
           className="mt-2 w-full bg-[var(--color-bg)] border border-white/20 rounded p-2"
           placeholder="Add context to this journal entry…"
         />
       </label>
       <ClipRecorder stage={clips} />
+      {event && (
+        <div className="space-y-1" aria-label="Event categories">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm">Tags for this screenshot run</span>
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={!text.trim() || suggest.isPending}
+              onClick={() => suggest.mutate(text.trim())}
+            >
+              {suggest.isPending ? 'Suggesting…' : 'Suggest'}
+            </button>
+          </div>
+          <CategoryTagPicker
+            value={categories}
+            onChange={next => {
+              setTouched(true);
+              setCategories(next.slice(0, 3));
+            }}
+          />
+          <p className="text-xs text-[var(--color-text-muted)]">
+            {suggest.isError
+              ? 'Could not suggest tags right now. Tick them yourself, or save and they are worked out later.'
+              : staleSuggestion
+                ? 'Suggested from what you wrote before. Suggest again, or save and they are worked out from the new words.'
+                : suggestedFor && !touched
+                  ? 'Suggested from what you wrote. Untick anything that is wrong.'
+                  : 'Leave them unticked and they are worked out from what you add.'}
+          </p>
+        </div>
+      )}
       <p className="text-xs text-[var(--color-text-muted)]">
         Recordings are attached and transcribed into this entry. Its original
         date stays the same.
@@ -128,6 +206,7 @@ function ContextModal({
       )}
       <div className="flex justify-end">
         <button
+          ref={saveButton}
           className={`${buttonClass} bg-[var(--color-primary)]/20 text-[var(--color-primary)]`}
           disabled={
             save.isPending ||

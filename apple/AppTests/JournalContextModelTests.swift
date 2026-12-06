@@ -75,4 +75,96 @@ final class JournalContextModelTests: XCTestCase {
         await server.release(0); await older.value
         XCTAssertEqual(model.prompts.map(\.id), [second.id])
     }
+
+    /// The Context feed's server: pages of two, by id cursor, and a record of
+    /// what each save sent.
+    private actor Feed: JournalContextTransport {
+        var prompts: [JournalContextPrompt]
+        var resolutions: [String: JournalContextResolution] = [:]
+        var pagesServed = 0
+        init(_ prompts: [JournalContextPrompt]) { self.prompts = prompts }
+
+        func journalContextPrompts() -> [JournalContextPrompt] { prompts }
+        func resolveJournalContext(_ id: String, resolution: JournalContextResolution) {
+            resolutions[id] = resolution
+            prompts.removeAll { $0.id == id }
+        }
+        func journalContextBacklog(before: String?) -> JournalContextBacklogPage {
+            pagesServed += 1
+            let rest = before.map { cursor in Array(prompts.drop { $0.id != cursor }.dropFirst()) } ?? prompts
+            let page = Array(rest.prefix(2))
+            return JournalContextBacklogPage(items: page, next: rest.count > 2 ? page.last?.id : nil)
+        }
+        func suggestJournalContextCategories(_ id: String, content: String) -> [String] { ["work"] }
+    }
+
+    private func run(_ id: String) throws -> JournalContextPrompt {
+        try JSONDecoder().decode(JournalContextPrompt.self, from: Data(
+            "{\"id\":\"\(id)\",\"attachments\":[],\"calendarEvent\":{\"id\":\"E\(id)\",\"categoryTags\":[]}}".utf8))
+    }
+
+    func testTheFeedPagesToTheEndAndAnsweredCardsStayGone() async throws {
+        let all = try ["01A", "01B", "01C", "01D", "01E"].map(prompt)
+        let server = Feed(all)
+        let model = JournalContextModel(capture: try CaptureModel(store: CaptureStore(root: root)), transport: server)
+        await model.reloadFeed()
+        XCTAssertEqual(model.feed.items.map(\.id), ["01A", "01B"])
+        let dismissed = await model.dismiss(all[0])
+        XCTAssertNil(dismissed)
+        await model.loadMore()
+        await model.loadMore()
+        XCTAssertEqual(model.feed.items.map(\.id), ["01B", "01C", "01D", "01E"])
+        XCTAssertFalse(model.feed.hasMore)
+        await model.loadMore()
+        let served = await server.pagesServed
+        XCTAssertEqual(served, 3, "nothing more is asked for at the end")
+        await model.reloadFeed()
+        XCTAssertEqual(model.feed.items.map(\.id), ["01B", "01C"])
+    }
+
+    /// Pages by number; the first ones may hold nothing the feed can show.
+    private actor Pages: JournalContextTransport {
+        let pages: [[JournalContextPrompt]]
+        var served = 0
+        init(_ pages: [[JournalContextPrompt]]) { self.pages = pages }
+
+        func journalContextPrompts() -> [JournalContextPrompt] { [] }
+        func resolveJournalContext(_ id: String, resolution: JournalContextResolution) {}
+        func journalContextBacklog(before: String?) -> JournalContextBacklogPage {
+            let at = before.flatMap(Int.init) ?? 0
+            served += 1
+            return JournalContextBacklogPage(items: pages[at], next: at + 1 < pages.count ? String(at + 1) : nil)
+        }
+    }
+
+    func testAPageThatShowsNothingFetchesTheNextOne() async throws {
+        let c = try prompt("01C")
+        let server = Pages([[], [], [c]])
+        let model = JournalContextModel(capture: try CaptureModel(store: CaptureStore(root: root)), transport: server)
+        await model.reloadFeed()
+        XCTAssertEqual(model.feed.items.map(\.id), ["01C"], "an empty first page is not 'Nothing waiting'")
+        XCTAssertFalse(model.feed.hasMore)
+        let served = await server.served
+        XCTAssertEqual(served, 3)
+    }
+
+    func testSavingAScreenshotRunSendsTheConfirmedTags() async throws {
+        let screenshots = try run(ULID.make()), plain = try prompt(ULID.make())
+        let server = Feed([screenshots, plain])
+        let model = JournalContextModel(capture: try CaptureModel(store: CaptureStore(root: root)), transport: server)
+        await model.reloadFeed()
+        let suggested = await model.suggestCategories(screenshots, text: "Standup")
+        XCTAssertEqual(suggested, ["work"])
+        let savedRun = await model.save(screenshots, text: " Standup ", categories: ["work", "indoors"])
+        XCTAssertNil(savedRun)
+        // Tags belong to a screenshot run only; another entry never sends them.
+        let savedPlain = await model.save(plain, text: "Lunch", categories: ["family"])
+        XCTAssertNil(savedPlain)
+        let sent = await server.resolutions
+        XCTAssertEqual(sent[screenshots.id]?.content, "Standup")
+        XCTAssertEqual(sent[screenshots.id]?.categories, ["work", "indoors"])
+        XCTAssertNotNil(sent[plain.id])
+        XCTAssertNil(sent[plain.id]?.categories)
+        XCTAssertTrue(model.feed.isEmpty)
+    }
 }
