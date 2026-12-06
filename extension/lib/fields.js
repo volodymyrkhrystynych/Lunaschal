@@ -272,11 +272,16 @@ export function isInViewport(el, viewport) {
   const rect = el.getBoundingClientRect?.();
   if (!rect) return false;
   if (rect.width === 0 && rect.height === 0) return false;
+  // The visual viewport can sit below and right of the layout viewport's
+  // origin: the iPhone keyboard pushes it down, zooming moves it. Rects are
+  // in layout coordinates, so the visible band starts at its offset.
+  const top = viewport.top || 0;
+  const left = viewport.left || 0;
   return (
-    rect.bottom > 0 &&
-    rect.right > 0 &&
-    rect.top < viewport.height &&
-    rect.left < viewport.width
+    rect.bottom > top &&
+    rect.right > left &&
+    rect.top < top + viewport.height &&
+    rect.left < left + viewport.width
   );
 }
 

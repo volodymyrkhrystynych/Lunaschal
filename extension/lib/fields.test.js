@@ -308,7 +308,6 @@ describe('humanizeName', () => {
   });
 });
 
-
 describe('what a fill needs to know about a field', () => {
   it('reads the autocomplete hint, ignoring on and off', () => {
     mount(`
@@ -354,7 +353,14 @@ describe('what a fill needs to know about a field', () => {
     mount('<input id="f">');
     const el = q('#f');
     const at = (top, height = 30) => {
-      el.getBoundingClientRect = () => ({ top, bottom: top + height, left: 0, right: 200, width: 200, height });
+      el.getBoundingClientRect = () => ({
+        top,
+        bottom: top + height,
+        left: 0,
+        right: 200,
+        width: 200,
+        height,
+      });
     };
     const view = { width: 390, height: 844 };
     at(100);
@@ -365,5 +371,30 @@ describe('what a fill needs to know about a field', () => {
     expect(isInViewport(el, view)).toBe(false);
     at(830);
     expect(isInViewport(el, view)).toBe(true);
+  });
+
+  it('measures from the visible area when the keyboard has pushed it down', () => {
+    mount('<input id="f">');
+    const el = q('#f');
+    const at = top => {
+      el.getBoundingClientRect = () => ({
+        top,
+        bottom: top + 30,
+        left: 0,
+        right: 200,
+        width: 200,
+        height: 30,
+      });
+    };
+    // iPhone with the keyboard up: the visible band is 300–750 of the page.
+    const view = { width: 390, height: 450, top: 300, left: 0 };
+    at(100);
+    expect(isInViewport(el, view)).toBe(false);
+    at(500);
+    expect(isInViewport(el, view)).toBe(true);
+    at(740);
+    expect(isInViewport(el, view)).toBe(true);
+    at(760);
+    expect(isInViewport(el, view)).toBe(false);
   });
 });

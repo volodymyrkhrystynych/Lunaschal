@@ -687,9 +687,12 @@ first two matter more than the model's prompt, because "Fill visible" sends
   this location?" contains `location`; `_YES_NO_QUESTION` keeps it from getting
   your city. The rule covers `_CONTACT_SLUGS` only — the screening answers
   (work authorization, relocation…) exist _for_ yes/no questions.
-  `_NOT_A_PROFILE_FIELD` catches the rest of the false matches a probe of real
-  labels found ("How did you hear… (Company website)", "Start date of your most
-  recent role"), and salary needs "expectation/range/desired", not a bare word.
+  A short lead-in ("If hired, are you…", "Q3. Do you…") still makes it a
+  question. `_NOT_A_PROFILE_FIELD` catches the rest of the false matches a
+  probe of real labels found ("How did you hear… (Company website)", "salary
+  history", "current salary"); a role already held blocks only the start date
+  ("Start date of your most recent role"), not "Notice period at your current
+  job". "Salary" alone is still the salary field.
 - **A pattern that doesn't apply passes to the next one** (`_candidate_slugs`).
   "Are you legally authorized to work in this country?" names a country but is
   the work-authorization question; returning nothing at the first match made
@@ -705,10 +708,16 @@ first two matter more than the model's prompt, because "Fill visible" sends
   `unanswered` with `sensitive: true` so the client can say why. Three more
   rules keep those answers yours: a sensitive question **never gets a contact
   fact** ("Country of citizenship" is not where you live); a saved answer is
-  reused only if its question is **about the same subject** (a criminal-record
-  answer never fills a disability question, though the two share most of their
-  words); and a multi-part EEO answer ("Gender: …; Disability: …") gives the
-  **part the question asks about**, or nothing to a dropdown.
+  reused only if its question is **about the same subject**, both ways (a
+  criminal-record answer never fills a disability question, and a disability
+  answer never fills "Do you have a driver's license?", though each pair shares
+  most of its words); and an EEO answer written as parts ("Gender: …;
+  Disability: …", even just one) gives the **part the question asks about**, or
+  nothing.
+- **`LABEL_TABLE` in `test_jobs_answers.py` is the contract.** Every label a
+  review found filling something false is there, beside the ordinary fields
+  those fixes must not break. Add a row for any new case rather than a
+  one-off test, so a pattern change is checked against all of them.
 - **Only a person's words are reused.** `recorded_answer_bank` reads
   `application_answers` rows whose source is `profile`, `bank`, `edited` or
   `typed`; an untouched `generated` draft would otherwise come back next time as
@@ -716,7 +725,10 @@ first two matter more than the model's prompt, because "Fill visible" sends
   (`lib/fill.js`'s `sourceToRecord`): a dropdown is compared by its option's
   text, never its value (often a code), and a field Lunaschal never filled is
   recorded only if it changed after the fill first saw it — what an ATS
-  parsed from the resume or preselected is not the candidate's words.
+  parsed from the resume or preselected is not the candidate's words. A
+  dropdown back on its placeholder is empty, and Undo forgets the fill it took
+  back (and records it as unanswered), so the restored value is never called
+  an edit.
 
 The address the address fields need is five `job_profile` columns
 (`street_address`, `city`, `region`, `postal_code`, `country`); `location` stays

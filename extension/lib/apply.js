@@ -18,18 +18,30 @@ import { downloadFilename } from './filename.js';
 
 const tabKey = tabId => `tab:${tabId}`;
 
+// Job boards that host many employers, each under its own first path segment
+// for the whole application (`boards.greenhouse.io/acme/jobs/1/…`). Anywhere
+// else the host is the company: a careers site, a Workday tenant, or a board
+// like SmartRecruiters whose apply step leaves the company's path.
+const SHARED_BOARDS = new Set([
+  'boards.greenhouse.io',
+  'job-boards.greenhouse.io',
+  'jobs.lever.co',
+  'jobs.ashbyhq.com',
+  'apply.workable.com',
+]);
+
 /**
  * The part of a URL one company's application stays inside: the host, plus
- * the first path segment where the host is shared by many employers
- * (`boards.greenhouse.io/acme`, `jobs.lever.co/acme`). A multi-page Workday
- * form keeps its scope from page to page; moving to another company's posting
- * does not.
+ * the company's path segment on a shared board. Moving to another company's
+ * posting leaves it; the next page of the same application does not.
  */
 export function applicationScope(url) {
   try {
     const { host, pathname } = new URL(url);
+    const h = host.toLowerCase();
+    if (!SHARED_BOARDS.has(h)) return h;
     const first = pathname.split('/').filter(Boolean)[0] || '';
-    return `${host.toLowerCase()}/${first.toLowerCase()}`;
+    return `${h}/${first.toLowerCase()}`;
   } catch {
     return null;
   }

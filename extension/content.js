@@ -289,6 +289,31 @@
     });
   }
 
+  /**
+   * Answers for a batch of fields, one per field and in order. Only the empty
+   * ones are asked about: a fill never overwrites a field that holds
+   * something, so drafting an answer for one would spend a model call (on
+   * the lane someone is waiting on) only to throw it away.
+   */
+  async function answersFor(batch) {
+    const asked = batch.filter(f => !f.filled);
+    const response = asked.length
+      ? await send('answerQuestions', {
+          questions: asked.map(f => ({
+            label: f.label,
+            type: f.type,
+            options: f.options,
+            autocomplete: f.autocomplete,
+          })),
+        })
+      : { answers: [] };
+    const got = response.answers || [];
+    let next = 0;
+    return batch.map(f =>
+      f.filled ? { label: f.label, answer: '', source: 'kept' } : got[next++]
+    );
+  }
+
   async function fillForm() {
     render({ title: 'Reading the form…' });
     const { collectFields } = await fields();
@@ -313,15 +338,7 @@
     try {
       for (let start = 0; start < found.length; start += CHUNK) {
         const batch = found.slice(start, start + CHUNK);
-        const response = await send('answerQuestions', {
-          questions: batch.map(f => ({
-            label: f.label,
-            type: f.type,
-            options: f.options,
-            autocomplete: f.autocomplete,
-          })),
-        });
-        answers.push(...response.answers);
+        answers.push(...(await answersFor(batch)));
         if (found.length > CHUNK) {
           render({ title: `Answering… ${answers.length} of ${found.length}` });
         }
@@ -368,21 +385,13 @@
 
       for (let start = 0; start < revealed.length; start += CHUNK) {
         const batch = revealed.slice(start, start + CHUNK);
-        let response;
+        let nextAnswers;
         try {
-          response = await send('answerQuestions', {
-            questions: batch.map(field => ({
-              label: field.label,
-              type: field.type,
-              options: field.options,
-              autocomplete: field.autocomplete,
-            })),
-          });
+          nextAnswers = await answersFor(batch);
         } catch (error) {
           render({ title: 'Lunaschal', error: error.message });
           return;
         }
-        const nextAnswers = response.answers || [];
         for (const step of planFill(batch, nextAnswers).plan) {
           const field = batch[step.index];
           const before = snapshot(field.element);
@@ -478,8 +487,13 @@
       // The option's text, which is what an answer names; its value is
       // often a code ("ON") or an id, and comparing against that would make
       // every untouched fill look like a hand edit.
+      // A select back on its placeholder ("Select…", an empty value) is
+      // unanswered, by the same rule as lib/fields.js's hasValue.
       const option = el.options?.[el.selectedIndex];
-      return option ? option.text.trim() : null;
+      if (!option || !option.value) return '';
+      if (/^\s*(select|choose|please|--|—)/i.test(option.textContent || ''))
+        return '';
+      return option.text.trim();
     }
     return el.value ?? null;
   }
@@ -490,7 +504,11 @@
   const filledBy = new WeakMap();
   const firstSeen = new WeakMap();
   function noteFilled(field, source) {
-    filledBy.set(field.element, { answer: currentValue(field) ?? '', source });
+    filledBy.set(field.element, {
+      label: field.label,
+      answer: currentValue(field) ?? '',
+      source,
+    });
   }
   function noteSeen(fields) {
     for (const f of fields) {
@@ -548,7 +566,7 @@
         return;
       }
       if (fillOne({ element: el, label }, answer.answer)) {
-        noteFilled({ element: el }, answer.source);
+        noteFilled({ element: el, label }, answer.source);
       }
       render({
         title: 'Filled',
@@ -917,7 +935,7 @@
       // Asked for this field by name, so it may replace what is there.
       if (fillOne({ element: el, label }, answer.answer)) {
         undoStack.push([before]);
-        noteFilled({ element: el }, answer.source);
+        noteFilled({ element: el, label }, answer.source);
       }
       await showBar();
       render({
@@ -959,6 +977,18 @@
     const batch = undoStack.pop();
     if (!batch) return;
     batch.slice().reverse().forEach(restore);
+    // What Lunaschal filled is no longer in the form: forget it, so a later
+    // save does not call the restored value the candidate's edit, and say so
+    // to the server, which recorded the fill as it went in.
+    const undone = [];
+    for (const saved of batch) {
+      const entry = filledBy.get(saved.el);
+      if (!entry) continue;
+      filledBy.delete(saved.el);
+      if (entry.label)
+        undone.push({ label: entry.label, answer: '', source: 'unanswered' });
+    }
+    recordFilled(undone).catch(() => {});
     if (bar) bar.el.querySelector('.undo').hidden = undoStack.length === 0;
     render({
       title: `Undid ${batch.length} field${batch.length === 1 ? '' : 's'}`,

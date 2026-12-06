@@ -226,3 +226,26 @@ describe('which application a tab is', () => {
     ).toBeNull();
   });
 });
+
+describe('applicationScope', () => {
+  it('is the company path on a shared board and the host anywhere else', async () => {
+    const { applicationScope } = await import('./apply.js');
+    expect(applicationScope('https://boards.greenhouse.io/Acme/jobs/1')).toBe(
+      'boards.greenhouse.io/acme'
+    );
+    expect(applicationScope('https://jobs.lever.co/acme/123/apply')).toBe(
+      'jobs.lever.co/acme'
+    );
+    // SmartRecruiters' apply step leaves the company's path; a careers site
+    // moves from /jobs to /apply. Both are still the same application.
+    expect(applicationScope('https://jobs.smartrecruiters.com/Acme/123')).toBe(
+      applicationScope(
+        'https://jobs.smartrecruiters.com/oneclick-ui/company/Acme/123'
+      )
+    );
+    expect(applicationScope('https://careers.acme.com/jobs/1')).toBe(
+      applicationScope('https://careers.acme.com/apply/1')
+    );
+    expect(applicationScope('not a url')).toBeNull();
+  });
+});

@@ -78,10 +78,9 @@ _PROFILE_PATTERNS: list[tuple[str, str]] = [
     (r'\bcountry\b', 'country'),
     (r'\bcity\b', 'city'),
     (r'\b(location|where are you based|current location)\b', 'location'),
-    # Not a bare 'salary': "Do you have a salary history you can share?" is
-    # asking something else entirely.
-    (r'\b((salary|compensation|pay) (expectation|expectations|requirement|requirements|range)'
-     r'|expected (salary|pay|compensation)|desired (salary|pay|compensation))\b',
+    # As broad as a field name; the questions that only mention pay
+    # ("salary history", "current salary") are excluded by _NOT_A_PROFILE_FIELD.
+    (r'\b(salary|compensation|pay expectations?|expected pay|desired pay)\b',
      'salary_expectation'),
     (r'\b(notice period|how soon can you start)\b', 'notice_period'),
     (r'\b(availability date|available to start|start date)\b',
@@ -117,8 +116,12 @@ _CONTACT_SLUGS = {
     'email', 'phone', 'full_name', 'first_name', 'last_name', 'street_address',
     'postal_code', 'region', 'country', 'city', 'location', 'linkedin', 'github', 'website',
 }
+# A few lead-ins forms put before the question: "If hired, are you…",
+# "Q3. Do you…". Kept to known phrases: "What city do you live in?" must stay
+# a question about a city.
 _YES_NO_QUESTION = re.compile(
-    r'^(are|do|does|did|have|has|had|will|would|can|could|is|were|was|should)\s+(you|your)\b'
+    r'^(?:(?:q|question)?\s*\d+\s+|q\s+|if (?:hired|selected|successful|offered(?: (?:the|this|a) (?:role|position|job))?)\s+)?'
+    r'(are|do|does|did|have|has|had|will|would|can|could|is|were|was|should)\s+(you|your)\b'
 )
 
 # Labels that merely mention a profile word. "How did you hear about us?
@@ -126,7 +129,14 @@ _YES_NO_QUESTION = re.compile(
 # recent role" is not asking when you can start.
 _NOT_A_PROFILE_FIELD = re.compile(
     r'\bhow did you (hear|find|learn)\b|\breferr(ed|al)\b'
-    r'|\b(previous|prior|former|most recent|current|last)\s+(role|job|position|employer|employment)\b'
+    r'|\bsalary history\b|\b(current|previous|prior|last) (salary|compensation|pay)\b'
+)
+
+# A role already held. Only the start date is fooled by it ("Start date of your
+# most recent role" is not when you can start); "Notice period at your current
+# job" is still the notice period.
+_PAST_ROLE = re.compile(
+    r'\b(previous|prior|former|most recent|current|last)\s+(role|job|position|employer|employment)\b'
 )
 
 # Questions whose answer is the candidate's to give and no one else's:
@@ -212,6 +222,8 @@ def _candidate_slugs(label: str, autocomplete: str):
     for pattern, slug in _PROFILE_PATTERNS:
         if slug == from_hint or not re.search(pattern, label):
             continue
+        if slug == 'availability_date' and _PAST_ROLE.search(label):
+            continue
         if slug in _CONTACT_SLUGS and yes_no:
             continue
         yield slug
@@ -251,11 +263,14 @@ def _eeo_part(value: str, label: str, kind: str) -> str | None:
 
     "Gender: Male; Veteran: No; Disability: Yes" answers three questions; a
     disability question gets "Yes", not whichever Yes or No comes first. A
-    question about something the answer doesn't cover gets nothing, except a
-    free-text field, which can take the whole statement.
+    question about something the answer doesn't cover gets nothing, even when
+    the answer has only one part ("Disability: Yes" says nothing about being a
+    veteran), except a general free-text field, which can take the statement.
     """
     parts = [p.split(':', 1) for p in re.split(r'[;\n]+', value) if ':' in p]
-    if len(parts) < 2:
+    if not parts:
+        # A statement rather than a list ("Prefer not to answer.") answers
+        # every question the same way.
         return value
     wanted = _sensitive_terms(label)
     for key, answer in parts:
@@ -365,8 +380,8 @@ BANK_MATCH_THRESHOLD = 0.7
 def bank_answer(question: str, bank: list[dict]) -> str | None:
     """The saved answer whose question means the same thing, or None.
 
-    For a sensitive question, the saved question must also be about the same
-    subject: "Do you have a disability?" and "Do you have a criminal record?"
+    The two questions must also be about the same sensitive subject, or both
+    about none: "Do you have a disability?" and "Do you have a criminal record?"
     share most of their words, and a near miss there is a false statement.
     """
     subjects = _sensitive_terms(question)
@@ -374,7 +389,9 @@ def bank_answer(question: str, bank: list[dict]) -> str | None:
     for entry in bank:
         if not entry.get('answer'):
             continue
-        if subjects and _sensitive_terms(entry.get('question', '')) != subjects:
+        # Both ways: a disability answer must not fill "Do you have a driver's
+        # license?" either, though the two share most of their words.
+        if _sensitive_terms(entry.get('question', '')) != subjects:
             continue
         score = _similarity(question, entry.get('question', ''))
         if score > best_score:

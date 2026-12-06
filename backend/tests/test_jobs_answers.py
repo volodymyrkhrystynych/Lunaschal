@@ -1,4 +1,6 @@
 """The Answer Kit: resolution order, per-question schema bounds, rendering."""
+import pytest
+
 from backend.jobs import answers, render
 
 LOADED = {
@@ -508,3 +510,101 @@ def test_a_multi_part_eeo_answer_gives_the_part_asked_about():
 def test_autocomplete_url_takes_the_link_the_label_names():
     assert answers.profile_answer('LinkedIn profile', PERSON, autocomplete='url') == 'https://linkedin.com/in/ada'
     assert answers.profile_answer('Website', PERSON, autocomplete='url') == 'https://ada.dev'
+
+
+# ---- the label table: what each real form label gets from one profile
+#
+# Three reviews each found new labels that filled something false in the
+# candidate's name. Every one of them is here, beside the ordinary fields
+# those fixes must not break, so a change to the patterns is checked against
+# all of them at once. None means "leave the field to the candidate".
+
+TABLE_PROFILE = {
+    'full_name': 'Ada Lovelace', 'email': 'ada@example.com', 'phone': '+1 416 555 0100',
+    'location': 'Toronto, ON', 'street_address': '1 Main St', 'city': 'Toronto',
+    'region': 'Ontario', 'postal_code': 'M5V 0A1', 'country': 'Canada',
+    'work_authorization': 'Canadian citizen; authorized to work in Canada.',
+    'salary_expectation': '$150k', 'notice_period': 'Two weeks', 'availability_date': 'January 5',
+    'relocation_willingness': 'Yes, for Toronto.', 'security_clearance': 'Reliability',
+    'eeo_answers': 'Gender: Female; Veteran: No; Disability: No',
+    'links': [{'label': 'LinkedIn', 'url': 'https://linkedin.com/in/ada'},
+              {'label': 'GitHub', 'url': 'https://github.com/ada'},
+              {'label': 'Website', 'url': 'https://ada.dev'}],
+}
+AUTH = TABLE_PROFILE['work_authorization']
+
+LABEL_TABLE = [
+    # contact block
+    ('Full name', {}, 'Ada Lovelace'),
+    ('First name', {}, 'Ada'),
+    ('Last name', {}, 'Lovelace'),
+    ('Email address', {}, 'ada@example.com'),
+    ('Phone', {}, '+1 416 555 0100'),
+    ('Street address', {}, '1 Main St'),
+    ('City', {}, 'Toronto'),
+    ('What city do you live in?', {}, 'Toronto'),
+    ('State', {}, 'Ontario'),
+    ('State/Province', {}, 'Ontario'),
+    ('State of residence', {}, 'Ontario'),
+    ('Province', {'type': 'select', 'options': ['Select…', 'Ontario', 'Quebec']}, 'Ontario'),
+    ('Postal code', {}, 'M5V 0A1'),
+    ('Country', {}, 'Canada'),
+    ('Address', {'autocomplete': 'postal-code'}, 'M5V 0A1'),
+    ('LinkedIn profile', {}, 'https://linkedin.com/in/ada'),
+    ('LinkedIn profile', {'autocomplete': 'url'}, 'https://linkedin.com/in/ada'),
+    ('GitHub', {}, 'https://github.com/ada'),
+    ('Website', {'autocomplete': 'url'}, 'https://ada.dev'),
+    # screening answers the candidate wrote
+    ('Are you legally authorized to work in this country?', {}, AUTH),
+    ('Legally authorized to work in this country', {}, AUTH),
+    ('Are you legally authorized to work in Canada?',
+     {'type': 'boolean', 'options': ['Yes', 'No']}, None),
+    ('Salary', {}, '$150k'),
+    ('Compensation', {}, '$150k'),
+    ('What is your expected annual salary?', {}, '$150k'),
+    ('Please state your expected salary', {}, '$150k'),
+    ('Notice period', {}, 'Two weeks'),
+    ('What is your notice period at your current job?', {}, 'Two weeks'),
+    ('Earliest start date', {}, 'January 5'),
+    ('Are you willing to relocate to another city?', {}, 'Yes, for Toronto.'),
+    ('Security clearance', {}, 'Reliability'),
+    # mentions a profile word, asks something else
+    ('Are you willing to work at this location?', {}, None),
+    ('If hired, are you willing to work at this location?', {}, None),
+    ('Q3. Are you willing to work at this location?', {}, None),
+    ('How did you hear about us? (Company website)', {}, None),
+    ('Start date of your most recent role', {}, None),
+    ('Do you have a salary history you can share?', {}, None),
+    ('What is your current salary?', {}, None),
+    # sensitive: only the candidate's own words, about the same subject
+    ('Please state your gender', {}, None),
+    ('Country of citizenship', {}, None),
+    ('Citizenship', {'autocomplete': 'country'}, None),
+    ('Self-identify: disability status', {'type': 'select', 'options': ['Yes', 'No']}, 'No'),
+    ('Self-identify: veteran status', {'type': 'select', 'options': ['Yes', 'No']}, 'No'),
+    ('Self-identify: race', {'type': 'select', 'options': ['Yes', 'No']}, None),
+]
+
+
+@pytest.mark.parametrize('label,field,expected', LABEL_TABLE,
+                         ids=[f'{l} {f}' if f else l for l, f, _ in LABEL_TABLE])
+def test_label_table(label, field, expected):
+    got = answers.profile_answer(label, TABLE_PROFILE, autocomplete=field.get('autocomplete', ''),
+                                 kind=field.get('type', 'text'), options=field.get('options'))
+    assert got == expected
+
+
+BANK_TABLE = [
+    # (asked, saved question, saved answer, expected)
+    ('Do you have a disability?', 'Do you have a criminal record?', 'No', None),
+    ("Do you have a driver's license?", 'Do you have a disability?', 'No', None),
+    ('Have you ever had a criminal record?', 'Do you have a criminal record?', 'No', 'No'),
+    ('What is your disability status?', 'Disability status', 'No', 'No'),
+    ('Why do you want to work here?', 'Why do you want to work here?', 'Because.', 'Because.'),
+]
+
+
+@pytest.mark.parametrize('asked,saved_q,saved_a,expected', BANK_TABLE,
+                         ids=[row[0] for row in BANK_TABLE])
+def test_saved_answer_table(asked, saved_q, saved_a, expected):
+    assert answers.bank_answer(asked, [{'question': saved_q, 'answer': saved_a}]) == expected
