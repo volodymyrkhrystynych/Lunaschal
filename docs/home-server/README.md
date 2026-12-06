@@ -45,7 +45,7 @@ Surface (always on) ──Wake-on-LAN + model calls──▶ Desktop (asleep by 
 
 ### Fix first: how a request counts as local
 
-Network mode exempts local requests from login. That rule needs tightening before anything is exposed, and with a gateway in front, every request can look local. The details are tracked privately until the fix ships.
+Network mode exempts local requests from login. **Fixed on `fix/auth-local-requests`:** locality used to come from the Host header, which any client sets. It now comes from the socket peer, a request relayed by a proxy on this machine must name this machine as its client, and `LUNASCHAL_LOCAL_BYPASS=0` switches the exemption off for when the gateway is in front.
 
 Known consequences to handle:
 
