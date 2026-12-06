@@ -149,9 +149,7 @@
         font-size: 0.55rem;
         color: #a6adc8aa;
       }
-      #rain svg,
-      #sleep svg,
-      #heat svg {
+      #rain svg {
         display: block;
         width: 100%;
       }
@@ -207,27 +205,6 @@
         border-color: var(--done);
       }
 
-      #week {
-        flex: none;
-        margin-top: 0.5rem;
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        column-gap: 2rem;
-      }
-      #week h2 {
-        grid-column: 1 / -1;
-      }
-      #week div {
-        white-space: nowrap;
-        display: flex;
-        justify-content: space-between;
-        gap: 0.5rem;
-        padding: 0.1rem 0;
-      }
-      #week b {
-        font-weight: 600;
-        font-variant-numeric: tabular-nums;
-      }
       #status {
         grid-column: 1 / -1;
         display: flex;
@@ -278,6 +255,91 @@
       text.v {
         fill: var(--text);
       }
+      #map {
+        flex: 1 1 auto;
+        height: auto;
+        min-height: 12rem;
+      }
+      #ptype {
+        right: 0.6rem;
+        top: 0.5rem;
+        padding: 0.15rem 0.5rem;
+        border-radius: 0.3rem;
+        background: #1e1e2ecc;
+        display: flex;
+        align-items: center;
+        gap: 0.3rem;
+      }
+      #ptype i {
+        width: 0.6rem;
+        height: 0.6rem;
+        border-radius: 2px;
+        margin-left: 0.3rem;
+      }
+      /* Lists at 14px of the default 18, so they still follow + and -. */
+      #todos,
+      #habits,
+      #trends {
+        font-size: calc(14rem / 18);
+      }
+      #habits li,
+      #trends li {
+        align-items: center;
+      }
+      .strip {
+        flex: none;
+        display: flex;
+        gap: 2px;
+      }
+      .strip i {
+        width: 0.55rem;
+        height: 0.55rem;
+        border-radius: 2px;
+        background: var(--line);
+        opacity: 0.55;
+      }
+      .strip i.on {
+        background: var(--done);
+        opacity: 1;
+      }
+      .strip i.ex {
+        background: var(--muted);
+        opacity: 0.35;
+      }
+      .strip i.today {
+        outline: 1px solid var(--muted);
+        outline-offset: 1px;
+      }
+      .streak {
+        flex: none;
+        width: 2.2rem;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .spark {
+        flex: none;
+      }
+      .tv {
+        flex: none;
+        width: 4.4rem;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      #trendbox {
+        flex: none;
+        margin-top: 0.4rem;
+      }
+      #trends {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        column-gap: 1.6rem;
+      }
+      #trends li {
+        gap: 0.5rem;
+      }
+      #trends .n {
+        flex: 1;
+      }
     </style>
   </head>
   <body>
@@ -299,12 +361,27 @@
             <img id="radar" alt="" />
             <svg id="rings" aria-hidden="true"></svg>
             <span id="stamp" class="small">Radar loading…</span>
+            <span id="ptype" class="small"
+              ><i style="background: #00d400"></i>Rain<i
+                style="background: #46a5f0"
+              ></i
+              >Snow<i style="background: #c066d4"></i>Mix<i
+                style="background: #ff2a1a"
+              ></i
+              >Ice</span
+            >
             <span id="credit"
               >© OpenStreetMap contributors · Environment Canada</span
             >
           </div>
           <div id="rain" data-drop="6"></div>
-          <section id="week" data-drop="5"></section>
+          <section id="trendbox" data-drop="5">
+            <h2>
+              Last 12 weeks
+              <span class="muted">· this week, ~12-week average</span>
+            </h2>
+            <ul id="trends"></ul>
+          </section>
         </section>
         <aside id="side">
           <section id="brief" data-drop="1"></section>
@@ -319,14 +396,6 @@
           <section id="habitbox" data-drop="4">
             <h2>Habits</h2>
             <ul id="habits"></ul>
-          </section>
-          <section data-drop="2">
-            <h2>Sleep, last 7 nights</h2>
-            <div id="sleep"></div>
-          </section>
-          <section id="heatbox" data-drop="3">
-            <h2 id="heath">Activity</h2>
-            <div id="heat"></div>
           </section>
         </aside>
         <footer id="status">
@@ -397,23 +466,30 @@
         'Fix bike light',
         'Clean desk',
       ];
+      // [short name, streak, done today, last 14 days: 1 done, 2 excused, 0 not]
       const habits = [
-        ['Walk', '12 days', 1],
-        ['Read', '3 days', 0],
-        ['Stretch', '7 days', 1],
+        ['Walk', 12, 1, [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]],
+        ['Read', 3, 0, [1, 0, 0, 1, 1, 0, 1, 0, 0, 0, 1, 1, 1, 0]],
+        ['Stretch', 7, 1, [1, 1, 0, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1]],
+        ['Bed by 11', 2, 0, [0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1, 0]],
       ];
-      const sleep = [7.2, 6.5, 7.8, 8.1, 6.9, 7.4, 7.6];
-      const week = [
-        ['Workouts', '3', '2'],
-        ['Journal entries', '9', '11'],
-        ['Focus', '6.5 h', '5 h'],
-        ['Sleep/night', '7.4 h', '7.0 h'],
+      // [name, unit, 13 weekly values: 12 full weeks, then this week so far]
+      const trends = [
+        [
+          'Sleep',
+          'h',
+          [7.1, 6.8, 7.3, 7.0, 6.6, 7.2, 7.4, 6.9, 7.0, 7.5, 7.2, 7.0, 7.4],
+        ],
+        ['Focus', 'h', [22, 25, 19, 24, 27, 21, 18, 26, 24, 23, 25, 20, 14]],
+        [
+          'Outside',
+          'h',
+          [5.2, 4.1, 6.3, 5.8, 3.9, 4.4, 6.1, 5.5, 4.8, 3.6, 4.2, 5.0, 2.7],
+        ],
+        ['Workouts', '', [3, 2, 3, 4, 2, 1, 3, 3, 2, 3, 4, 2, 2]],
+        ['Journal', '', [9, 11, 8, 12, 10, 9, 13, 11, 10, 12, 11, 9, 6]],
+        ['Applications', '', [6, 8, 4, 5, 7, 3, 2, 4, 5, 3, 2, 1, 1]],
       ];
-      let seed = 7;
-      const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-      const heat = Array.from({ length: 52 * 7 }, () =>
-        rnd() < 0.45 ? 0 : Math.ceil(rnd() * 90)
-      );
 
       const esc = s =>
         s.replace(
@@ -489,7 +565,8 @@
             service: 'WMS',
             version: '1.3.0',
             request: 'GetMap',
-            layers: 'RADAR_1KM_RRAI',
+            // Rain, snow, mixed and freezing in one layer, typed by dual-pol radar.
+            layers: 'Radar_1km_SfcPrecipType',
             crs: 'EPSG:3857',
             bbox: [mx(x0), my(y0 + h), mx(x0 + w), my(y0)].join(','),
             width: Math.round(w * dpr),
@@ -558,62 +635,41 @@
           }) + (i === frames.length - 1 ? ` · latest, ${ago} min ago` : '');
         frameAt = (frameAt + 1) % (frames.length + 4);
       }, 450);
-      // Small fixed squares; as many recent weeks as the width holds.
-      function drawHeat() {
-        const el = $('heat'),
-          w = el.clientWidth;
-        if (!w) return;
+      // One row per measure, each line scaled to its own range so its shape
+      // shows; dashed from last week to this one, because the week isn't over.
+      function drawTrends() {
         const r = rem(),
-          gap = 2,
-          c = Math.round(r * 0.5),
-          weeks = heat.length / 7,
-          cols = Math.min(weeks, Math.floor((w + gap) / (c + gap)));
-        const offset = (new Date().getDay() + 6) % 7; // Monday-first; the last column is this week
-        let s = '';
-        heat.slice((weeks - cols) * 7).forEach((v, i) => {
-          const row = i % 7,
-            col = Math.floor(i / 7);
-          if (col === cols - 1 && row > offset) return;
-          const o = v ? 0.3 + 0.7 * Math.min(1, v / 90) : 0;
-          s += `<rect x="${col * (c + gap)}" y="${row * (c + gap)}" width="${c}" height="${c}" rx="2" fill="${v ? 'var(--done)' : 'var(--line)'}" opacity="${v ? o : 0.55}"/>`;
-        });
-        $('heath').textContent = `Activity, last ${cols} weeks`;
-        el.innerHTML = svg(
-          w,
-          7 * (c + gap),
-          s,
-          `Activity per day for ${cols} weeks; brighter is more minutes`
-        );
-      }
-      function drawSleep() {
-        const el = $('sleep'),
-          w = el.clientWidth;
-        if (!w) return;
-        const r = rem(),
-          h = r * 4.5,
-          n = sleep.length,
-          step = w / n,
-          base = h - r * 1.2,
-          bw = Math.min(step - 4, r * 1.2);
-        let s = `<line x1="0" x2="${w}" y1="${base}" y2="${base}" stroke="var(--line)"/>`;
-        sleep.forEach((v, i) => {
-          const bh = (v / 10) * (base - r),
-            cx = step * (i + 0.5);
-          s += `<rect x="${cx - bw / 2}" y="${base - bh}" width="${bw}" height="${bh}" rx="3" fill="var(--rain)"/>`;
-          s += `<text class="v" x="${cx}" y="${base - bh - r * 0.25}" text-anchor="middle">${v}</text>`;
-          s += `<text x="${cx}" y="${h - r * 0.2}" text-anchor="middle">${wd(day(i - n + 1)).slice(0, 2)}</text>`;
-        });
-        el.innerHTML = svg(w, h, s, 'Hours slept per night');
+          w = r * 4.2,
+          h = r * 1.1;
+        const fmt = n => (Number.isInteger(n) ? n : n.toFixed(1));
+        $('trends').innerHTML = trends
+          .map(([name, unit, v]) => {
+            const lo = Math.min(...v),
+              span = Math.max(...v) - lo || 1,
+              x = i => (i / (v.length - 1)) * (w - 4) + 2,
+              y = n => h - 2 - ((n - lo) / span) * (h - 4);
+            const last = v.length - 1,
+              now = v[last];
+            const past = v
+              .slice(0, -1)
+              .map(
+                (n, i) =>
+                  `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(n).toFixed(1)}`
+              )
+              .join('');
+            const avg = v.slice(0, -1).reduce((a, b) => a + b, 0) / last;
+            const line =
+              `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">` +
+              `<path d="${past}" fill="none" stroke="var(--rain)" stroke-width="1.5" stroke-linejoin="round"/>` +
+              `<path d="M${x(last - 1).toFixed(1)},${y(v[last - 1]).toFixed(1)}L${x(last).toFixed(1)},${y(now).toFixed(1)}" stroke="var(--rain)" stroke-width="1.5" stroke-dasharray="2 2"/>` +
+              `<circle cx="${x(last)}" cy="${y(now)}" r="2.2" fill="currentColor"/></svg>`;
+            return `<li><span class="n">${esc(name)}</span>${line}<span class="tv"><b>${fmt(now)}</b>${unit ? ' ' + unit : ''} <span class="muted small">~${fmt(Math.round(avg * 10) / 10)}</span></span></li>`;
+          })
+          .join('');
       }
 
       const autoMode = h =>
-        h < 6
-          ? 'night'
-          : h < 11
-            ? 'morning'
-            : h >= 17
-              ? 'evening'
-              : 'day';
+        h < 6 ? 'night' : h < 11 ? 'morning' : h >= 17 ? 'evening' : 'day';
       const row = (a, b, c = '') =>
         `<li>${a}<span class="n">${esc(b)}</span>${c}</li>`;
       function fillTodos(n) {
@@ -633,7 +689,6 @@
         return (
           side() ||
           w.scrollHeight > w.clientHeight + 1 ||
-          $('week').scrollWidth > $('week').clientWidth + 1 ||
           $('app').scrollHeight > $('app').clientHeight + 1
         );
       };
@@ -672,34 +727,34 @@
           ? 'Tomorrow: dry, high 5°'
           : 'Light rain until about 11';
         $('evh').textContent = eve ? 'Tomorrow' : 'Today';
-        $('events').innerHTML = (eve ? tomorrow : events)
-          .map(e => row(`<span class="tm">${e[0]}</span>`, e[1]))
-          .join('');
+        $('events').innerHTML =
+          (eve ? tomorrow : events)
+            .map(e => row(`<span class="tm">${e[0]}</span>`, e[1]))
+            .join('') || '<li class="muted">Nothing planned</li>';
         $('brief').innerHTML =
           m === 'morning'
             ? '<h2>Briefing</h2><p class="small">Slept 7.6 h. Dentist at 10, leave by 9:30. Two habits are one day from a new best.</p>'
             : '';
+        // A name, the last two weeks as filled boxes (today outlined), the streak.
         $('habits').innerHTML = habits
           .filter(h => !eve || !h[2])
-          .map(h =>
-            row(
-              `<span class="box dot ${h[2] ? 'on' : ''}" role="img" aria-label="${h[2] ? 'done' : 'not done'}"></span>`,
+          .map(h => {
+            const cells = h[3]
+              .map(
+                (v, i) =>
+                  `<i class="${v === 1 ? 'on' : v === 2 ? 'ex' : ''}${i === h[3].length - 1 ? ' today' : ''}"></i>`
+              )
+              .join('');
+            return row(
+              '',
               h[0],
-              `<span class="muted">${h[1]}</span>`
-            )
-          )
+              `<span class="strip" aria-label="last two weeks">${cells}</span><span class="streak muted">${h[1]}d</span>`
+            );
+          })
           .join('');
         document.querySelector('#habitbox h2').textContent = eve
           ? 'Habits left today'
           : 'Habits';
-        $('week').innerHTML =
-          '<h2>This week vs last</h2>' +
-          week
-            .map(
-              w =>
-                `<div><span>${w[0]}</span><span><b>${w[1]}</b> <span class="muted">vs ${w[2]}</span></span></div>`
-            )
-            .join('');
 
         // Nothing can scroll, so shrink the to-do list first, then drop the least important blocks.
         const drops = [...document.querySelectorAll('[data-drop]')].sort(
@@ -707,9 +762,8 @@
         );
         drops.forEach(e => (e.hidden = e.id === 'brief' && m !== 'morning'));
         drawRain();
-        drawHeat();
-        drawSleep();
-        let n = Math.min(5, todos.length);
+        drawTrends();
+        let n = Math.min(12, todos.length);
         fillTodos(n);
         const trim = () => {
           while (n > 2 && side()) fillTodos(--n);
@@ -724,7 +778,7 @@
         }
         while (n > 0 && side()) fillTodos(--n);
         // Give back room that dropping freed, one to-do at a time.
-        while (n < Math.min(5, todos.length) && !side()) fillTodos(++n);
+        while (n < Math.min(12, todos.length) && !side()) fillTodos(++n);
         if (side()) fillTodos(--n);
         drawRain();
         drawMap();
