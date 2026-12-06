@@ -22,14 +22,20 @@
       }
       /* Every size below is in rem, so this one number scales the whole screen. */
       html {
-        font-size: 20px;
+        font-size: 18px;
       }
       body {
         height: 100vh;
         overflow: hidden;
         background: var(--bg);
         color: var(--text);
-        font-family: system-ui, 'Noto Sans', sans-serif;
+        font-family:
+          'Adwaita Sans',
+          -apple-system,
+          'Segoe UI',
+          'Noto Sans',
+          'Liberation Sans',
+          sans-serif;
         line-height: 1.3;
       }
       #shift {
@@ -40,7 +46,12 @@
         height: 100%;
         display: grid;
         gap: 1rem 2rem;
-        grid-template: minmax(0, 1fr) auto auto / minmax(0, 2fr) minmax(0, 1fr);
+        grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr);
+      }
+      /* The pointer hides when the mouse is still and returns when it moves. */
+      body.still,
+      body.still * {
+        cursor: none !important;
       }
       [hidden] {
         display: none !important;
@@ -63,59 +74,88 @@
       }
 
       #weather {
+        width: 49vw;
+        overflow: hidden;
         display: flex;
         flex-direction: column;
         min-height: 0;
       }
-      #clockrow {
-        display: flex;
-        align-items: baseline;
-        gap: 1rem;
-        white-space: nowrap;
-      }
-      #clock {
-        font-size: 2.4rem;
-        font-weight: 300;
-        font-variant-numeric: tabular-nums;
-      }
-      #now {
+      #top {
+        grid-column: 1 / -1;
         display: flex;
         align-items: center;
-        gap: 1.6rem;
+        gap: 1.8rem;
       }
-      #now .t {
-        font-size: 6rem;
-        font-weight: 200;
-        line-height: 1.1;
+      #clock,
+      #temp {
+        font-size: 3.6rem;
+        font-weight: 250;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
       }
-      #now .say {
-        font-size: 1.7rem;
+      #date {
+        font-size: 0.85rem;
+        margin-top: 0.2rem;
+        white-space: nowrap;
+      }
+      #temp {
+        padding-left: 1.8rem;
+        border-left: 1px solid var(--line);
+      }
+      #say {
+        font-size: 1.4rem;
         line-height: 1.2;
       }
-      #hours {
-        flex: 1;
-        min-height: 0;
-        overflow: hidden;
-        margin-top: 0.4rem;
+      #wear {
+        font-size: 1.05rem;
+        color: var(--muted);
+        margin-top: 0.15rem;
       }
-      #hours svg,
-      #sleep svg,
-      #heat svg {
+      .nw {
+        white-space: nowrap;
+      }
+      #map {
+        flex: none;
+        width: 49vw;
+        height: 51vh;
+        position: relative;
+        overflow: hidden;
+        border-radius: 0.5rem;
+        background: #141420 center / auto no-repeat;
+      }
+      #map > * {
+        position: absolute;
+      }
+      #radar {
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      #rings {
+        inset: 0;
+      }
+      #stamp {
+        left: 0.6rem;
+        top: 0.5rem;
+        padding: 0.15rem 0.5rem;
+        border-radius: 0.3rem;
+        background: #1e1e2ecc;
+        font-variant-numeric: tabular-nums;
+      }
+      #credit {
+        right: 0.4rem;
+        bottom: 0.25rem;
+        font-size: 0.55rem;
+        color: #a6adc8aa;
+      }
+      #rain svg {
         display: block;
         width: 100%;
       }
-      #days {
-        display: grid;
-        grid-template-columns: repeat(5, 1fr);
-        margin-top: 0.5rem;
-        border-top: 1px solid var(--line);
-        padding-top: 0.5rem;
-      }
-      #days b {
-        font-weight: 600;
-      }
-      #days .hi {
-        font-size: 1.3rem;
+      #rain {
+        flex: none;
+        margin-top: 0.3rem;
       }
 
       #side {
@@ -131,8 +171,7 @@
         flex: none;
       }
       #side #todobox {
-        flex: 0 1 auto;
-        min-height: 0;
+        flex: none;
       }
       li {
         display: flex;
@@ -166,25 +205,6 @@
         border-color: var(--done);
       }
 
-      #perf {
-        grid-column: 1 / -1;
-        display: grid;
-        grid-template-columns: 1.5fr 1fr 1fr;
-        gap: 2rem;
-        border-top: 1px solid var(--line);
-        padding-top: 0.8rem;
-      }
-      #week div {
-        white-space: nowrap;
-        display: flex;
-        justify-content: space-between;
-        gap: 0.5rem;
-        padding: 0.1rem 0;
-      }
-      #week b {
-        font-weight: 600;
-        font-variant-numeric: tabular-nums;
-      }
       #status {
         grid-column: 1 / -1;
         display: flex;
@@ -235,26 +255,133 @@
       text.v {
         fill: var(--text);
       }
+      #map {
+        flex: 1 1 auto;
+        height: auto;
+        min-height: 12rem;
+      }
+      #ptype {
+        right: 0.6rem;
+        top: 0.5rem;
+        padding: 0.15rem 0.5rem;
+        border-radius: 0.3rem;
+        background: #1e1e2ecc;
+        display: flex;
+        align-items: center;
+        gap: 0.3rem;
+      }
+      #ptype i {
+        width: 0.6rem;
+        height: 0.6rem;
+        border-radius: 2px;
+        margin-left: 0.3rem;
+      }
+      /* Lists at 14px of the default 18, so they still follow + and -. */
+      #todos,
+      #habits,
+      #trends {
+        font-size: calc(14rem / 18);
+      }
+      #habits li,
+      #trends li {
+        align-items: center;
+      }
+      .strip {
+        flex: none;
+        display: flex;
+        gap: 2px;
+      }
+      .strip i {
+        width: 0.55rem;
+        height: 0.55rem;
+        border-radius: 2px;
+        background: var(--line);
+        opacity: 0.55;
+      }
+      .strip i.on {
+        background: var(--done);
+        opacity: 1;
+      }
+      .strip i.ex {
+        background: var(--muted);
+        opacity: 0.35;
+      }
+      .strip i.today {
+        outline: 1px solid var(--muted);
+        outline-offset: 1px;
+      }
+      .streak {
+        flex: none;
+        width: 2.2rem;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .spark {
+        flex: none;
+      }
+      .tv {
+        flex: none;
+        width: 4.4rem;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      #trendbox {
+        flex: none;
+        margin-top: 0.4rem;
+      }
+      #trends {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        column-gap: 1.6rem;
+      }
+      #trends li {
+        gap: 0.5rem;
+      }
+      #trends .n {
+        flex: 1;
+      }
     </style>
   </head>
   <body>
     <div id="shift">
       <main id="app">
+        <header id="top">
+          <div>
+            <div id="clock"></div>
+            <div id="date" class="muted"></div>
+          </div>
+          <div id="temp">4°</div>
+          <div>
+            <div id="say"></div>
+            <div id="wear"></div>
+          </div>
+        </header>
         <section id="weather">
-          <div id="clockrow">
-            <span id="clock"></span><span id="date" class="muted"></span>
+          <div id="map">
+            <img id="radar" alt="" />
+            <svg id="rings" aria-hidden="true"></svg>
+            <span id="stamp" class="small">Radar loading…</span>
+            <span id="ptype" class="small"
+              ><i style="background: #00d400"></i>Rain<i
+                style="background: #46a5f0"
+              ></i
+              >Snow<i style="background: #c066d4"></i>Mix<i
+                style="background: #ff2a1a"
+              ></i
+              >Ice</span
+            >
+            <span id="credit"
+              >© OpenStreetMap contributors · Environment Canada</span
+            >
           </div>
-          <div id="now">
-            <span class="t">4°</span>
-            <div>
-              <div class="say" id="say"></div>
-              <div class="muted" data-drop="4">
-                Feels like 1°. High 6°, low −1°. Sunset 16:46
-              </div>
-            </div>
-          </div>
-          <div id="hours"></div>
-          <div id="days" data-drop="5"></div>
+          <div id="rain" data-drop="6"></div>
+          <section id="trendbox" data-drop="5">
+            <h2>
+              Last 12 weeks
+              <span class="muted">· this week, ~12-week average</span>
+            </h2>
+            <ul id="trends"></ul>
+          </section>
         </section>
         <aside id="side">
           <section id="brief" data-drop="1"></section>
@@ -266,22 +393,11 @@
             <h2>To do</h2>
             <ul id="todos"></ul>
           </section>
-          <section id="habitbox" data-drop="3">
+          <section id="habitbox" data-drop="4">
             <h2>Habits</h2>
             <ul id="habits"></ul>
           </section>
         </aside>
-        <section id="perf" data-drop="6">
-          <div>
-            <h2>Activity minutes, last 26 weeks</h2>
-            <div id="heat"></div>
-          </div>
-          <div>
-            <h2>Sleep hours, last 7 nights</h2>
-            <div id="sleep"></div>
-          </div>
-          <div id="week"><h2>This week vs last, same days</h2></div>
-        </section>
         <footer id="status">
           <span>Luna up</span><span>Desktop asleep</span
           ><span>3 jobs queued</span><span>Backup 4 h ago</span>
@@ -300,7 +416,7 @@
     </div>
     <script>
       // ---- settings: ?text=24 wins, then the remembered size, then the default
-      const DEFAULT = 20,
+      const DEFAULT = 18,
         MIN = 12,
         MAX = 40,
         KEY = 'dashboard-text-size';
@@ -350,23 +466,30 @@
         'Fix bike light',
         'Clean desk',
       ];
+      // [short name, streak, done today, last 14 days: 1 done, 2 excused, 0 not]
       const habits = [
-        ['Walk', '12 days', 1],
-        ['Read', '3 days', 0],
-        ['Stretch', '7 days', 1],
+        ['Walk', 12, 1, [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]],
+        ['Read', 3, 0, [1, 0, 0, 1, 1, 0, 1, 0, 0, 0, 1, 1, 1, 0]],
+        ['Stretch', 7, 1, [1, 1, 0, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1]],
+        ['Bed by 11', 2, 0, [0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1, 0]],
       ];
-      const sleep = [7.2, 6.5, 7.8, 8.1, 6.9, 7.4, 7.6];
-      const week = [
-        ['Workouts', '3', '2'],
-        ['Journal entries', '9', '11'],
-        ['Focus', '6.5 h', '5 h'],
-        ['Sleep/night', '7.4 h', '7.0 h'],
+      // [name, unit, 13 weekly values: 12 full weeks, then this week so far]
+      const trends = [
+        [
+          'Sleep',
+          'h',
+          [7.1, 6.8, 7.3, 7.0, 6.6, 7.2, 7.4, 6.9, 7.0, 7.5, 7.2, 7.0, 7.4],
+        ],
+        ['Focus', 'h', [22, 25, 19, 24, 27, 21, 18, 26, 24, 23, 25, 20, 14]],
+        [
+          'Outside',
+          'h',
+          [5.2, 4.1, 6.3, 5.8, 3.9, 4.4, 6.1, 5.5, 4.8, 3.6, 4.2, 5.0, 2.7],
+        ],
+        ['Workouts', '', [3, 2, 3, 4, 2, 1, 3, 3, 2, 3, 4, 2, 2]],
+        ['Journal', '', [9, 11, 8, 12, 10, 9, 13, 11, 10, 12, 11, 9, 6]],
+        ['Applications', '', [6, 8, 4, 5, 7, 3, 2, 4, 5, 3, 2, 1, 1]],
       ];
-      let seed = 7;
-      const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-      const heat = Array.from({ length: 26 * 7 }, () =>
-        rnd() < 0.45 ? 0 : Math.ceil(rnd() * 90)
-      );
 
       const esc = s =>
         s.replace(
@@ -386,98 +509,167 @@
       // Labels are thinned to fit: every nth one, so they never collide.
       const every = (n, w, lab) => Math.max(1, Math.ceil((n * lab) / w));
 
-      function drawHours() {
-        const el = $('hours');
-        el.innerHTML = '';
-        const w = el.clientWidth,
-          h = el.clientHeight,
-          r = rem();
-        if (h < r * 5) return;
-        const px = r * 1.2,
-          step = (w - 2 * px) / (hours.length - 1),
-          x = i => px + i * step;
-        const rainH = h > r * 8 ? Math.min(h * 0.3, r * 4) : 0,
-          axis = r * 1.2;
-        const top = r * 1.6,
-          bot = h - axis - (rainH ? rainH + r * 1.6 : r * 0.4);
-        const ts = hours.map(d => d[1]),
-          lo = Math.min(...ts),
-          hi = Math.max(...ts);
-        const y = t => bot - ((t - lo) / (hi - lo || 1)) * (bot - top),
-          k = every(hours.length, w, r * 2.6);
-        let s = `<polyline points="${hours.map((d, i) => x(i) + ',' + y(d[1])).join(' ')}" fill="none" stroke="var(--temp)" stroke-width="2.5" stroke-linejoin="round"/>`;
-        const base = h - axis - r * 0.2;
-        hours.forEach(([hr, t, p], i) => {
-          if (i % k === 0) {
-            s += `<circle cx="${x(i)}" cy="${y(t)}" r="4" fill="var(--temp)" stroke="var(--bg)" stroke-width="2"/>`;
-            s += `<text class="v" x="${x(i)}" y="${y(t) - r * 0.5}" text-anchor="middle">${String(t).replace('-', '−')}°</text>`;
-            s += `<text x="${x(i)}" y="${h - r * 0.25}" text-anchor="middle">${hr}:00</text>`;
-          }
-          if (rainH && p) {
-            const bh = (p / 100) * (rainH - r),
-              bw = Math.min(step - 4, r * 1.2);
-            s += `<rect x="${x(i) - bw / 2}" y="${base - bh}" width="${bw}" height="${bh}" rx="3" fill="var(--rain)"/>`;
-            if (p >= 40)
-              s += `<text class="v" x="${x(i)}" y="${base - bh - r * 0.2}" text-anchor="middle">${p}%</text>`;
-          }
-        });
-        if (rainH)
-          s += `<text x="${w}" y="${base - rainH + r}" text-anchor="end">Chance of rain</text><line x1="0" x2="${w}" y1="${base}" y2="${base}" stroke="var(--line)"/>`;
-        el.innerHTML = svg(w, h, s, 'Hourly temperature and chance of rain');
-      }
-      function drawHeat() {
-        const el = $('heat'),
-          w = el.clientWidth;
-        if (!w) return;
-        const r = rem(),
-          gap = 2,
-          cols = 26,
-          c = Math.min((w - gap * (cols - 1)) / cols, r * 0.95);
-        let s = '';
-        const offset = (new Date().getDay() + 6) % 7; // Monday-first; the last column is this week
-        heat.forEach((v, i) => {
-          const row = i % 7,
-            col = Math.floor(i / 7);
-          if (col === cols - 1 && row > offset) return;
-          const o = v ? 0.3 + 0.7 * Math.min(1, v / 90) : 0;
-          s += `<rect x="${col * (c + gap)}" y="${row * (c + gap)}" width="${c}" height="${c}" rx="2" fill="${v ? 'var(--done)' : 'var(--line)'}" opacity="${v ? o : 0.55}"/>`;
-        });
-        el.innerHTML = svg(
-          w,
-          7 * (c + gap),
-          s,
-          'Activity per day for 26 weeks; brighter is more minutes'
-        );
-      }
-      function drawSleep() {
-        const el = $('sleep'),
-          w = el.clientWidth;
-        if (!w) return;
-        const r = rem(),
-          h = r * 7,
-          n = sleep.length,
-          step = w / n,
+      function drawRain() {
+        const el = $('rain'),
+          w = el.clientWidth,
+          r = rem(),
+          h = r * 3.4;
+        const step = w / hours.length,
           base = h - r * 1.2,
-          bw = Math.min(step - 4, r * 1.2);
-        let s = `<line x1="0" x2="${w}" y1="${base}" y2="${base}" stroke="var(--line)"/>`;
-        sleep.forEach((v, i) => {
-          const bh = (v / 10) * (base - r),
-            cx = step * (i + 0.5);
-          s += `<rect x="${cx - bw / 2}" y="${base - bh}" width="${bw}" height="${bh}" rx="3" fill="var(--rain)"/>`;
-          s += `<text class="v" x="${cx}" y="${base - bh - r * 0.25}" text-anchor="middle">${v}</text>`;
-          s += `<text x="${cx}" y="${h - r * 0.2}" text-anchor="middle">${wd(day(i - n + 1)).slice(0, 2)}</text>`;
+          bw = Math.min(step - 4, r * 1.2),
+          k = every(hours.length, w, r * 2.6);
+        let s = `<line x1="0" x2="${w}" y1="${base}" y2="${base}" stroke="var(--line)"/><text x="${w}" y="${r * 0.7}" text-anchor="end">Chance of rain</text>`;
+        hours.forEach(([hr, , p], i) => {
+          const cx = step * (i + 0.5),
+            bh = (p / 100) * (base - r * 1.1);
+          if (p)
+            s += `<rect x="${cx - bw / 2}" y="${base - bh}" width="${bw}" height="${bh}" rx="3" fill="var(--rain)"/>`;
+          if (p >= 40)
+            s += `<text class="v" x="${cx}" y="${base - bh - r * 0.15}" text-anchor="middle">${p}%</text>`;
+          if (i % k === 0)
+            s += `<text x="${cx}" y="${h - r * 0.15}" text-anchor="middle">${hr}:00</text>`;
         });
-        el.innerHTML = svg(w, h, s, 'Hours slept per night');
+        el.innerHTML = svg(w, h, s, 'Chance of rain by hour');
+      }
+
+      // ---- radar: Environment Canada's 1 km radar over a pre-drawn base map.
+      // The base map is radar-base.jpg, zoom 7 web-mercator pixels centred on
+      // HOME, shown one image pixel per CSS pixel, so the radar request just
+      // covers whatever part of it the box shows.
+      const HOME = [43.6532, -79.3832],
+        Z = 7,
+        FRAMES = 10,
+        STEP = 6 * 60000;
+      const WORLD = 256 * 2 ** Z,
+        R = 6378137 * Math.PI;
+      const mx = x => (x / WORLD) * 2 * R - R,
+        my = y => R - (y / WORLD) * 2 * R;
+      const home = [
+        ((HOME[1] + 180) / 360) * WORLD,
+        ((1 - Math.asinh(Math.tan((HOME[0] * Math.PI) / 180)) / Math.PI) / 2) *
+          WORLD,
+      ];
+      let mapKey = '',
+        frames = [],
+        frameAt = 0,
+        radarAt = 0;
+      function frameUrls(w, h) {
+        const x0 = home[0] - w / 2,
+          y0 = home[1] - h / 2,
+          dpr = Math.min(2, devicePixelRatio || 1);
+        // Frames lag a few minutes behind the clock, so start a step back.
+        const latest = Math.floor((Date.now() - STEP) / STEP) * STEP;
+        return Array.from({ length: FRAMES }, (_, i) => {
+          const t = new Date(latest - (FRAMES - 1 - i) * STEP);
+          const q = new URLSearchParams({
+            service: 'WMS',
+            version: '1.3.0',
+            request: 'GetMap',
+            // Rain, snow, mixed and freezing in one layer, typed by dual-pol radar.
+            layers: 'Radar_1km_SfcPrecipType',
+            crs: 'EPSG:3857',
+            bbox: [mx(x0), my(y0 + h), mx(x0 + w), my(y0)].join(','),
+            width: Math.round(w * dpr),
+            height: Math.round(h * dpr),
+            format: 'image/png',
+            transparent: 'TRUE',
+            time: t.toISOString().slice(0, 19) + 'Z',
+          });
+          return { t, url: 'https://geo.weather.gc.ca/geomet?' + q };
+        });
+      }
+      function loadRadar(w, h) {
+        radarAt = Date.now();
+        const want = frameUrls(w, h),
+          got = [];
+        let left = want.length;
+        want.forEach((f, i) => {
+          const img = new Image();
+          img.onload = () => ((got[i] = f), --left || done());
+          img.onerror = () => --left || done();
+          img.src = f.url;
+        });
+        // A frame that is not published yet just drops out of the loop.
+        const done = () => {
+          frames = got.filter(Boolean);
+          frameAt = 0;
+          if (!frames.length) $('stamp').textContent = 'Radar unavailable';
+        };
+      }
+      function drawMap() {
+        const el = $('map'),
+          w = el.clientWidth,
+          h = el.clientHeight;
+        const key = w + 'x' + h;
+        if (!w || !h) return;
+        if (key !== mapKey) {
+          mapKey = key;
+          el.style.backgroundImage = 'url(radar-base.jpg)';
+          // 25, 50 and 100 km rings around home.
+          const mPerPx =
+            ((2 * R) / WORLD) * Math.cos((HOME[0] * Math.PI) / 180);
+          $('rings').innerHTML =
+            [25, 50, 100]
+              .map(
+                k =>
+                  `<circle cx="${w / 2}" cy="${h / 2}" r="${(k * 1000) / mPerPx}" fill="none" stroke="#cdd6f4" stroke-opacity=".35" stroke-width="1.5"/>`
+              )
+              .join('') +
+            `<circle cx="${w / 2}" cy="${h / 2}" r="6" fill="#fff" stroke="#1e1e2e" stroke-width="3"/>`;
+          $('rings').setAttribute('viewBox', `0 0 ${w} ${h}`);
+          frames = [];
+          loadRadar(w, h);
+        } else if (Date.now() - radarAt > STEP) loadRadar(w, h);
+      }
+      // Loop the last hour, then hold on the newest frame for a moment.
+      setInterval(() => {
+        if (!frames.length) return;
+        const i = Math.min(frameAt, frames.length - 1),
+          f = frames[i];
+        $('radar').src = f.url;
+        const ago = Math.round((Date.now() - f.t) / 60000);
+        $('stamp').textContent =
+          f.t.toLocaleTimeString('en-GB', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }) + (i === frames.length - 1 ? ` · latest, ${ago} min ago` : '');
+        frameAt = (frameAt + 1) % (frames.length + 4);
+      }, 450);
+      // One row per measure, each line scaled to its own range so its shape
+      // shows; dashed from last week to this one, because the week isn't over.
+      function drawTrends() {
+        const r = rem(),
+          w = r * 4.2,
+          h = r * 1.1;
+        const fmt = n => (Number.isInteger(n) ? n : n.toFixed(1));
+        $('trends').innerHTML = trends
+          .map(([name, unit, v]) => {
+            const lo = Math.min(...v),
+              span = Math.max(...v) - lo || 1,
+              x = i => (i / (v.length - 1)) * (w - 4) + 2,
+              y = n => h - 2 - ((n - lo) / span) * (h - 4);
+            const last = v.length - 1,
+              now = v[last];
+            const past = v
+              .slice(0, -1)
+              .map(
+                (n, i) =>
+                  `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(n).toFixed(1)}`
+              )
+              .join('');
+            const avg = v.slice(0, -1).reduce((a, b) => a + b, 0) / last;
+            const line =
+              `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">` +
+              `<path d="${past}" fill="none" stroke="var(--rain)" stroke-width="1.5" stroke-linejoin="round"/>` +
+              `<path d="M${x(last - 1).toFixed(1)},${y(v[last - 1]).toFixed(1)}L${x(last).toFixed(1)},${y(now).toFixed(1)}" stroke="var(--rain)" stroke-width="1.5" stroke-dasharray="2 2"/>` +
+              `<circle cx="${x(last)}" cy="${y(now)}" r="2.2" fill="currentColor"/></svg>`;
+            return `<li><span class="n">${esc(name)}</span>${line}<span class="tv"><b>${fmt(now)}</b>${unit ? ' ' + unit : ''} <span class="muted small">~${fmt(Math.round(avg * 10) / 10)}</span></span></li>`;
+          })
+          .join('');
       }
 
       const autoMode = h =>
-        h < 6 || h >= 22
-          ? 'night'
-          : h < 11
-            ? 'morning'
-            : h >= 17
-              ? 'evening'
-              : 'day';
+        h < 6 ? 'night' : h < 11 ? 'morning' : h >= 17 ? 'evening' : 'day';
       const row = (a, b, c = '') =>
         `<li>${a}<span class="n">${esc(b)}</span>${c}</li>`;
       function fillTodos(n) {
@@ -497,9 +689,7 @@
         return (
           side() ||
           w.scrollHeight > w.clientHeight + 1 ||
-          $('hours').clientHeight < rem() * 5 ||
-          $('week').scrollWidth > $('week').clientWidth + 1 ||
-          document.documentElement.scrollHeight > innerHeight + 1
+          $('app').scrollHeight > $('app').clientHeight + 1
         );
       };
 
@@ -518,6 +708,18 @@
           day: 'numeric',
           month: 'long',
         });
+        // Relative humidity as a word: under 30% is dry, over 60% feels damp.
+        const rh = 82,
+          humid = rh < 30 ? 'low' : rh <= 60 ? 'medium' : 'high';
+        // Each item wraps as a unit, so a separator never ends a line.
+        $('wear').innerHTML = [
+          'Feels like 1°',
+          'High 6°',
+          'Low −1°',
+          `Humidity ${humid}`,
+        ]
+          .map((t, i) => `<span class="nw">${i ? '· ' : ''}${t}</span>`)
+          .join(' ');
         $('night').hidden = m !== 'night';
         $('nsub').textContent = '4°, light rain';
         const eve = m === 'evening';
@@ -525,56 +727,43 @@
           ? 'Tomorrow: dry, high 5°'
           : 'Light rain until about 11';
         $('evh').textContent = eve ? 'Tomorrow' : 'Today';
-        $('events').innerHTML = (eve ? tomorrow : events)
-          .map(e => row(`<span class="tm">${e[0]}</span>`, e[1]))
-          .join('');
+        $('events').innerHTML =
+          (eve ? tomorrow : events)
+            .map(e => row(`<span class="tm">${e[0]}</span>`, e[1]))
+            .join('') || '<li class="muted">Nothing planned</li>';
         $('brief').innerHTML =
           m === 'morning'
             ? '<h2>Briefing</h2><p class="small">Slept 7.6 h. Dentist at 10, leave by 9:30. Two habits are one day from a new best.</p>'
             : '';
+        // A name, the last two weeks as filled boxes (today outlined), the streak.
         $('habits').innerHTML = habits
           .filter(h => !eve || !h[2])
-          .map(h =>
-            row(
-              `<span class="box dot ${h[2] ? 'on' : ''}" role="img" aria-label="${h[2] ? 'done' : 'not done'}"></span>`,
+          .map(h => {
+            const cells = h[3]
+              .map(
+                (v, i) =>
+                  `<i class="${v === 1 ? 'on' : v === 2 ? 'ex' : ''}${i === h[3].length - 1 ? ' today' : ''}"></i>`
+              )
+              .join('');
+            return row(
+              '',
               h[0],
-              `<span class="muted">${h[1]}</span>`
-            )
-          )
+              `<span class="strip" aria-label="last two weeks">${cells}</span><span class="streak muted">${h[1]}d</span>`
+            );
+          })
           .join('');
         document.querySelector('#habitbox h2').textContent = eve
           ? 'Habits left today'
           : 'Habits';
-        $('days').innerHTML = [
-          [5, 'Cloud'],
-          [2, 'Snow'],
-          [-3, 'Clear'],
-          [0, 'Cloud'],
-          [3, 'Rain'],
-        ]
-          .map(
-            ([t, c], i) =>
-              `<div><b>${wd(day(i + 1))}</b><div class="hi">${String(t).replace('-', '−')}°</div><div class="muted small">${c}</div></div>`
-          )
-          .join('');
-        $('week').innerHTML =
-          '<h2>This week vs last, same days</h2>' +
-          week
-            .map(
-              w =>
-                `<div><span>${w[0]}</span><span><b>${w[1]}</b> <span class="muted">vs ${w[2]}</span></span></div>`
-            )
-            .join('');
 
         // Nothing can scroll, so shrink the to-do list first, then drop the least important blocks.
         const drops = [...document.querySelectorAll('[data-drop]')].sort(
           (a, b) => a.dataset.drop - b.dataset.drop
         );
         drops.forEach(e => (e.hidden = e.id === 'brief' && m !== 'morning'));
-        $('hours').innerHTML = '';
-        drawHeat();
-        drawSleep();
-        let n = Math.min(5, todos.length);
+        drawRain();
+        drawTrends();
+        let n = Math.min(12, todos.length);
         fillTodos(n);
         const trim = () => {
           while (n > 2 && side()) fillTodos(--n);
@@ -588,7 +777,11 @@
           }
         }
         while (n > 0 && side()) fillTodos(--n);
-        drawHours();
+        // Give back room that dropping freed, one to-do at a time.
+        while (n < Math.min(12, todos.length) && !side()) fillTodos(++n);
+        if (side()) fillTodos(--n);
+        drawRain();
+        drawMap();
       }
       function setSize(n) {
         size = clamp(n);
@@ -612,6 +805,17 @@
         }
       });
       addEventListener('resize', render);
+      let stillTimer;
+      const wake = () => {
+        document.body.classList.remove('still');
+        clearTimeout(stillTimer);
+        stillTimer = setTimeout(
+          () => document.body.classList.add('still'),
+          3000
+        );
+      };
+      addEventListener('mousemove', wake);
+      document.body.classList.add('still');
       // Move everything a few pixels each minute so nothing burns in; refresh the clock too.
       let tick = 0;
       setInterval(() => {
