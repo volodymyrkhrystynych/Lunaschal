@@ -571,7 +571,7 @@ touches only `resume_versions` and `applications`, and a test pins that.
 | file               | role                                                                     |
 | ------------------ | ------------------------------------------------------------------------ |
 | `linkage.py`       | pure scoring + status advance. No DB, no network, no model               |
-| `keywords.py`      | pure JD↔profile keyword gap — also the feed's match score               |
+| `keywords.py`      | pure JD↔profile keyword gap — also the feed's match score                |
 | `distance.py`      | pure: km from the commute anchor. Declines rather than guesses           |
 | `retention.py`     | pure date policy + the purge executor                                    |
 | `archive.py`       | week-old expiry, dismissal stamps, the Archive listing and its search    |
@@ -690,14 +690,33 @@ first two matter more than the model's prompt, because "Fill visible" sends
   `_NOT_A_PROFILE_FIELD` catches the rest of the false matches a probe of real
   labels found ("How did you hear… (Company website)", "Start date of your most
   recent role"), and salary needs "expectation/range/desired", not a bare word.
-- **A dropdown gets one of its own options or nothing** (`_matching_option`).
+- **A pattern that doesn't apply passes to the next one** (`_candidate_slugs`).
+  "Are you legally authorized to work in this country?" names a country but is
+  the work-authorization question; returning nothing at the first match made
+  it a regression. The screening patterns (work authorization, relocation)
+  also sit before the address parts, and `state` counts only as a field's
+  name, never the verb ("Please state your expected salary").
+- **A dropdown gets one of its own options or nothing** (`_matching_option`),
+  matched by whole words, and only an option that says yes or no the same way:
+  "Not currently authorized" is the `Not authorized` option, never
+  `Authorized`.
 - **Sensitive questions are never drafted** (`_SENSITIVE`: demographics and
   legal screening). They take your profile or saved answer, else come back
-  `unanswered` with `sensitive: true` so the client can say why.
+  `unanswered` with `sensitive: true` so the client can say why. Three more
+  rules keep those answers yours: a sensitive question **never gets a contact
+  fact** ("Country of citizenship" is not where you live); a saved answer is
+  reused only if its question is **about the same subject** (a criminal-record
+  answer never fills a disability question, though the two share most of their
+  words); and a multi-part EEO answer ("Gender: …; Disability: …") gives the
+  **part the question asks about**, or nothing to a dropdown.
 - **Only a person's words are reused.** `recorded_answer_bank` reads
   `application_answers` rows whose source is `profile`, `bank`, `edited` or
   `typed`; an untouched `generated` draft would otherwise come back next time as
-  a "saved answer" nobody gave.
+  a "saved answer" nobody gave. The extension decides `edited`/`typed` at save time
+  (`lib/fill.js`'s `sourceToRecord`): a dropdown is compared by its option's
+  text, never its value (often a code), and a field Lunaschal never filled is
+  recorded only if it changed after the fill first saw it — what an ATS
+  parsed from the resume or preselected is not the candidate's words.
 
 The address the address fields need is five `job_profile` columns
 (`street_address`, `city`, `region`, `postal_code`, `country`); `location` stays

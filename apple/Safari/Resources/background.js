@@ -14,8 +14,12 @@
  */
 
 async function native(message) {
-  const reply = await browser.runtime.sendNativeMessage('application.id', message);
-  if (!reply) throw new Error('Lunaschal did not answer. Is the app installed?');
+  const reply = await browser.runtime.sendNativeMessage(
+    'application.id',
+    message
+  );
+  if (!reply)
+    throw new Error('Lunaschal did not answer. Is the app installed?');
   return reply;
 }
 
@@ -43,42 +47,56 @@ async function fetchResume(versionId, ext = 'pdf') {
     path: `/api/jobs/resumes/${versionId}/download.${ext}`,
   });
   if (failed(reply) || !reply.base64) {
-    throw new Error(reply.json?.error || reply.error || 'Could not download the resume.');
+    throw new Error(
+      reply.json?.error || reply.error || 'Could not download the resume.'
+    );
   }
-  return { base64: reply.base64, mimeType: reply.contentType || 'application/pdf' };
+  return {
+    base64: reply.base64,
+    mimeType: reply.contentType || 'application/pdf',
+  };
 }
 
+// Which application each tab is. Session storage, like the desktop's: tab ids
+// start over when Safari does, and a link kept across a relaunch would file a
+// new tab's answers under whatever application an old tab with that id had.
+const tabMemory = browser.storage.session ?? browser.storage.local;
 const memory = {
-  get: async key => (await browser.storage.local.get(key))[key],
-  set: (key, value) => browser.storage.local.set({ [key]: value }),
+  get: async key => (await tabMemory.get(key))[key],
+  set: (key, value) => tabMemory.set({ [key]: value }),
 };
 
-const ready = import(browser.runtime.getURL('lib/apply.js')).then(({ createApplyHandlers }) => {
-  const apply = createApplyHandlers({ api, fetchResume, memory });
-  return {
-    ...apply,
-    handlers: {
-      ...apply.handlers,
-      async ping() {
-        return { ok: true };
+const ready = import(browser.runtime.getURL('lib/apply.js')).then(
+  ({ createApplyHandlers }) => {
+    const apply = createApplyHandlers({ api, fetchResume, memory });
+    return {
+      ...apply,
+      handlers: {
+        ...apply.handlers,
+        async ping() {
+          return { ok: true };
+        },
+        // The desktop also attaches a screenshot; Safari on iOS cannot take one,
+        // and the record of what was filled is the valuable half anyway.
+        async recordFillRun({ tabId, url, pageTitle, fields }) {
+          const applicationId = await apply.applicationForTab(tabId, url);
+          if (!applicationId) return { recorded: false };
+          const result = await api(
+            `/api/jobs/applications/${applicationId}/fill-runs`,
+            {
+              method: 'POST',
+              body: { pageUrl: url, pageTitle, fields, screenshotBase64: '' },
+            }
+          );
+          return { recorded: true, runId: result.id };
+        },
       },
-      // The desktop also attaches a screenshot; Safari on iOS cannot take one,
-      // and the record of what was filled is the valuable half anyway.
-      async recordFillRun({ tabId, url, pageTitle, fields }) {
-        const applicationId = await apply.applicationForTab(tabId, url);
-        if (!applicationId) return { recorded: false };
-        const result = await api(`/api/jobs/applications/${applicationId}/fill-runs`, {
-          method: 'POST',
-          body: { pageUrl: url, pageTitle, fields, screenshotBase64: '' },
-        });
-        return { recorded: true, runId: result.id };
-      },
-    },
-  };
-});
+    };
+  }
+);
 
 browser.tabs.onRemoved.addListener(tabId => {
-  ready.then(apply => browser.storage.local.remove(apply.tabKey(tabId)));
+  ready.then(apply => tabMemory.remove(apply.tabKey(tabId)));
 });
 
 browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -92,12 +110,21 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const tabId = message.tabId ?? sender.tab?.id ?? null;
       const url = message.url ?? sender.tab?.url ?? null;
       try {
-        sendResponse({ ok: true, ...(await handler({ ...message, tabId, url })) });
+        sendResponse({
+          ok: true,
+          ...(await handler({ ...message, tabId, url })),
+        });
       } catch (error) {
-        sendResponse({ ok: false, error: String(error.message || error), status: error.status });
+        sendResponse({
+          ok: false,
+          error: String(error.message || error),
+          status: error.status,
+        });
       }
     })
-    .catch(error => sendResponse({ ok: false, error: String(error.message || error) }));
+    .catch(error =>
+      sendResponse({ ok: false, error: String(error.message || error) })
+    );
   return true;
 });
 
@@ -111,8 +138,16 @@ browser.action.onClicked.addListener(async tab => {
   try {
     await browser.tabs.sendMessage(tab.id, { type: 'showOverlay' });
   } catch {
-    await browser.scripting.insertCSS({ target: { tabId: tab.id }, files: ['content.css'] });
-    await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
-    await browser.tabs.sendMessage(tab.id, { type: 'showOverlay' }).catch(() => {});
+    await browser.scripting.insertCSS({
+      target: { tabId: tab.id },
+      files: ['content.css'],
+    });
+    await browser.scripting.executeScript({
+      target: { tabId: tab.id },
+      files: ['content.js'],
+    });
+    await browser.tabs
+      .sendMessage(tab.id, { type: 'showOverlay' })
+      .catch(() => {});
   }
 });

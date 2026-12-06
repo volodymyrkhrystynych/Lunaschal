@@ -55,22 +55,29 @@ about the role."""
 # Profile fields that answer themselves, matched on what the label contains.
 # Ordered: the first pattern that matches wins, so 'email' is tested before the
 # broader 'name' catches "email name", and the address parts before the bare
-# 'city|location' that would otherwise take "City" and "Postal code" alike.
+# 'city|location' that would otherwise take "City" and "Postal code" alike. A
+# pattern that doesn't apply (see `_candidate_slugs`) passes to the next one.
 _PROFILE_PATTERNS: list[tuple[str, str]] = [
     (r'\b(e-?mail)\b', 'email'),
     (r'\b(phone|mobile|telephone|cell)\b', 'phone'),
     (r'\b(full name|your name|legal name|candidate name)\b', 'full_name'),
     (r'\b(first name|given name)\b', 'first_name'),
     (r'\b(last name|surname|family name)\b', 'last_name'),
+    # Before the address parts: "Legally authorized to work in this country" and
+    # "Willing to relocate to another city" name a place but ask something else.
+    (r'\b(work authori[sz]ation|legally authori[sz]ed|eligible to work)\b',
+     'work_authorization'),
+    (r'\b(relocat(e|ion)|willing to move)\b', 'relocation_willingness'),
     (r'\b(street address|address line 1|address 1|street|mailing address|home address)\b',
      'street_address'),
     (r'\b(postal code|post code|postcode|zip code|zip)\b', 'postal_code'),
-    (r'\b(province|state|region)\b', 'region'),
+    # 'state' only as a field's name: "Please state your expected salary" uses
+    # the verb, and would otherwise be answered with a province.
+    (r'\b(province|region)\b|(?<!please )\bstate\b(?!\s+(your|the|a|an|what|why|how|whether|if|any|which'
+     r'|briefly|clearly|below|here)\b)', 'region'),
     (r'\bcountry\b', 'country'),
     (r'\bcity\b', 'city'),
     (r'\b(location|where are you based|current location)\b', 'location'),
-    (r'\b(work authori[sz]ation|legally authori[sz]ed|eligible to work)\b',
-     'work_authorization'),
     # Not a bare 'salary': "Do you have a salary history you can share?" is
     # asking something else entirely.
     (r'\b((salary|compensation|pay) (expectation|expectations|requirement|requirements|range)'
@@ -79,7 +86,6 @@ _PROFILE_PATTERNS: list[tuple[str, str]] = [
     (r'\b(notice period|how soon can you start)\b', 'notice_period'),
     (r'\b(availability date|available to start|start date)\b',
      'availability_date'),
-    (r'\b(relocat(e|ion)|willing to move)\b', 'relocation_willingness'),
     (r'\b(security clearance|clearance status|cleared)\b', 'security_clearance'),
     (r'\b(eeo|self identification|self identify|demographic)\b', 'eeo_answers'),
     (r'\blinked-?in\b', 'linkedin'),
@@ -142,6 +148,22 @@ def is_sensitive(label: str) -> bool:
     return bool(_SENSITIVE.search(_normalize(label)))
 
 
+# Spellings of one subject, so "disabled" and "disability" are the same question.
+_SENSITIVE_STEMS = {
+    'disabilities': 'disability', 'disabled': 'disability', 'racial': 'race',
+    'ethnicity': 'ethnic', 'sponsorship': 'sponsor', 'convicted': 'convict',
+    'conviction': 'convict', 'offence': 'offense', 'pronouns': 'pronoun',
+    'birthdate': 'date of birth', 'birth date': 'date of birth', 'sex': 'gender',
+    'latino': 'latin', 'latina': 'latin', 'latinx': 'latin',
+}
+
+
+def _sensitive_terms(text: str) -> set[str]:
+    """Which sensitive subjects a question is about: {'disability'}, {'criminal'}."""
+    return {_SENSITIVE_STEMS.get(m.group(0), m.group(0))
+            for m in _SENSITIVE.finditer(_normalize(text))}
+
+
 def _normalize(text: str) -> str:
     return ' '.join(re.sub(r'[^a-z0-9 ]+', ' ', (text or '').lower()).split())
 
@@ -167,31 +189,79 @@ def _link_for(profile: dict, slug: str) -> str:
     return ''
 
 
+def _candidate_slugs(label: str, autocomplete: str):
+    """Profile slugs this field could be asking for, most specific first.
+
+    The field's own `autocomplete` comes first. Then every label pattern that
+    matches, in order, skipping a contact fact the question only mentions: "Are
+    you legally authorized to work in this country?" names a country but is the
+    work-authorization question, which a later pattern finds.
+    """
+    token = (autocomplete or '').strip().lower().split(' ')[-1] if autocomplete else ''
+    from_hint = _AUTOCOMPLETE_SLUGS.get(token)
+    if from_hint == 'website':
+        # autocomplete="url" says "a URL", not whose. The label says which.
+        named = next((s for p, s in _PROFILE_PATTERNS
+                      if s in ('linkedin', 'github') and re.search(p, label)), None)
+        from_hint = named or from_hint
+    if from_hint:
+        yield from_hint
+    if not label or _NOT_A_PROFILE_FIELD.search(label):
+        return
+    yes_no = bool(_YES_NO_QUESTION.search(label))
+    for pattern, slug in _PROFILE_PATTERNS:
+        if slug == from_hint or not re.search(pattern, label):
+            continue
+        if slug in _CONTACT_SLUGS and yes_no:
+            continue
+        yield slug
+
+
 def profile_answer(question: str, profile: dict, *, autocomplete: str = '',
                    kind: str = 'text', options: list[str] | None = None) -> str | None:
-    """A direct answer from the contact block, or None.
+    """A direct answer from the profile, or None.
 
     `autocomplete` is the field's own HTML hint, trusted before the label. For
     a dropdown or yes/no field the profile value must be one of the field's
     options, or it is no answer at all: putting "Toronto, ON" into a select
     that offers Ontario and Quebec would pick nothing, or the wrong thing.
+
+    A sensitive question never gets a contact fact. "Country of citizenship"
+    names a country, but where someone lives says nothing about their legal
+    status; only an answer the candidate wrote for such questions may fill it.
     """
-    slug = _AUTOCOMPLETE_SLUGS.get((autocomplete or '').strip().lower().split(' ')[-1])
-    if slug is None:
-        label = _normalize(question)
-        if not label or _NOT_A_PROFILE_FIELD.search(label):
+    label = _normalize(question)
+    sensitive = is_sensitive(question)
+    for slug in _candidate_slugs(label, autocomplete):
+        if sensitive and slug in _CONTACT_SLUGS:
+            continue
+        value = _profile_value(profile, slug)
+        if value and slug == 'eeo_answers':
+            value = _eeo_part(value, label, kind)
+        if not value:
             return None
-        slug = next((s for pattern, s in _PROFILE_PATTERNS if re.search(pattern, label)), None)
-        if slug in _CONTACT_SLUGS and _YES_NO_QUESTION.search(label):
-            return None
-    if slug is None:
-        return None
-    value = _profile_value(profile, slug)
-    if not value:
-        return None
-    if kind in ('select', 'boolean') and options:
-        return _matching_option(value, options)
-    return value
+        if kind in ('select', 'boolean') and options:
+            return _matching_option(value, options)
+        return value
+    return None
+
+
+def _eeo_part(value: str, label: str, kind: str) -> str | None:
+    """The part of a multi-part EEO answer this question asks about.
+
+    "Gender: Male; Veteran: No; Disability: Yes" answers three questions; a
+    disability question gets "Yes", not whichever Yes or No comes first. A
+    question about something the answer doesn't cover gets nothing, except a
+    free-text field, which can take the whole statement.
+    """
+    parts = [p.split(':', 1) for p in re.split(r'[;\n]+', value) if ':' in p]
+    if len(parts) < 2:
+        return value
+    wanted = _sensitive_terms(label)
+    for key, answer in parts:
+        if wanted and _sensitive_terms(key) & wanted:
+            return answer.strip() or None
+    return value if kind == 'text' and not wanted else None
 
 
 def _profile_value(profile: dict, slug: str) -> str | None:
@@ -212,12 +282,26 @@ def _profile_value(profile: dict, slug: str) -> str | None:
     return value or None
 
 
+# Words that turn a statement into its opposite. "don't" normalizes to "don t".
+_NEGATIONS = {'not', 'no', 'never', 'cannot', 'cant', 'non', 'without', 'neither', 'nor', 'none'}
+
+
+def _negated(words: list[str]) -> bool:
+    return any(w in _NEGATIONS or (w == 't' and i and words[i - 1].endswith('n'))
+               for i, w in enumerate(words))
+
+
+def _content_words(words: list[str]) -> set[str]:
+    return {w for w in words if w not in _NEGATIONS and w != 't'}
+
+
 def _matching_option(value: str, options: list[str]) -> str | None:
     """The option that is this value, or that this value plainly names.
 
     Containment is by whole words, never characters: "Yes, I am now
-    authorized" contains the letters of "No", and a character match would
-    answer a work-authorization question with the opposite of what was saved.
+    authorized" contains the letters of "No". And an option is only a match if
+    it says yes or no the same way the value does: "Not currently authorized"
+    contains the word "authorized", but it is the "Not authorized" option.
     When the value names several options, the one it names first wins.
     """
     wanted = _normalize(value)
@@ -225,18 +309,24 @@ def _matching_option(value: str, options: list[str]) -> str | None:
         if _normalize(option) == wanted:
             return option
     wanted_words = wanted.split()
+    negated = _negated(wanted_words)
+    same_sense = [(o, _normalize(o).split()) for o in options]
+    same_sense = [(o, w) for o, w in same_sense if w and _negated(w) == negated]
     best: tuple[int, str] | None = None
-    for option in options:
-        words = _normalize(option).split()
-        if not words:
-            continue
+    for option, words in same_sense:
         at = _word_run_at(wanted_words, words)
         if at is not None:
             if best is None or at < best[0]:
                 best = (at, option)
         elif _word_run_at(words, wanted_words) is not None and best is None:
             best = (len(wanted_words), option)
-    return best[1] if best else None
+    if best:
+        return best[1]
+    # A negation can split the option's words ("Not currently authorized"):
+    # accept the one option whose other words all appear, and only one.
+    have = set(wanted_words)
+    fits = [o for o, w in same_sense if _content_words(w) and _content_words(w) <= have]
+    return fits[0] if len(fits) == 1 else None
 
 
 def _word_run_at(words: list[str], run: list[str]) -> int | None:
@@ -273,10 +363,18 @@ BANK_MATCH_THRESHOLD = 0.7
 
 
 def bank_answer(question: str, bank: list[dict]) -> str | None:
-    """The saved answer whose question means the same thing, or None."""
+    """The saved answer whose question means the same thing, or None.
+
+    For a sensitive question, the saved question must also be about the same
+    subject: "Do you have a disability?" and "Do you have a criminal record?"
+    share most of their words, and a near miss there is a false statement.
+    """
+    subjects = _sensitive_terms(question)
     best, best_score = None, 0.0
     for entry in bank:
         if not entry.get('answer'):
+            continue
+        if subjects and _sensitive_terms(entry.get('question', '')) != subjects:
             continue
         score = _similarity(question, entry.get('question', ''))
         if score > best_score:

@@ -42,8 +42,28 @@ export function planFill(fields, answers, { overwrite = false } = {}) {
 export function recordedSource(filled, current) {
   const now = String(current ?? '').trim();
   if (!filled) return now ? 'typed' : 'unanswered';
-  if (now !== String(filled.answer ?? '').trim()) return now ? 'edited' : 'unanswered';
+  if (now !== String(filled.answer ?? '').trim())
+    return now ? 'edited' : 'unanswered';
   return filled.source;
+}
+
+/**
+ * The source to record for one field when the form's answers are saved, or
+ * null to leave the field out.
+ *
+ * `filled` is what Lunaschal put there (this fill, or an earlier Fill visible
+ * or Draft field), read back from the field right after it went in. A field
+ * nothing filled could hold anything: the ATS's parse of the resume, a
+ * dropdown's preselected default, a draft from somewhere else, or the
+ * candidate's own typing from before the fill saw it. None of those is known
+ * to be the candidate's words, so they are not recorded. Only a change made
+ * after the fill first saw the field is, and that is 'typed'.
+ */
+export function sourceToRecord(filled, current, firstSeen) {
+  if (filled) return recordedSource(filled, current);
+  const now = String(current ?? '').trim();
+  if (!now || now === String(firstSeen ?? '').trim()) return null;
+  return 'typed';
 }
 
 /** "Filled 6 · 2 need you", the line the overlay shows after a fill. */

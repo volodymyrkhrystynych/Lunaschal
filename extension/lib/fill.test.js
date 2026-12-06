@@ -1,14 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { fillSummary, planFill, recordedSource } from './fill.js';
+import {
+  fillSummary,
+  planFill,
+  recordedSource,
+  sourceToRecord,
+} from './fill.js';
 
 const field = (filled = false) => ({ filled });
-const answer = (text, source = 'profile', extra = {}) => ({ answer: text, source, ...extra });
+const answer = (text, source = 'profile', extra = {}) => ({
+  answer: text,
+  source,
+  ...extra,
+});
 
 describe('planFill', () => {
   it('fills only empty fields that have an answer', () => {
     const { plan, needsYou } = planFill(
       [field(), field(true), field(), field()],
-      [answer('ada@example.com'), answer('Toronto'), answer('', 'unanswered'), answer('Two weeks', 'bank')]
+      [
+        answer('ada@example.com'),
+        answer('Toronto'),
+        answer('', 'unanswered'),
+        answer('Two weeks', 'bank'),
+      ]
     );
     expect(plan.map(p => p.index)).toEqual([0, 3]);
     expect(plan[1]).toEqual({ index: 3, answer: 'Two weeks', source: 'bank' });
@@ -24,7 +38,10 @@ describe('planFill', () => {
   });
 
   it('carries the sensitive flag through so the overlay can say why', () => {
-    const { needsYou } = planFill([field()], [answer('', 'unanswered', { sensitive: true })]);
+    const { needsYou } = planFill(
+      [field()],
+      [answer('', 'unanswered', { sensitive: true })]
+    );
     expect(needsYou).toEqual([{ index: 0, sensitive: true }]);
   });
 
@@ -58,6 +75,36 @@ describe('fillSummary', () => {
     expect(fillSummary(4, [{ sensitive: false }, { sensitive: true }])).toBe(
       'Filled 4 · 2 need you (1 only you can answer)'
     );
-    expect(fillSummary(0, [{ sensitive: false }])).toBe('Filled 0 · 1 needs you');
+    expect(fillSummary(0, [{ sensitive: false }])).toBe(
+      'Filled 0 · 1 needs you'
+    );
+  });
+});
+
+describe('sourceToRecord', () => {
+  const filled = (text, source) => ({ answer: text, source });
+
+  it('keeps what Lunaschal filled, as it was filled or edited', () => {
+    expect(sourceToRecord(filled('Ontario', 'generated'), 'Ontario', '')).toBe(
+      'generated'
+    );
+    expect(sourceToRecord(filled('Ontario', 'generated'), 'Quebec', '')).toBe(
+      'edited'
+    );
+  });
+
+  it('leaves out a field it never filled and nobody changed since', () => {
+    // A Draft-field answer from elsewhere, the ATS's resume parse, a
+    // preselected default: not known to be the candidate's words.
+    expect(
+      sourceToRecord(undefined, 'Parsed from resume', 'Parsed from resume')
+    ).toBeNull();
+    expect(sourceToRecord(undefined, 'No', 'No')).toBeNull();
+    expect(sourceToRecord(undefined, '', '')).toBeNull();
+  });
+
+  it('records a change made after the fill saw the field as typed', () => {
+    expect(sourceToRecord(undefined, 'My own words', '')).toBe('typed');
+    expect(sourceToRecord(undefined, 'Yes', 'No')).toBe('typed');
   });
 });

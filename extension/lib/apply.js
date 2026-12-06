@@ -18,31 +18,65 @@ import { downloadFilename } from './filename.js';
 
 const tabKey = tabId => `tab:${tabId}`;
 
+/**
+ * The part of a URL one company's application stays inside: the host, plus
+ * the first path segment where the host is shared by many employers
+ * (`boards.greenhouse.io/acme`, `jobs.lever.co/acme`). A multi-page Workday
+ * form keeps its scope from page to page; moving to another company's posting
+ * does not.
+ */
+export function applicationScope(url) {
+  try {
+    const { host, pathname } = new URL(url);
+    const first = pathname.split('/').filter(Boolean)[0] || '';
+    return `${host.toLowerCase()}/${first.toLowerCase()}`;
+  } catch {
+    return null;
+  }
+}
+
 export function createApplyHandlers({ api, fetchResume, memory }) {
-  async function rememberApplication(tabId, applicationId) {
-    await memory.set(tabKey(tabId), applicationId);
+  /** `url` is where the link was made; without one it holds on any page. */
+  async function rememberApplication(tabId, applicationId, url = null) {
+    await memory.set(tabKey(tabId), {
+      id: applicationId,
+      scope: url ? applicationScope(url) : null,
+    });
   }
 
   /**
-   * Which application this tab is. A choice made by hand in the popup wins;
-   * otherwise the server matches the URL, strictly — `urlmatch.py` returns
-   * nothing rather than a guess, since answers get filed under whatever this
-   * says.
+   * Which application this tab is. A choice made by hand in the popup wins,
+   * and so does an earlier URL match, while the tab stays on the same
+   * company's pages; once it leaves them, the server matches the new URL,
+   * strictly — `urlmatch.py` returns nothing rather than a guess, since
+   * answers get filed under whatever this says.
    */
   async function applicationForTab(tabId, url) {
-    const remembered = await memory.get(tabKey(tabId));
-    if (remembered) return remembered;
+    const stored = await memory.get(tabKey(tabId));
+    const remembered =
+      typeof stored === 'string' ? { id: stored, scope: null } : stored;
+    const here = url ? applicationScope(url) : null;
+    if (
+      remembered?.id &&
+      (!remembered.scope || !here || remembered.scope === here)
+    ) {
+      return remembered.id;
+    }
     if (!url) return null;
-    const found = await api(`/api/jobs/applications/for-url?url=${encodeURIComponent(url)}`);
+    const found = await api(
+      `/api/jobs/applications/for-url?url=${encodeURIComponent(url)}`
+    );
     const id = found?.application?.id || null;
-    if (id) await rememberApplication(tabId, id);
+    if (id) await rememberApplication(tabId, id, url);
     return id;
   }
 
   async function requireApplication(tabId, url) {
     const applicationId = await applicationForTab(tabId, url);
     if (!applicationId) {
-      throw new Error('No application is linked to this tab. Pick one from the Lunaschal menu.');
+      throw new Error(
+        'No application is linked to this tab. Pick one from the Lunaschal menu.'
+      );
     }
     return applicationId;
   }
@@ -50,10 +84,14 @@ export function createApplyHandlers({ api, fetchResume, memory }) {
   async function resumeFile(applicationId, ext = 'pdf') {
     const detail = await api(`/api/jobs/applications/${applicationId}`);
     const version = (detail.resumes || []).find(r => !r.purgedAt);
-    if (!version) throw new Error('No resume has been generated for this application yet.');
+    if (!version)
+      throw new Error('No resume has been generated for this application yet.');
     const file = await fetchResume(version.id, ext);
     const profile = await api('/api/jobs/profile');
-    return { name: downloadFilename(profile?.profile?.fullName || '', ext), ...file };
+    return {
+      name: downloadFilename(profile?.profile?.fullName || '', ext),
+      ...file,
+    };
   }
 
   const handlers = {
@@ -78,28 +116,34 @@ export function createApplyHandlers({ api, fetchResume, memory }) {
       return { applications: await api('/api/jobs/applications?status=ready') };
     },
 
-    async chooseApplication({ tabId, applicationId }) {
-      await rememberApplication(tabId, applicationId);
+    async chooseApplication({ tabId, applicationId, url }) {
+      await rememberApplication(tabId, applicationId, url);
       return { ok: true };
     },
 
     /** `mode: 'facts'` is "Fill visible": profile and saved answers only, no model. */
     async answerQuestions({ tabId, url, questions, mode }) {
       const applicationId = await requireApplication(tabId, url);
-      const result = await api(`/api/jobs/applications/${applicationId}/answers`, {
-        method: 'POST',
-        body: mode ? { questions, mode } : { questions },
-      });
+      const result = await api(
+        `/api/jobs/applications/${applicationId}/answers`,
+        {
+          method: 'POST',
+          body: mode ? { questions, mode } : { questions },
+        }
+      );
       return { applicationId, answers: result.answers || [] };
     },
 
     async recordAnswers({ tabId, url, answers }) {
       const applicationId = await applicationForTab(tabId, url);
       if (!applicationId) return { written: 0 };
-      const result = await api(`/api/jobs/applications/${applicationId}/recorded-answers`, {
-        method: 'POST',
-        body: { answers },
-      });
+      const result = await api(
+        `/api/jobs/applications/${applicationId}/recorded-answers`,
+        {
+          method: 'POST',
+          body: { answers },
+        }
+      );
       return { written: result.written };
     },
 

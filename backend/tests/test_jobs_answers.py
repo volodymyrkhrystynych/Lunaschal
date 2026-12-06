@@ -438,3 +438,73 @@ def test_the_route_passes_the_hint_and_the_facts_mode_through(client, monkeypatc
         {'label': 'Why do you want to work here?'},
     ]}).get_json()
     assert [a['answer'] for a in body['answers']] == ['M5V 0A1', '']
+
+
+# ---- second review: each of these filled something false in the candidate's name
+
+PERSON = {
+    'full_name': 'Ada Lovelace', 'location': 'Toronto, ON', 'city': 'Toronto',
+    'region': 'Ontario', 'country': 'Canada', 'salary_expectation': '$150k',
+    'work_authorization': 'Canadian citizen; authorized to work in Canada.',
+    'relocation_willingness': 'Yes, for Toronto.',
+    'links': [{'label': 'LinkedIn', 'url': 'https://linkedin.com/in/ada'},
+              {'label': 'Website', 'url': 'https://ada.dev'}],
+}
+
+
+def test_state_the_verb_is_not_a_province():
+    assert answers.profile_answer('Please state your expected salary', PERSON) == '$150k'
+    assert answers.profile_answer('Please state your gender', PERSON) is None
+    for label in ('State', 'State/Province', 'State of residence', 'Province'):
+        assert answers.profile_answer(label, PERSON) == 'Ontario', label
+
+
+def test_a_place_named_in_a_screening_question_does_not_answer_it():
+    for label in ('Are you legally authorized to work in this country?',
+                  'Legally authorized to work in this country'):
+        assert answers.profile_answer(label, PERSON) == PERSON['work_authorization'], label
+    assert answers.profile_answer('Are you willing to relocate to another city?', PERSON) == 'Yes, for Toronto.'
+    assert answers.profile_answer('Country', PERSON) == 'Canada'
+    assert answers.profile_answer('Are you willing to work at this location?', PERSON) is None
+
+
+def test_citizenship_never_gets_the_country_of_residence():
+    assert answers.profile_answer('Country of citizenship', PERSON) is None
+    assert answers.profile_answer('Citizenship', PERSON, autocomplete='country') is None
+    result = answers.answer_questions([{'label': 'Country of citizenship'}],
+                                      {'profile': PERSON, 'answers': []}, JOB, facts_only=True)
+    assert result[0]['source'] == 'unanswered' and result[0]['sensitive'] is True
+
+
+def test_an_option_must_say_yes_or_no_the_way_the_answer_does():
+    match = answers._matching_option
+    assert match('Not currently authorized', ['Authorized', 'Not authorized']) == 'Not authorized'
+    assert match('Authorized to work in Canada', ['Authorized', 'Not authorized']) == 'Authorized'
+    assert match("I don't need sponsorship", ['Yes', 'No']) is None
+    assert match('Prefer not to answer', ['Yes', 'No', 'Decline']) is None
+
+
+def test_a_sensitive_question_only_reuses_an_answer_about_the_same_thing():
+    bank = [{'question': 'Do you have a criminal record?', 'answer': 'No'}]
+    assert answers.bank_answer('Do you have a disability?', bank) is None
+    assert answers.bank_answer('Have you ever had a criminal record?', bank) == 'No'
+    assert answers.bank_answer('What is your disability status?',
+                               [{'question': 'Disability status', 'answer': 'No'}]) == 'No'
+
+
+def test_a_multi_part_eeo_answer_gives_the_part_asked_about():
+    eeo = dict(PERSON, eeo_answers='Gender: Male; Veteran: No; Disability: Yes')
+    loaded = {'profile': eeo, 'answers': []}
+    result = answers.answer_questions([
+        {'label': 'Self-identify: disability status', 'type': 'select', 'options': ['Yes', 'No']},
+        {'label': 'Self-identify: veteran status', 'type': 'select', 'options': ['Yes', 'No']},
+        {'label': 'Self-identify: race', 'type': 'select', 'options': ['Yes', 'No']},
+    ], loaded, JOB, facts_only=True)
+    assert [r['answer'] for r in result] == ['Yes', 'No', '']
+    plain = dict(PERSON, eeo_answers='Prefer not to answer.')
+    assert answers.profile_answer('Voluntary self-identification', plain) == 'Prefer not to answer.'
+
+
+def test_autocomplete_url_takes_the_link_the_label_names():
+    assert answers.profile_answer('LinkedIn profile', PERSON, autocomplete='url') == 'https://linkedin.com/in/ada'
+    assert answers.profile_answer('Website', PERSON, autocomplete='url') == 'https://ada.dev'

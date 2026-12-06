@@ -140,7 +140,15 @@
   }
 
   function labelTextFor(el) {
-    return (el.closest('label')?.textContent || el.value || '')
+    const forLabel = el.id
+      ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`)
+      : null;
+    return (
+      el.closest('label')?.textContent ||
+      forLabel?.textContent ||
+      el.value ||
+      ''
+    )
       .replace(/\s+/g, ' ')
       .trim();
   }
@@ -325,18 +333,21 @@
 
     // A field that already holds something is left alone — typed by the
     // candidate, or filled by the ATS from the resume. See lib/fill.js.
-    const { planFill, recordedSource } = await lib('fill');
+    const { planFill, sourceToRecord } = await lib('fill');
+    noteSeen(found);
     const filled = [];
-    const filledByIndex = new Map();
     const batchUndo = [];
     for (const step of planFill(found, answers).plan) {
       const field = found[step.index];
       const before = snapshot(field.element);
       if (fillOne(field, step.answer)) {
         batchUndo.push(before);
-        const entry = { label: field.label, answer: step.answer, source: step.source };
-        filled.push(entry);
-        filledByIndex.set(step.index, entry);
+        filled.push({
+          label: field.label,
+          answer: step.answer,
+          source: step.source,
+        });
+        noteFilled(field, step.source);
       }
     }
 
@@ -353,6 +364,7 @@
       );
       if (!revealed.length) break;
       revealed.forEach(field => seenElements.add(field.element));
+      noteSeen(revealed);
 
       for (let start = 0; start < revealed.length; start += CHUNK) {
         const batch = revealed.slice(start, start + CHUNK);
@@ -376,9 +388,12 @@
           const before = snapshot(field.element);
           if (fillOne(field, step.answer)) {
             batchUndo.push(before);
-            const entry = { label: field.label, answer: step.answer, source: step.source };
-            filled.push(entry);
-            filledByIndex.set(found.length + step.index, entry);
+            filled.push({
+              label: field.label,
+              answer: step.answer,
+              source: step.source,
+            });
+            noteFilled(field, step.source);
           }
         }
         found.push(...batch);
@@ -398,17 +413,27 @@
           label: 'Save answers to Lunaschal',
           onClick: async () => {
             try {
+              const answersToSave = answers
+                .map((a, i) => {
+                  // Read the DOM back rather than trusting what was sent: the
+                  // person may have corrected a field after it was filled.
+                  const current = currentValue(found[i]);
+                  const source = sourceToRecord(
+                    filledBy.get(found[i]?.element),
+                    current,
+                    firstSeen.get(found[i]?.element)
+                  );
+                  if (!source) return null;
+                  return {
+                    question: found[i]?.label ?? a.label,
+                    answer: current ?? a.answer,
+                    source,
+                    pageUrl: pageUrl(),
+                  };
+                })
+                .filter(Boolean);
               const { written } = await send('recordAnswers', {
-                answers: answers.map((a, i) => ({
-                  question: found[i]?.label ?? a.label,
-                  // The user may have corrected a field after it was filled;
-                  // read the DOM back rather than trusting what was sent, and
-                  // say so in the source — only the candidate's own words are
-                  // reused on later forms.
-                  answer: currentValue(found[i]) ?? a.answer,
-                  source: recordedSource(filledByIndex.get(i), currentValue(found[i])),
-                  pageUrl: pageUrl(),
-                })),
+                answers: answersToSave,
               });
               render({ title: `Saved ${written} answers` });
             } catch (error) {
@@ -449,7 +474,29 @@
       const chosen = group.find(r => r.checked);
       return chosen ? labelTextFor(chosen) : null;
     }
+    if (el.tagName.toLowerCase() === 'select') {
+      // The option's text, which is what an answer names; its value is
+      // often a code ("ON") or an id, and comparing against that would make
+      // every untouched fill look like a hand edit.
+      const option = el.options?.[el.selectedIndex];
+      return option ? option.text.trim() : null;
+    }
     return el.value ?? null;
+  }
+
+  // Who filled each field, read back right after it went in, and what each
+  // held when a fill first saw it. Saving the form's answers uses both to
+  // record only the candidate's own words as theirs (lib/fill.js).
+  const filledBy = new WeakMap();
+  const firstSeen = new WeakMap();
+  function noteFilled(field, source) {
+    filledBy.set(field.element, { answer: currentValue(field) ?? '', source });
+  }
+  function noteSeen(fields) {
+    for (const f of fields) {
+      if (!firstSeen.has(f.element))
+        firstSeen.set(f.element, currentValue(f) ?? '');
+    }
   }
 
   let lastEditable = null;
@@ -500,7 +547,9 @@
         });
         return;
       }
-      fillOne({ element: el, label }, answer.answer);
+      if (fillOne({ element: el, label }, answer.answer)) {
+        noteFilled({ element: el }, answer.source);
+      }
       render({
         title: 'Filled',
         items: [{ label, answer: answer.answer, source: answer.source }],
@@ -555,7 +604,9 @@
   document.addEventListener(
     'focusin',
     event => {
-      if (event.target?.matches?.('input, textarea, select, [contenteditable]')) {
+      if (
+        event.target?.matches?.('input, textarea, select, [contenteditable]')
+      ) {
         lastEditable = event.target;
       }
     },
@@ -602,7 +653,12 @@
   function visual() {
     const vv = window.visualViewport;
     return vv
-      ? { width: vv.width, height: vv.height, left: vv.offsetLeft, top: vv.offsetTop }
+      ? {
+          width: vv.width,
+          height: vv.height,
+          left: vv.offsetLeft,
+          top: vv.offsetTop,
+        }
       : { width: innerWidth, height: innerHeight, left: 0, top: 0 };
   }
 
@@ -673,7 +729,11 @@
       undo: undoLast,
       toggle: () => {
         el.classList.toggle('collapsed');
-        el.querySelector('.toggle').textContent = el.classList.contains('collapsed') ? 'L' : '–';
+        el.querySelector('.toggle').textContent = el.classList.contains(
+          'collapsed'
+        )
+          ? 'L'
+          : '–';
         placeBar();
       },
     };
@@ -692,11 +752,18 @@
     el.addEventListener('mousedown', event => event.preventDefault());
 
     // Dragging the bar anywhere; a press that barely moves is still a tap.
-    const { isDrag, clampPosition, toStored, storageKey } = await lib('overlay');
+    const { isDrag, clampPosition, toStored, storageKey } =
+      await lib('overlay');
     let start = null;
     el.addEventListener('pointerdown', event => {
       const rect = el.getBoundingClientRect();
-      start = { x: event.clientX, y: event.clientY, left: rect.left, top: rect.top, id: event.pointerId };
+      start = {
+        x: event.clientX,
+        y: event.clientY,
+        left: rect.left,
+        top: rect.top,
+        id: event.pointerId,
+      };
       dragged = false;
     });
     el.addEventListener('pointermove', event => {
@@ -710,7 +777,10 @@
       const view = visual();
       const size = { width: el.offsetWidth, height: el.offsetHeight };
       const at = clampPosition(
-        { x: start.left + now.x - start.x - view.left, y: start.top + now.y - start.y - view.top },
+        {
+          x: start.left + now.x - start.x - view.left,
+          y: start.top + now.y - start.y - view.top,
+        },
         size,
         view
       );
@@ -724,8 +794,14 @@
       const view = visual();
       const size = { width: el.offsetWidth, height: el.offsetHeight };
       const rect = el.getBoundingClientRect();
-      const stored = toStored({ x: rect.left - view.left, y: rect.top - view.top }, size, view);
-      chrome.storage.local.set({ [storageKey(location.hostname)]: stored }).catch(() => {});
+      const stored = toStored(
+        { x: rect.left - view.left, y: rect.top - view.top },
+        size,
+        view
+      );
+      chrome.storage.local
+        .set({ [storageKey(location.hostname)]: stored })
+        .catch(() => {});
       // The click that ends a drag lands after pointerup; let it see `dragged`.
       setTimeout(() => (dragged = false), 0);
     };
@@ -736,6 +812,8 @@
     window.visualViewport?.addEventListener('resize', placeBar);
     window.visualViewport?.addEventListener('scroll', placeBar);
     await placeBar();
+    // A fill that creates the bar has already pushed its undo step.
+    el.querySelector('.undo').hidden = undoStack.length === 0;
   }
 
   /** Empty fields on screen, filled from what the candidate has already said. */
@@ -775,7 +853,12 @@
       const before = snapshot(field.element);
       if (fillOne(field, step.answer)) {
         batchUndo.push(before);
-        filled.push({ label: field.label, answer: step.answer, source: step.source });
+        filled.push({
+          label: field.label,
+          answer: step.answer,
+          source: step.source,
+        });
+        noteFilled(field, step.source);
       } else {
         needsYou.push({ index: step.index, sensitive: false });
       }
@@ -789,22 +872,35 @@
 
   /** One field, the one the person was last in, answered on request. */
   async function draftField() {
-    const el = lastEditable && document.contains(lastEditable) ? lastEditable : null;
+    const el =
+      lastEditable && document.contains(lastEditable) ? lastEditable : null;
     if (!el || !el.matches?.('input, textarea, select')) {
-      render({ title: 'Lunaschal', error: 'Tap into a field first, then Draft field.' });
+      render({
+        title: 'Lunaschal',
+        error: 'Tap into a field first, then Draft field.',
+      });
       return;
     }
-    const { deriveLabel, classify, optionsFor, autocompleteOf } = await fields();
+    const { deriveLabel, classify, optionsFor, autocompleteOf } =
+      await fields();
     const label = deriveLabel(el);
     if (!label) {
-      render({ title: 'Lunaschal', error: 'That field has no readable label.' });
+      render({
+        title: 'Lunaschal',
+        error: 'That field has no readable label.',
+      });
       return;
     }
     render({ title: `Drafting “${label}”…` });
     try {
       const { answers } = await send('answerQuestions', {
         questions: [
-          { label, type: classify(el), options: optionsFor(el), autocomplete: autocompleteOf(el) },
+          {
+            label,
+            type: classify(el),
+            options: optionsFor(el),
+            autocomplete: autocompleteOf(el),
+          },
         ],
       });
       const answer = answers[0];
@@ -819,10 +915,18 @@
       }
       const before = snapshot(el);
       // Asked for this field by name, so it may replace what is there.
-      if (fillOne({ element: el, label }, answer.answer)) undoStack.push([before]);
+      if (fillOne({ element: el, label }, answer.answer)) {
+        undoStack.push([before]);
+        noteFilled({ element: el }, answer.source);
+      }
       await showBar();
-      render({ title: 'Drafted — check it', items: [{ label, answer: answer.answer, source: answer.source }] });
-      recordFilled([{ label, answer: answer.answer, source: answer.source }]).catch(() => {});
+      render({
+        title: 'Drafted — check it',
+        items: [{ label, answer: answer.answer, source: answer.source }],
+      });
+      recordFilled([
+        { label, answer: answer.answer, source: answer.source },
+      ]).catch(() => {});
     } catch (error) {
       render({ title: 'Lunaschal', error: error.message });
     }
@@ -836,10 +940,13 @@
       render({ title: 'Every field has something in it', items: [] });
       return;
     }
-    const current = lastEditable && document.contains(lastEditable) ? lastEditable : null;
+    const current =
+      lastEditable && document.contains(lastEditable) ? lastEditable : null;
     const after = current
       ? empty.find(
-          f => current.compareDocumentPosition(f.element) & Node.DOCUMENT_POSITION_FOLLOWING
+          f =>
+            current.compareDocumentPosition(f.element) &
+            Node.DOCUMENT_POSITION_FOLLOWING
         )
       : null;
     const target = (after || empty[0]).element;
@@ -853,7 +960,10 @@
     if (!batch) return;
     batch.slice().reverse().forEach(restore);
     if (bar) bar.el.querySelector('.undo').hidden = undoStack.length === 0;
-    render({ title: `Undid ${batch.length} field${batch.length === 1 ? '' : 's'}`, items: [] });
+    render({
+      title: `Undid ${batch.length} field${batch.length === 1 ? '' : 's'}`,
+      items: [],
+    });
   }
 
   /**
