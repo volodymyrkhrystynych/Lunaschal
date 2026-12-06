@@ -317,15 +317,26 @@ def test_backlog_route_pages_with_a_cursor(client, monkeypatch):
 # --- confirming a screenshot run's categories ---------------------------------
 
 
-def linked_event(entry_id, *, description=None, tags=None, classified_at=None):
+def linked_event(entry_id, *, description=None, tags=None, classified_at=None, run=True):
+    """An event linked to the entry; `run` makes it the entry's screenshot
+    run's, the only kind a context answer describes."""
     db = get_db()
     event_id = str(ULID())
     db.execute(
         'INSERT INTO calendar_events (id, title, description, date, time, end_time, journal_id,'
         ' category_tags, classified_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-        (event_id, 'Screenshots', description, '2026-10-13', '12:00', '12:20', entry_id,
-         tags, classified_at, YESTERDAY),
+        (event_id, 'Screenshots' if run else 'Dinner', description, '2026-10-13', '12:00',
+         '12:20', entry_id, tags, classified_at, YESTERDAY),
     )
+    if run:
+        db.execute(
+            'INSERT INTO journal_screenshot_sessions (entry_id, calendar_event_id, is_open,'
+            ' first_captured_at, last_captured_at, first_local_date, first_local_time,'
+            ' last_local_date, last_local_time, created_at, updated_at)'
+            ' VALUES (?,?,0,?,?,?,?,?,?,?,?)',
+            (entry_id, event_id, YESTERDAY, YESTERDAY, '2026-10-13', '12:00:00',
+             '2026-10-13', '12:20:00', YESTERDAY, YESTERDAY),
+        )
     db.commit()
     return event_id
 
@@ -359,8 +370,22 @@ def test_save_without_categories_queues_the_classifier(client, queued_jobs):
     event_id = linked_event(id, description='Kept')
     assert client.post(f'/api/journal/{id}/context-prompt',
                        json={'action': 'save', 'content': 'Gaming with friends'}).status_code == 200
-    assert {'kind': 'calendar.classify', 'target_id': event_id, 'payload': {}} in queued_jobs
+    assert [j for j in queued_jobs if j['kind'] == 'calendar.classify'] == [
+        {'kind': 'calendar.classify', 'target_id': event_id, 'payload': {}}]
     assert event_row(event_id)['description'] == 'Kept'
+
+
+def test_an_ordinary_event_linked_to_the_entry_is_not_the_runs(client, queued_jobs):
+    id = entry()
+    event_id = linked_event(id, tags='["family"]', classified_at=YESTERDAY, run=False)
+    prompt = client.post('/api/journal/context-prompts/prepare', json={}).get_json()[0]
+    assert prompt['calendarEvent'] is None
+    assert client.post(f'/api/journal/{id}/context-prompt',
+                       json={'action': 'save', 'content': 'Dinner out'}).status_code == 200
+    row = event_row(event_id)
+    assert (row['category_tags'], row['classified_at'], row['description']) == (
+        '["family"]', YESTERDAY, None)
+    assert not [j for j in queued_jobs if j['kind'] == 'calendar.classify']
 
 
 def test_save_rejects_categories_outside_the_vocabulary(client, queued_jobs):
@@ -418,3 +443,28 @@ def test_suggest_answers_503_while_inference_is_paused(client, monkeypatch):
     response = client.post(f'/api/journal/{entry()}/context-prompt/suggest-categories',
                            json={'content': 'Anything'})
     assert response.status_code == 503
+
+
+def test_suggest_answers_502_when_the_model_fails(client, monkeypatch):
+    from backend.ai import calendar as calendar_ai
+    from backend.ai import provider
+    monkeypatch.setattr(provider, 'is_ai_configured', lambda: True)
+
+    def down(*a, **k):
+        raise ConnectionError('llama-server is down')
+    monkeypatch.setattr(calendar_ai, 'chat_json', down)
+    response = client.post(f'/api/journal/{entry()}/context-prompt/suggest-categories',
+                           json={'content': 'Anything'})
+    assert response.status_code == 502
+
+
+def test_linked_context_skips_words_the_description_holds_and_keeps_the_captions():
+    from backend.ai import calendar as calendar_ai
+    id = entry(transcript='A boss fight', status='done')
+    db = get_db()
+    assert calendar_ai.linked_entry_context(db, id, words='Raid night', description='Raid night') \
+        == 'Screenshot: A boss fight'
+    long = 'x' * (calendar_ai.MAX_LINKED_CHARS * 2)
+    text = calendar_ai.linked_entry_context(db, id, words=long)
+    assert text.endswith('Screenshot: A boss fight')
+    assert len(text) <= calendar_ai.MAX_LINKED_CHARS

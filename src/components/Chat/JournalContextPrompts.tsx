@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, type FocusEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type JournalEntry } from '../../hooks/api';
 import { useClipStage } from '../../hooks/useClipStage';
@@ -46,7 +46,16 @@ function ContextModal({
       if (!touched) setCategories(next.filter(isEventCategory));
     },
   });
-  const suggestFromText = () => {
+  // A suggestion made from words since changed says nothing about the new
+  // ones: saving it would mark the run decided and the classifier would never
+  // read what was actually written.
+  const staleSuggestion =
+    !touched && suggestedFor !== null && suggestedFor !== text.trim();
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const suggestFromText = (e: FocusEvent) => {
+    // Leaving the box for Save is not a pause to suggest: the answer would
+    // arrive after the modal closed, and it is a P1 call that preempts.
+    if (e.relatedTarget === saveButton.current) return;
     const content = text.trim();
     if (!event || touched || !content || content === suggestedFor) return;
     if (suggest.isPending) return;
@@ -56,7 +65,9 @@ function ContextModal({
     mutationFn: async () => {
       // Save text before uploading clips so a fast transcript cannot race it.
       // Unticked chips send nothing, which leaves the run to the classifier.
-      const confirmed = event && categories.length ? categories : undefined;
+      // So does a suggestion made from words that have changed since.
+      const confirmed =
+        event && categories.length && !staleSuggestion ? categories : undefined;
       if (text.trim())
         await api.journal.resolveContextPrompt(
           entry.id,
@@ -176,9 +187,11 @@ function ContextModal({
           <p className="text-xs text-[var(--color-text-muted)]">
             {suggest.isError
               ? 'Could not suggest tags right now. Tick them yourself, or save and they are worked out later.'
-              : suggestedFor && !touched
-                ? 'Suggested from what you wrote. Untick anything that is wrong.'
-                : 'Leave them unticked and they are worked out from what you add.'}
+              : staleSuggestion
+                ? 'Suggested from what you wrote before. Suggest again, or save and they are worked out from the new words.'
+                : suggestedFor && !touched
+                  ? 'Suggested from what you wrote. Untick anything that is wrong.'
+                  : 'Leave them unticked and they are worked out from what you add.'}
           </p>
         </div>
       )}
@@ -193,6 +206,7 @@ function ContextModal({
       )}
       <div className="flex justify-end">
         <button
+          ref={saveButton}
           className={`${buttonClass} bg-[var(--color-primary)]/20 text-[var(--color-primary)]`}
           disabled={
             save.isPending ||

@@ -92,6 +92,9 @@ final class JournalContextModel: ObservableObject {
             feedProblem = "Couldn't load the entries waiting for context."
         }
         feedLoaded = true
+        // A first page that showed nothing has no card to scroll to, so
+        // nothing would ever ask for the second.
+        if feedProblem == nil, feed.isEmpty, feed.hasMore { await loadMore() }
     }
 
     /// The next page, once the last card has scrolled into view.
@@ -100,10 +103,16 @@ final class JournalContextModel: ObservableObject {
         loadingMore = true
         defer { loadingMore = false }
         let started = feedGeneration
+        var before: String? = cursor
         do {
-            let page = try await transport.journalContextBacklog(before: cursor)
-            guard started == feedGeneration else { return }
-            feed.append(unanswered(page))
+            // A page that adds no card leaves the spinner on screen with its
+            // onAppear already spent, so keep going until one does.
+            while let next = before {
+                let page = try await transport.journalContextBacklog(before: next)
+                guard started == feedGeneration else { return }
+                if feed.append(unanswered(page)) > 0 { break }
+                before = feed.hasMore ? feed.cursor : nil
+            }
         } catch {
             if !Task.isCancelled && started == feedGeneration { feedProblem = "Couldn't load more entries." }
         }
@@ -130,7 +139,7 @@ final class JournalContextModel: ObservableObject {
     /// leaves the run to the server's classifier, which reads the context.
     func save(_ prompt: JournalContextPrompt, text: String, categories: [String] = []) async -> String? {
         let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let confirmed = prompt.calendarEvent == nil ? [] : (JournalContextCategories.confirmed(categories) ?? [])
+        let confirmed = prompt.calendarEvent == nil ? [] : JournalContextCategories.confirmed(categories)
         // Text first: a fast transcript must not race the context write. The
         // clip stays in its durable draft if this request fails.
         if !content.isEmpty {
@@ -344,6 +353,7 @@ struct JournalContextCard: View {
                 }
             }
             Text(suggestFailed ? "Couldn't suggest tags right now. Tick them yourself, or save and they're worked out later."
+                 : chips.isStale(for: text) ? "Suggested from what you wrote before. Suggest again, or save and they're worked out from the new words."
                  : chips.isSuggested ? "Suggested from what you wrote. Untick anything that's wrong."
                  : "The screenshot run's calendar colours. Left unticked, they're worked out from your words.")
                 .font(.footnote).foregroundStyle(.secondary)
@@ -352,7 +362,9 @@ struct JournalContextCard: View {
     }
 
     private func suggest(force: Bool = false) {
-        guard prompt.calendarEvent != nil, !suggesting else { return }
+        // Save drops focus too, and an answer for a card being saved is
+        // thrown away — a P1 call that preempted background work for nothing.
+        guard prompt.calendarEvent != nil, !suggesting, !saving else { return }
         let words = text
         guard force ? !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     : chips.wantsSuggestion(for: words) else { return }
@@ -370,7 +382,7 @@ struct JournalContextCard: View {
         typing = false
         saving = true
         Task {
-            problem = await context.save(prompt, text: text, categories: chips.selected)
+            problem = await context.save(prompt, text: text, categories: chips.toSave(for: text))
             saving = false
             if problem == nil { onSaved() }
         }

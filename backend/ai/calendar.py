@@ -66,15 +66,24 @@ def category_prompt_text(title: str | None, description: str | None,
     return text
 
 
-def linked_entry_context(db, journal_id: str | None, *, words: str | None = None) -> str | None:
+def linked_entry_context(db, journal_id: str | None, *, words: str | None = None,
+                         description: str | None = None) -> str | None:
     """The linked entry's words (or `words`, when the caller has them first)
-    and its photos' captions, clipped. None when there is nothing to add."""
+    and its photos' captions, clipped. None when there is nothing to add.
+
+    Words the event's `description` already holds are left out: a context
+    answer is copied there, and the prompt carries the description anyway.
+    The captions get their share of the budget first, so a long answer
+    cannot crowd out the screenshots it was describing."""
     if not journal_id:
         return None
     if words is None:
         row = db.execute('SELECT raw_content, content FROM journal_entries WHERE id=?',
                          (journal_id,)).fetchone()
         words = (row['raw_content'] or row['content'] or '') if row else ''
+    words = (words or '').strip()
+    if words and words == (description or '').strip():
+        words = ''
     captions = [
         r['transcript'].strip() for r in db.execute(
             "SELECT transcript FROM journal_attachments WHERE entry_id=? AND kind='image'"
@@ -82,10 +91,12 @@ def linked_entry_context(db, journal_id: str | None, *, words: str | None = None
             (journal_id,),
         ).fetchall() if (r['transcript'] or '').strip()
     ][:MAX_LINKED_CAPTIONS]
-    parts = [words.strip()] if (words or '').strip() else []
-    parts += [f'Screenshot: {c}' for c in captions]
-    text = '\n'.join(parts)[:MAX_LINKED_CHARS]
-    return text or None
+    caption_text = '\n'.join(f'Screenshot: {c}' for c in captions)
+    if words:
+        caption_text = caption_text[:MAX_LINKED_CHARS // 2]
+    words = words[:max(0, MAX_LINKED_CHARS - len(caption_text) - 1)].strip()
+    text = '\n'.join(part for part in (words, caption_text) if part)
+    return text[:MAX_LINKED_CHARS] or None
 
 
 def _parse_categories(data) -> list[str]:
@@ -115,7 +126,8 @@ def classify_event_categories(event_id: str) -> None:
             return
 
         text = category_prompt_text(row['title'], row['description'],
-                                    linked_entry_context(db, row['journal_id']))
+                                    linked_entry_context(db, row['journal_id'],
+                                                         description=row['description']))
         categories = _parse_categories(
             chat_json(text, system=_CATEGORY_SYSTEM, schema=_CATEGORY_SCHEMA))
 

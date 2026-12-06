@@ -65,6 +65,19 @@ final class JournalContextTests: XCTestCase {
         XCTAssertEqual(chips.selected, ["leisure"], "a late answer leaves the tick alone")
     }
 
+    func testASuggestionForChangedWordsIsNotSaved() {
+        var chips = JournalContextCategories(existing: ["family"])
+        XCTAssertEqual(chips.toSave(for: "Dinner"), ["family"], "the event's own tags stand until replaced")
+        chips.suggest(["leisure"], for: "Game night")
+        XCTAssertFalse(chips.isStale(for: " Game night "))
+        XCTAssertEqual(chips.toSave(for: "Game night"), ["leisure"])
+        XCTAssertTrue(chips.isStale(for: "Sprint planning at work"))
+        XCTAssertEqual(chips.toSave(for: "Sprint planning at work"), [])
+        chips.toggle("work")
+        XCTAssertFalse(chips.isStale(for: "Sprint planning at work"), "a tick confirms whatever the words")
+        XCTAssertEqual(chips.toSave(for: "Sprint planning at work"), ["leisure", "work"])
+    }
+
     func testChipsCapAtThreeAndStartFromTheEventsTags() {
         var chips = JournalContextCategories(existing: ["work", "bogus"])
         XCTAssertEqual(chips.selected, ["work"])
@@ -82,12 +95,13 @@ final class JournalContextTests: XCTestCase {
         let (a, b, c, d) = (try prompt("A"), try prompt("B"), try prompt("C"), try prompt("D"))
         var feed = JournalContextFeed()
         XCTAssertTrue(feed.hasMore)
-        feed.reset(with: .init(items: [a, b], next: "2:B"))
+        XCTAssertEqual(feed.reset(with: .init(items: [a, b], next: "2:B")), 2)
         XCTAssertEqual(feed.cursor, "2:B")
         feed.remove("A")
         // A page fetched before the answer, overlapping the first.
-        feed.append(.init(items: [a, b, c], next: "1:C"))
+        XCTAssertEqual(feed.append(.init(items: [a, b, c], next: "1:C")), 1)
         XCTAssertEqual(feed.items.map(\.id), ["B", "C"])
+        XCTAssertEqual(feed.append(.init(items: [a, b], next: "1:C")), 0, "nothing new is reported as nothing")
         feed.append(.init(items: [d], next: nil))
         XCTAssertFalse(feed.hasMore)
         XCTAssertNil(feed.cursor)

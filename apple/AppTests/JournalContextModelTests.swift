@@ -122,6 +122,32 @@ final class JournalContextModelTests: XCTestCase {
         XCTAssertEqual(model.feed.items.map(\.id), ["01B", "01C"])
     }
 
+    /// Pages by number; the first ones may hold nothing the feed can show.
+    private actor Pages: JournalContextTransport {
+        let pages: [[JournalContextPrompt]]
+        var served = 0
+        init(_ pages: [[JournalContextPrompt]]) { self.pages = pages }
+
+        func journalContextPrompts() -> [JournalContextPrompt] { [] }
+        func resolveJournalContext(_ id: String, resolution: JournalContextResolution) {}
+        func journalContextBacklog(before: String?) -> JournalContextBacklogPage {
+            let at = before.flatMap(Int.init) ?? 0
+            served += 1
+            return JournalContextBacklogPage(items: pages[at], next: at + 1 < pages.count ? String(at + 1) : nil)
+        }
+    }
+
+    func testAPageThatShowsNothingFetchesTheNextOne() async throws {
+        let c = try prompt("01C")
+        let server = Pages([[], [], [c]])
+        let model = JournalContextModel(capture: try CaptureModel(store: CaptureStore(root: root)), transport: server)
+        await model.reloadFeed()
+        XCTAssertEqual(model.feed.items.map(\.id), ["01C"], "an empty first page is not 'Nothing waiting'")
+        XCTAssertFalse(model.feed.hasMore)
+        let served = await server.served
+        XCTAssertEqual(served, 3)
+    }
+
     func testSavingAScreenshotRunSendsTheConfirmedTags() async throws {
         let screenshots = try run(ULID.make()), plain = try prompt(ULID.make())
         let server = Feed([screenshots, plain])

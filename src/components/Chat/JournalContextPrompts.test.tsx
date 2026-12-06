@@ -151,6 +151,48 @@ it('suggests tags from the context and saves the confirmed ones', async () => {
   );
 });
 
+it('does not save a suggestion made from words changed since', async () => {
+  vi.mocked(api.journal.contextPrompts).mockResolvedValue([run]);
+  vi.mocked(api.journal.suggestContextCategories).mockResolvedValue({
+    categories: ['leisure'],
+  });
+  mount();
+  fireEvent.click(await screen.findByText('Add context'));
+  const box = screen.getByLabelText('What was happening?');
+  fireEvent.change(box, { target: { value: 'Game night' } });
+  fireEvent.blur(box);
+  await waitFor(() =>
+    expect((screen.getByLabelText('Leisure') as HTMLInputElement).checked).toBe(
+      true
+    )
+  );
+  fireEvent.change(box, { target: { value: 'Sprint planning at work' } });
+  fireEvent.click(screen.getByText('Save context'));
+  await waitFor(() =>
+    expect(api.journal.resolveContextPrompt).toHaveBeenCalledWith(
+      'entry-one',
+      'save',
+      'Sprint planning at work',
+      undefined
+    )
+  );
+});
+
+it('does not ask for a suggestion when the box is left for Save', async () => {
+  vi.mocked(api.journal.contextPrompts).mockResolvedValue([run]);
+  mount();
+  fireEvent.click(await screen.findByText('Add context'));
+  const box = screen.getByLabelText('What was happening?');
+  fireEvent.change(box, { target: { value: 'Game night' } });
+  const save = screen.getByText('Save context');
+  fireEvent.blur(box, { relatedTarget: save });
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(api.journal.resolveContextPrompt).toHaveBeenCalled()
+  );
+  expect(api.journal.suggestContextCategories).not.toHaveBeenCalled();
+});
+
 it('never lets a suggestion override chips ticked by hand', async () => {
   vi.mocked(api.journal.contextPrompts).mockResolvedValue([run]);
   vi.mocked(api.journal.suggestContextCategories).mockResolvedValue({

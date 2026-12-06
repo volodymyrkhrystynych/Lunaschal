@@ -53,7 +53,7 @@ public struct JournalContextResolution: Encodable {
     public init(action: JournalContextAction, content: String? = nil, categories: [String]? = nil) {
         self.action = action
         self.content = action == .save ? content?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-        let confirmed = action == .save ? categories.flatMap(JournalContextCategories.confirmed) : nil
+        let confirmed = action == .save ? categories.map(JournalContextCategories.confirmed) : nil
         self.categories = confirmed?.isEmpty == false ? confirmed : nil
     }
 }
@@ -97,7 +97,7 @@ public struct JournalContextCategories: Equatable {
     public private(set) var suggestedFor: String?
 
     public init(existing: [String] = []) {
-        selected = Self.confirmed(existing) ?? []
+        selected = Self.confirmed(existing)
     }
 
     public var isSuggested: Bool { suggestedFor != nil && !touched && !selected.isEmpty }
@@ -123,11 +123,25 @@ public struct JournalContextCategories: Equatable {
     public mutating func suggest(_ categories: [String], for content: String) {
         suggestedFor = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !touched else { return }
-        selected = Self.confirmed(categories) ?? []
+        selected = Self.confirmed(categories)
+    }
+
+    /// Whether the chips show a suggestion made from words that have changed
+    /// since — untouched by hand, so they say nothing about the new words.
+    public func isStale(for content: String) -> Bool {
+        !touched && suggestedFor != nil
+            && suggestedFor != content.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// What to save as confirmed with `content`. A stale suggestion is not
+    /// confirmed: it would mark the run decided, and the classifier would
+    /// never read what was actually written.
+    public func toSave(for content: String) -> [String] {
+        isStale(for: content) ? [] : selected
     }
 
     /// Valid, de-duplicated, capped at three, in the server's vocabulary.
-    public static func confirmed(_ categories: [String]) -> [String]? {
+    public static func confirmed(_ categories: [String]) -> [String] {
         var out: [String] = []
         for category in categories where CalendarCategory.all.contains(category) && !out.contains(category) {
             out.append(category)
@@ -151,18 +165,24 @@ public struct JournalContextFeed: Equatable {
     public var isEmpty: Bool { items.isEmpty }
 
     /// Starts over from the newest. What was answered stays answered.
-    public mutating func reset(with page: JournalContextBacklogPage) {
+    @discardableResult
+    public mutating func reset(with page: JournalContextBacklogPage) -> Int {
         items = []
         cursor = nil
         hasMore = true
-        append(page)
+        return append(page)
     }
 
-    public mutating func append(_ page: JournalContextBacklogPage) {
+    /// Returns how many cards the page added: none means the next one has to
+    /// be fetched without waiting for a scroll, which can no longer happen.
+    @discardableResult
+    public mutating func append(_ page: JournalContextBacklogPage) -> Int {
         let known = Set(items.map(\.id)).union(removed)
-        items += page.items.filter { !known.contains($0.id) }
+        let fresh = page.items.filter { !known.contains($0.id) }
+        items += fresh
         cursor = page.next
         hasMore = page.next != nil
+        return fresh.count
     }
 
     public mutating func remove(_ id: String) {

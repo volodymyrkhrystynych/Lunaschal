@@ -1,4 +1,5 @@
 import json
+import logging
 import queue
 import re
 import threading
@@ -30,6 +31,8 @@ from backend.imaging import HEIC_EXTS, transcode_to_jpeg
 from backend.learning.review_cards import carry_review_card, ensure_review_card
 from backend.study import youtube
 from backend.tags import tags_json
+
+logger = logging.getLogger(__name__)
 
 bp = Blueprint('journal', __name__, url_prefix='/api/journal')
 
@@ -255,20 +258,33 @@ def context_prompt_backlog():
     })
 
 
+_CONTEXT_EVENT_SQL = (
+    'SELECT s.entry_id, e.id, e.description, e.category_tags, e.classified_at'
+    ' FROM journal_screenshot_sessions s'
+    ' JOIN calendar_events e ON e.id = s.calendar_event_id'
+)
+
+
 def _context_event(db, entry_id: str):
-    """The calendar event a context answer also describes: a screenshot run's.
-    The oldest, should a second ever be linked to the same entry."""
-    return db.execute(
-        'SELECT id, description, category_tags, classified_at FROM calendar_events'
-        ' WHERE journal_id=? ORDER BY created_at, id LIMIT 1', (entry_id,),
-    ).fetchone()
+    """The calendar event a context answer also describes: the screenshot
+    run's, found through its session. An ordinary event that merely links to
+    the entry (`calendar_events.journal_id`) is not one; its categories are
+    the person's to set in Calendar."""
+    return db.execute(f'{_CONTEXT_EVENT_SQL} WHERE s.entry_id=?', (entry_id,)).fetchone()
 
 
 def _enrich_with_context_event(db, entries: list[dict]) -> list[dict]:
     """`calendarEvent: {id, categoryTags}` on each prompt whose entry has an
     event, so the context screen can offer its categories for confirming."""
+    if not entries:
+        return entries
+    ids = [entry['id'] for entry in entries]
+    rows = db.execute(
+        f'{_CONTEXT_EVENT_SQL} WHERE s.entry_id IN ({",".join("?" * len(ids))})', ids,
+    ).fetchall()
+    events = {row['entry_id']: row for row in rows}
     for entry in entries:
-        event = _context_event(db, entry['id'])
+        event = events.get(entry['id'])
         entry['calendarEvent'] = None if event is None else {
             'id': event['id'],
             'categoryTags': _json_list(event['category_tags']),
@@ -296,22 +312,32 @@ def suggest_context_categories(id):
     if not isinstance(content, str):
         return jsonify({'error': 'content must be a string'}), 400
     db = get_db()
-    if db.execute('SELECT 1 FROM journal_entries WHERE id=?', (id,)).fetchone() is None:
+    entry = db.execute('SELECT title FROM journal_entries WHERE id=?', (id,)).fetchone()
+    if entry is None:
         return jsonify({'error': 'Not found'}), 404
     linked = calendar_ai.linked_entry_context(db, id, words=content)
     if not linked or not is_ai_configured():
         return jsonify({'categories': []})
-    title = db.execute('SELECT title FROM journal_entries WHERE id=?', (id,)).fetchone()['title']
-    return jsonify({'categories': calendar_ai.suggest_categories(
-        calendar_ai.category_prompt_text(title, None, linked))})
+    try:
+        categories = calendar_ai.suggest_categories(
+            calendar_ai.category_prompt_text(entry['title'], None, linked))
+    except InferencePaused:
+        raise
+    except Exception as e:
+        # A suggestion is optional: the person can tick chips, or save and let
+        # the classifier decide. A dead model is a 502, not a traceback.
+        logger.warning('Category suggestion failed for %s: %s', id, e)
+        return jsonify({'error': 'Could not suggest categories right now'}), 502
+    return jsonify({'categories': categories})
 
 
 def _apply_context_to_event(db, entry_id: str, content: str, categories: dict) -> None:
     """A context answer describes the screenshot run's event too: its words
     become the event's description if it has none, and the categories the
     person confirmed are its tags. Without confirmed ones the classifier
-    judges it from those words, in the background. Runs before the entry's
-    text is appended, so `_append_entry_text` sees it already decided."""
+    judges it from those words: clearing `classified_at` here is what makes
+    `_append_entry_text` (which runs next) queue it, once. Runs before the
+    entry's text is appended, so the classifier reads the new words."""
     event = _context_event(db, entry_id)
     if event is None:
         return
@@ -324,8 +350,6 @@ def _apply_context_to_event(db, entry_id: str, content: str, categories: dict) -
         updates.update(classified_at=None, classification_error=None)
     if updates:
         build_update(db, 'calendar_events', updates, 'id=?', (event['id'],))
-    if 'classified_at' not in categories:
-        jobs.enqueue('calendar.classify', event['id'], commit=False)
 
 
 def _reclassify_context_event(db, entry_id: str) -> None:
