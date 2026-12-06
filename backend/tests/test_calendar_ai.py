@@ -122,11 +122,43 @@ def test_classify_event_categories_llm_failure_records_error_and_stays_pending(c
 
 
 def test_prompt_text_includes_title_and_description():
-    text = calendar_ai._prompt_text(
-        {'title': 'Family walk', 'description': 'Walked around the block with the kids.'}
-    )
+    text = calendar_ai.category_prompt_text('Family walk', 'Walked around the block with the kids.')
     assert 'Family walk' in text
     assert 'Walked around the block with the kids.' in text
+
+
+def test_classify_reads_the_linked_entry_and_its_captions(client, monkeypatch):
+    """A screenshot run's event is titled "Screenshots" with no description;
+    what it was is in the entry's context and the shots' captions."""
+    db = get_db()
+    entry_id = str(ULID())
+    now = int(time.time())
+    db.execute(
+        'INSERT INTO journal_entries (id, content, raw_content, created_at, updated_at)'
+        ' VALUES (?,?,?,?,?)',
+        (entry_id, 'Planning the sprint', 'Planning the sprint', now, now),
+    )
+    db.execute(
+        "INSERT INTO journal_attachments (id, entry_id, kind, name, path, position,"
+        " transcript, transcript_status, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        (str(ULID()), entry_id, 'image', 'shot', 'x.png', 0,
+         'A Jira board with tickets', 'done', now),
+    )
+    event_id = _insert_event(db, title='Screenshots', description=None)
+    db.execute('UPDATE calendar_events SET journal_id=? WHERE id=?', (entry_id, event_id))
+    db.commit()
+
+    seen = []
+    monkeypatch.setattr(calendar_ai, 'is_ai_configured', lambda: True)
+    monkeypatch.setattr(calendar_ai, 'chat_json',
+                        lambda text, system=None, schema=None: seen.append(text) or {'categories': ['work']})
+
+    calendar_ai.classify_event_categories(event_id)
+
+    assert 'Planning the sprint' in seen[0]
+    assert 'A Jira board with tickets' in seen[0]
+    row = db.execute('SELECT category_tags FROM calendar_events WHERE id=?', (event_id,)).fetchone()
+    assert row['category_tags'] == '["work"]'
 
 
 # --- parse_event_voice_edit: the day view's mic button ----------------------
