@@ -484,6 +484,23 @@ push` are in `tools/push-fixtures/`.
   pass; one the server turns down is said on the screen. The last feed loaded
   is kept, so it still reads offline. Passed in simulator offline (iPhone deck
   and iPad list); not yet run against a server or verified on device.
+- Jobs → Applications is what has come of a Queue: ready to send (newest
+  first), still being built (or why the worker gave up), and sent. Archived and
+  closed applications stay in the web's Archive. An application opens on its
+  resume review: the summary, then every bullet on the resume, with a reworded
+  one shown over your original wording and anything the rewrite says that the
+  original never did — a number, a capitalised or symbol-bearing name (Kafka,
+  C++), a verb like "led" — flagged. That check is Core's `NewClaims`, not a
+  model, and it over-flags on purpose. Fix the wording edits the summary and
+  bullet text (the server keeps company, role and original); Get the PDF
+  downloads it under the server's filename for the share sheet, so it can be
+  saved to Files and picked by a job site's upload button; the Answer Kit
+  answers a pasted list of the form's questions with tap-to-copy answers, each
+  saying whether it came from the profile, a saved answer, or was written for
+  this job; Mark as sent locks the resume. Changes go straight to the server
+  and are followed by a fresh read; the last list and each application read
+  offline. Passed in simulator offline from the fixture; not yet run against a
+  server or verified on device.
 - Jobs → Profile edits the master profile every tailored resume is built
   from: contact and links, the standard answers forms ask for, roles and their
   accomplishments (add, reword, reorder, delete), skills, education and saved
