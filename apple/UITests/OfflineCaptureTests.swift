@@ -1401,6 +1401,32 @@ final class OfflineCaptureTests: XCTestCase {
                       || app.textFields["job-profile-bullet"].waitForExistence(timeout: 1))
     }
 
+    // The fixture's applications, with no server: grouped Ready / Being
+    // built / Sent, and the ready one's review marks what its rewrite added
+    // that the original never said, beside the actions to send it.
+    func testApplicationsGroupAndFlagNewClaimsOffline() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-jobsFeedFixture")
+        app.launch()
+        openMore(app, "Jobs")
+        let applications = app.buttons["jobs-applications"]
+        XCTAssertTrue(applications.waitForExistence(timeout: 5))
+        applications.tap()
+        XCTAssertTrue(app.staticTexts["Ready to send (2)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Being built (1)"].exists)
+        XCTAssertTrue(app.staticTexts["Sent (1)"].exists)
+
+        app.buttons["job-application-01K7ZZZZZZZZZZZZZZZZZZZZA1"].tap()
+        let flag = app.staticTexts["job-bullet-new-claims"].firstMatch
+        XCTAssertTrue(flag.waitForExistence(timeout: 5))
+        XCTAssertEqual(flag.label, "New: Led, Kafka, 40%")
+        XCTAssertTrue(app.staticTexts["Helped rebuild the billing pipeline in Python."].exists)
+        let sent = app.buttons["job-application-sent"]
+        for _ in 0..<4 where !sent.isHittable { app.swipeUp() }
+        XCTAssertTrue(sent.exists)
+        XCTAssertTrue(app.buttons["job-application-answers"].exists)
+    }
+
     // The fixture's one project: a pinned character note, and a discussion
     // whose reply staged an addition to that note. With no server nothing is
     // fetched; this checks the screens and the card render from a reply.

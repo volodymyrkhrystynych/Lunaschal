@@ -100,6 +100,12 @@ struct JobsFeedView: View {
                 }
             }
             ToolbarItem(placement: .primaryAction) {
+                NavigationLink { JobApplicationsView(capture: capture) } label: {
+                    Label("Applications", systemImage: "tray.full")
+                }
+                .accessibilityIdentifier("jobs-applications")
+            }
+            ToolbarItem(placement: .primaryAction) {
                 NavigationLink { JobProfileView(model: profile) } label: {
                     Label("Profile", systemImage: "person.text.rectangle")
                 }

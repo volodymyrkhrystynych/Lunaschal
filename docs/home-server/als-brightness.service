@@ -1,0 +1,12 @@
+[Unit]
+Description=Wall dashboard backlight follows ambient light (capped at 50%)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/bin/als-brightness
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target

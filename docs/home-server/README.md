@@ -150,9 +150,9 @@ Today a job is deferred only when inference is paused or preempted. Any other ex
 
 ## 5. Wall dashboard
 
-Mockup: [dashboard-mockup.html](dashboard-mockup.html), sample data only. Open it in a browser; `+`/`-` change the text size, `m` cycles the modes.
+Mockup: [dashboard-mockup.html](dashboard-mockup.html), sample data only. Open it in a browser; `+`/`-` change the text size, `m` cycles the modes. It is running on the Surface as a Chromium kiosk.
 
-**You decided:** a Surface-only web app, separate from the regular one and exempt from iOS-first. Weather gets the most space, with some to-dos and past performance. Landscape (the Surface is taped to the wall), manually adjustable text size, default 20. Touch stays off because of phantom touch.
+**You decided:** a Surface-only web app, separate from the regular one and exempt from iOS-first. Weather gets the most space, with some to-dos and past performance. Landscape (the Surface is taped to the wall), manually adjustable text size, default 18. Touch stays off because of phantom touch. A Weather Network-style radar map takes the most space; current temperature with feels-like, high, low and humidity (low/medium/high) sits beside the clock. Rain, snow and ice are shown in one radar map. Past performance is a row of 12-week trend lines; habits show their last two weeks. Night mode (clock only) runs from midnight to 06:00. The pointer hides when the mouse is still. Brightness follows the room's light and never goes above 50%, because the Surface runs warm.
 
 **Recommended:** display-only with its own read-only token; weather always for the saved Home, never posting a location; no weight, spending, journal, selfies or email on screen; Chromium under `cage`. Show the last data and its age if Luna is down.
 
@@ -161,6 +161,31 @@ Mockup: [dashboard-mockup.html](dashboard-mockup.html), sample data only. Open i
 - New backend work: multi-day forecast and one combined read-only endpoint.
 - Budget 0.5–1 GB RAM for the browser. Measure before adding Jellyfin.
 - Update Arch deliberately, after a backup.
+
+### Checked on the Surface (2026-12-04)
+
+- **Hardware:** Surface Pro 3, i5-4300U, 3.7 GB RAM plus 8 GB swap, 128 GB SSD (84 GB free). Arch, stock kernel, Hyprland with a Lua config.
+- **Screen:** 2160×1440 at Hyprland scale 2, so pages see **1080×720**. Chromium is installed, and the kiosk runs under Hyprland rather than `cage`. Touch is already disabled in the Hyprland config.
+- **Battery:** 81% of design capacity after 634 cycles, held at 100%, with **no charge limit available**. This model is prone to swelling, so inspect it regularly.
+- **Ethernet adapter:** RTL8152, **100 Mbps only**, on a USB 2.0 hub, with no link when checked. Enough for Luna and five 1080p streams; an RTL8153 adapter would give gigabit.
+- **Fonts:** `system-ui` resolves to Adwaita Mono there, so the page names `Adwaita Sans` first.
+- **Memory:** the kiosk adds about 0.3–0.4 GB.
+- **Fit:** at text 20 on 1080×720, the rain chart and the morning briefing did not fit, so the default is now 18. Sections that still do not fit are dropped in a fixed order. The fit check measures the page's own box: the once-a-minute burn-in shift used to count as overflow and made sections vanish every other minute.
+- **Radar:** Environment Canada's GeoMet WMS over a darkened OpenStreetMap image at zoom 7, centred on Toronto. The last hour loops. The layer is `Radar_1km_SfcPrecipType`, a frame every 6 minutes: rain, snow, mixed and freezing rain in one map, typed from dual-polarization radar plus the HRDPS surface temperature, with a Rain/Snow/Mix/Ice key on the map. It replaced `RADAR_1KM_RRAI`, which is rain rate only and drew snow as rain. `radar-base.jpg` lives only on the Surface, beside the page.
+
+### Tried with live data (2026-12-05)
+
+The mockup was filled from production's API (read only) and shown on the wall. The committed file keeps sample data; these are the changes that came out of it:
+
+- **Past performance is one row per measure**, not one combined chart: sleep, focus, outside, workouts, journal entries and applications, each with a 12-week line scaled to its own range, this week's value and the 12-week average. Their units differ too much to share an axis read from across a room. The rows replaced the activity heatmap, the 7-night sleep chart and "This week vs last".
+- **Habits show the last 14 days as filled boxes**, today outlined, with the streak beside them. Real habit names are long ("10 minutes of chores"), so the wall needs a short name; a user-written one, with the AI suggesting it, is the plan.
+- **To-dos and habits are 14px** (of the default 18, so they still follow `+`/`-`). To-dos fill whatever room is left, up to 12, and the radar takes whatever height the trend rows leave.
+- **An empty day says "Nothing planned"** rather than leaving a bare heading.
+- **Gaps in the data:** the weather sync stores a condition code per hour and no chance of rain, rain/snow split or snowfall amount, so the hourly chart can only be drawn from conditions. Open-Meteo has `precipitation_probability`, `rain`, `snowfall` and `snow_depth`. Focus (work/leisure switching) has only about a week of history so far.
+- **The kiosk is started by hand**, not from the Hyprland config, so a reboot leaves the wall blank.
+- **Time zone:** the Surface was on UTC, which put the page in night mode all evening. The kiosk is launched with `TZ=America/Toronto`; set the system zone with `timedatectl` to fix it for good.
+- **Pointer:** Hyprland's `cursor.inactive_timeout = 3`. The page's own `cursor: none` only works after the mouse has moved over it once.
+- **Brightness:** [als-brightness.py](als-brightness.py) with [als-brightness.service](als-brightness.service), a `systemd --user` unit. It reads the ambient light sensor (`iio` device `als`) every 2 s and sets the backlight on a log curve from 4% in the dark to the 50% cap at about 170 lux. It averages over about 15 s and moves at most 1% per step, so it never flickers. It writes through logind's `SetBrightness` on the seat0 session, so it needs no root or udev rule.
 
 ## 6. If the Pi is unusable
 
@@ -181,7 +206,7 @@ Moving Luna before changing public access avoids debugging both at once.
 ## Open questions
 
 - [ ] Any signs of battery swelling on the Surface?
-- [ ] Is text size 20 readable from where you stand?
+- [ ] Is text size 18 readable from where you stand?
 - [ ] OK to create the two branches?
 - [ ] mTLS or WireGuard for your own devices?
 - [ ] Which Pi and OS? `cat /proc/device-tree/model; cat /etc/os-release`
