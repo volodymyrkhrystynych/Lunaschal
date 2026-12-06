@@ -22,6 +22,14 @@
     return fieldsModule;
   }
 
+  const modules = {};
+  async function lib(name) {
+    if (!modules[name]) {
+      modules[name] = await import(chrome.runtime.getURL(`lib/${name}.js`));
+    }
+    return modules[name];
+  }
+
   function send(type, payload = {}) {
     return new Promise((resolve, reject) => {
       chrome.runtime.sendMessage({ type, ...payload }, response => {
@@ -132,7 +140,15 @@
   }
 
   function labelTextFor(el) {
-    return (el.closest('label')?.textContent || el.value || '')
+    const forLabel = el.id
+      ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`)
+      : null;
+    return (
+      el.closest('label')?.textContent ||
+      forLabel?.textContent ||
+      el.value ||
+      ''
+    )
       .replace(/\s+/g, ' ')
       .trim();
   }
@@ -178,7 +194,7 @@
     shadow.innerHTML = `
       <style>
         .panel {
-          position: fixed; right: 16px; bottom: 16px; width: 340px;
+          position: fixed; right: 16px; bottom: 76px; width: min(340px, calc(100vw - 32px));
           max-height: 60vh; overflow-y: auto; z-index: 2147483647;
           font: 13px/1.45 system-ui, sans-serif; color: #f4f4f5;
           background: #18181b; border: 1px solid #3f3f46; border-radius: 10px;
@@ -273,6 +289,31 @@
     });
   }
 
+  /**
+   * Answers for a batch of fields, one per field and in order. Only the empty
+   * ones are asked about: a fill never overwrites a field that holds
+   * something, so drafting an answer for one would spend a model call (on
+   * the lane someone is waiting on) only to throw it away.
+   */
+  async function answersFor(batch) {
+    const asked = batch.filter(f => !f.filled);
+    const response = asked.length
+      ? await send('answerQuestions', {
+          questions: asked.map(f => ({
+            label: f.label,
+            type: f.type,
+            options: f.options,
+            autocomplete: f.autocomplete,
+          })),
+        })
+      : { answers: [] };
+    const got = response.answers || [];
+    let next = 0;
+    return batch.map(f =>
+      f.filled ? { label: f.label, answer: '', source: 'kept' } : got[next++]
+    );
+  }
+
   async function fillForm() {
     render({ title: 'Reading the form…' });
     const { collectFields } = await fields();
@@ -297,14 +338,7 @@
     try {
       for (let start = 0; start < found.length; start += CHUNK) {
         const batch = found.slice(start, start + CHUNK);
-        const response = await send('answerQuestions', {
-          questions: batch.map(f => ({
-            label: f.label,
-            type: f.type,
-            options: f.options,
-          })),
-        });
-        answers.push(...response.answers);
+        answers.push(...(await answersFor(batch)));
         if (found.length > CHUNK) {
           render({ title: `Answering… ${answers.length} of ${found.length}` });
         }
@@ -314,18 +348,25 @@
       return;
     }
 
+    // A field that already holds something is left alone — typed by the
+    // candidate, or filled by the ATS from the resume. See lib/fill.js.
+    const { planFill, sourceToRecord } = await lib('fill');
+    noteSeen(found);
     const filled = [];
-    answers.forEach((answer, index) => {
-      const field = found[index];
-      if (!field || answer.source === 'unanswered') return;
-      if (fillOne(field, answer.answer)) {
+    const batchUndo = [];
+    for (const step of planFill(found, answers).plan) {
+      const field = found[step.index];
+      const before = snapshot(field.element);
+      if (fillOne(field, step.answer)) {
+        batchUndo.push(before);
         filled.push({
           label: field.label,
-          answer: answer.answer,
-          source: answer.source,
+          answer: step.answer,
+          source: step.source,
         });
+        noteFilled(field, step.source);
       }
-    });
+    }
 
     // Some ATSes reveal follow-up questions only after a select, checkbox, or
     // radio answer fires its change handlers. Re-scan a bounded number of
@@ -340,34 +381,30 @@
       );
       if (!revealed.length) break;
       revealed.forEach(field => seenElements.add(field.element));
+      noteSeen(revealed);
 
       for (let start = 0; start < revealed.length; start += CHUNK) {
         const batch = revealed.slice(start, start + CHUNK);
-        let response;
+        let nextAnswers;
         try {
-          response = await send('answerQuestions', {
-            questions: batch.map(field => ({
-              label: field.label,
-              type: field.type,
-              options: field.options,
-            })),
-          });
+          nextAnswers = await answersFor(batch);
         } catch (error) {
           render({ title: 'Lunaschal', error: error.message });
           return;
         }
-        const nextAnswers = response.answers || [];
-        nextAnswers.forEach((answer, index) => {
-          const field = batch[index];
-          if (!field || answer.source === 'unanswered') return;
-          if (fillOne(field, answer.answer)) {
+        for (const step of planFill(batch, nextAnswers).plan) {
+          const field = batch[step.index];
+          const before = snapshot(field.element);
+          if (fillOne(field, step.answer)) {
+            batchUndo.push(before);
             filled.push({
               label: field.label,
-              answer: answer.answer,
-              source: answer.source,
+              answer: step.answer,
+              source: step.source,
             });
+            noteFilled(field, step.source);
           }
-        });
+        }
         found.push(...batch);
         answers.push(...nextAnswers);
       }
@@ -385,15 +422,27 @@
           label: 'Save answers to Lunaschal',
           onClick: async () => {
             try {
+              const answersToSave = answers
+                .map((a, i) => {
+                  // Read the DOM back rather than trusting what was sent: the
+                  // person may have corrected a field after it was filled.
+                  const current = currentValue(found[i]);
+                  const source = sourceToRecord(
+                    filledBy.get(found[i]?.element),
+                    current,
+                    firstSeen.get(found[i]?.element)
+                  );
+                  if (!source) return null;
+                  return {
+                    question: found[i]?.label ?? a.label,
+                    answer: current ?? a.answer,
+                    source,
+                    pageUrl: pageUrl(),
+                  };
+                })
+                .filter(Boolean);
               const { written } = await send('recordAnswers', {
-                answers: answers.map((a, i) => ({
-                  question: found[i]?.label ?? a.label,
-                  // The user may have corrected a field after it was filled;
-                  // read the DOM back rather than trusting what was sent.
-                  answer: currentValue(found[i]) ?? a.answer,
-                  source: a.source,
-                  pageUrl: pageUrl(),
-                })),
+                answers: answersToSave,
               });
               render({ title: `Saved ${written} answers` });
             } catch (error) {
@@ -407,6 +456,8 @@
 
     // Record immediately as well as on the button: intercepting a submit is
     // unreliable on SPA forms, many of which never fire one.
+    if (batchUndo.length) undoStack.push(batchUndo);
+    showBar();
     recordFilled(filled).catch(() => {});
     send('recordFillRun', {
       pageTitle: document.title,
@@ -432,7 +483,38 @@
       const chosen = group.find(r => r.checked);
       return chosen ? labelTextFor(chosen) : null;
     }
+    if (el.tagName.toLowerCase() === 'select') {
+      // The option's text, which is what an answer names; its value is
+      // often a code ("ON") or an id, and comparing against that would make
+      // every untouched fill look like a hand edit.
+      // A select back on its placeholder ("Select…", an empty value) is
+      // unanswered, by the same rule as lib/fields.js's hasValue.
+      const option = el.options?.[el.selectedIndex];
+      if (!option || !option.value) return '';
+      if (/^\s*(select|choose|please|--|—)/i.test(option.textContent || ''))
+        return '';
+      return option.text.trim();
+    }
     return el.value ?? null;
+  }
+
+  // Who filled each field, read back right after it went in, and what each
+  // held when a fill first saw it. Saving the form's answers uses both to
+  // record only the candidate's own words as theirs (lib/fill.js).
+  const filledBy = new WeakMap();
+  const firstSeen = new WeakMap();
+  function noteFilled(field, source) {
+    filledBy.set(field.element, {
+      label: field.label,
+      answer: currentValue(field) ?? '',
+      source,
+    });
+  }
+  function noteSeen(fields) {
+    for (const f of fields) {
+      if (!firstSeen.has(f.element))
+        firstSeen.set(f.element, currentValue(f) ?? '');
+    }
   }
 
   let lastEditable = null;
@@ -483,7 +565,9 @@
         });
         return;
       }
-      fillOne({ element: el, label }, answer.answer);
+      if (fillOne({ element: el, label }, answer.answer)) {
+        noteFilled({ element: el, label }, answer.source);
+      }
       render({
         title: 'Filled',
         items: [{ label, answer: answer.answer, source: answer.source }],
@@ -526,6 +610,406 @@
     return true;
   }
 
+  // ------------------------------------------------------------------------
+  // The floating bar
+  // ------------------------------------------------------------------------
+  //
+  // Four buttons over the form, draggable out of the way of whatever they
+  // cover, remembered per site, and kept above the iPhone keyboard. Its own
+  // shadow root for the panel's reason.
+
+  // Last field the person was in — what "Draft this field" and dictation mean.
+  document.addEventListener(
+    'focusin',
+    event => {
+      if (
+        event.target?.matches?.('input, textarea, select, [contenteditable]')
+      ) {
+        lastEditable = event.target;
+      }
+    },
+    true
+  );
+
+  /** What a field held before a fill, so Undo can put it back. */
+  function snapshot(el) {
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    if (type === 'checkbox') return { el, checked: el.checked };
+    if (type === 'radio') {
+      const group = Array.from(
+        (el.form || document).querySelectorAll(
+          `input[type="radio"][name="${CSS.escape(el.name)}"]`
+        )
+      );
+      return { el, radio: group, chosen: group.find(r => r.checked) || null };
+    }
+    return { el, value: el.value };
+  }
+
+  function restore(saved) {
+    if ('checked' in saved) setChecked(saved.el, saved.checked);
+    else if (saved.radio) {
+      saved.radio.forEach(r => {
+        if (r.checked && r !== saved.chosen) setChecked(r, false);
+      });
+      if (saved.chosen) setChecked(saved.chosen, true);
+    } else setNativeValue(saved.el, saved.value);
+  }
+
+  // One entry per fill, newest last: Undo takes back a whole fill at once.
+  const undoStack = [];
+
+  // Fields a fill could not answer, outlined until the person types in them.
+  const NEEDS_YOU = '2px solid #f59e0b';
+  function markNeedsYou(el) {
+    el.style.outline = NEEDS_YOU;
+    el.addEventListener('input', () => (el.style.outline = ''), { once: true });
+  }
+
+  let bar = null;
+
+  function visual() {
+    const vv = window.visualViewport;
+    return vv
+      ? {
+          width: vv.width,
+          height: vv.height,
+          left: vv.offsetLeft,
+          top: vv.offsetTop,
+        }
+      : { width: innerWidth, height: innerHeight, left: 0, top: 0 };
+  }
+
+  async function placeBar() {
+    if (!bar) return;
+    const { fromStored, storageKey } = await lib('overlay');
+    const view = visual();
+    const size = { width: bar.el.offsetWidth, height: bar.el.offsetHeight };
+    let stored = null;
+    try {
+      stored = (await chrome.storage.local.get(storageKey(location.hostname)))[
+        storageKey(location.hostname)
+      ];
+    } catch {
+      stored = null;
+    }
+    const at = fromStored(stored, size, view);
+    bar.el.style.left = `${at.x + view.left}px`;
+    bar.el.style.top = `${at.y + view.top}px`;
+  }
+
+  async function showBar() {
+    if (bar) {
+      bar.el.querySelector('.undo').hidden = undoStack.length === 0;
+      return;
+    }
+    const host = document.createElement('div');
+    host.id = 'lunaschal-apply-bar';
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `
+      <style>
+        .bar {
+          position: fixed; z-index: 2147483647; display: flex; gap: 4px;
+          align-items: center; padding: 4px; border-radius: 12px;
+          background: #18181b; border: 1px solid #3f3f46;
+          box-shadow: 0 8px 24px rgba(0,0,0,.4); touch-action: none;
+          font: 13px/1 system-ui, sans-serif; color: #f4f4f5;
+          -webkit-user-select: none; user-select: none;
+        }
+        .grip { padding: 8px 4px; color: #71717a; cursor: grab; }
+        button {
+          font: inherit; color: inherit; background: #27272a; cursor: pointer;
+          border: 1px solid #3f3f46; border-radius: 8px; padding: 8px 10px;
+          min-height: 36px; touch-action: manipulation;
+        }
+        button:active { background: #3f3f46; }
+        button[hidden] { display: none; }
+        .bar.collapsed button:not(.toggle) { display: none; }
+      </style>
+      <div class="bar" role="toolbar" aria-label="Lunaschal">
+        <span class="grip" aria-hidden="true">⋮⋮</span>
+        <button class="fill" title="Fill the empty fields on screen from your profile and saved answers">Fill visible</button>
+        <button class="draft" title="Write an answer for the field you were last in">Draft field</button>
+        <button class="next" title="Go to the next empty field">Next empty</button>
+        <button class="resume" title="Attach your tailored resume">Resume</button>
+        <button class="undo" title="Undo the last fill" hidden>Undo</button>
+        <button class="toggle" title="Hide the buttons" aria-label="Hide">–</button>
+      </div>`;
+    document.documentElement.appendChild(host);
+    const el = root.querySelector('.bar');
+    bar = { host, el };
+
+    const actions = {
+      fill: fillVisible,
+      draft: draftField,
+      next: nextEmpty,
+      resume: attachResume,
+      undo: undoLast,
+      toggle: () => {
+        el.classList.toggle('collapsed');
+        el.querySelector('.toggle').textContent = el.classList.contains(
+          'collapsed'
+        )
+          ? 'L'
+          : '–';
+        placeBar();
+      },
+    };
+    // Buttons act on click, not pointerdown, so a drag that starts on one
+    // never presses it — see `dragged` below.
+    let dragged = false;
+    for (const [name, run] of Object.entries(actions)) {
+      el.querySelector(`.${name}`).addEventListener('click', event => {
+        event.preventDefault();
+        if (dragged) return;
+        run();
+      });
+    }
+    // Keep the field the person was in focused: pressing a button would
+    // otherwise blur it, and "Draft field" needs to know which one it was.
+    el.addEventListener('mousedown', event => event.preventDefault());
+
+    // Dragging the bar anywhere; a press that barely moves is still a tap.
+    const { isDrag, clampPosition, toStored, storageKey } =
+      await lib('overlay');
+    let start = null;
+    el.addEventListener('pointerdown', event => {
+      const rect = el.getBoundingClientRect();
+      start = {
+        x: event.clientX,
+        y: event.clientY,
+        left: rect.left,
+        top: rect.top,
+        id: event.pointerId,
+      };
+      dragged = false;
+    });
+    el.addEventListener('pointermove', event => {
+      if (!start || event.pointerId !== start.id) return;
+      const now = { x: event.clientX, y: event.clientY };
+      if (!dragged && !isDrag(start, now)) return;
+      if (!dragged) {
+        dragged = true;
+        el.setPointerCapture(event.pointerId);
+      }
+      const view = visual();
+      const size = { width: el.offsetWidth, height: el.offsetHeight };
+      const at = clampPosition(
+        {
+          x: start.left + now.x - start.x - view.left,
+          y: start.top + now.y - start.y - view.top,
+        },
+        size,
+        view
+      );
+      el.style.left = `${at.x + view.left}px`;
+      el.style.top = `${at.y + view.top}px`;
+    });
+    const end = event => {
+      if (!start || event.pointerId !== start.id) return;
+      start = null;
+      if (!dragged) return;
+      const view = visual();
+      const size = { width: el.offsetWidth, height: el.offsetHeight };
+      const rect = el.getBoundingClientRect();
+      const stored = toStored(
+        { x: rect.left - view.left, y: rect.top - view.top },
+        size,
+        view
+      );
+      chrome.storage.local
+        .set({ [storageKey(location.hostname)]: stored })
+        .catch(() => {});
+      // The click that ends a drag lands after pointerup; let it see `dragged`.
+      setTimeout(() => (dragged = false), 0);
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+
+    // The keyboard opening shrinks the visual viewport; follow it.
+    window.visualViewport?.addEventListener('resize', placeBar);
+    window.visualViewport?.addEventListener('scroll', placeBar);
+    await placeBar();
+    // A fill that creates the bar has already pushed its undo step.
+    el.querySelector('.undo').hidden = undoStack.length === 0;
+  }
+
+  /** Empty fields on screen, filled from what the candidate has already said. */
+  async function fillVisible() {
+    const { collectFields, isInViewport } = await fields();
+    const view = visual();
+    const onScreen = collectFields(document).filter(
+      f => !f.filled && isInViewport(f.element, view)
+    );
+    if (!onScreen.length) {
+      render({ title: 'Nothing empty on screen', items: [] });
+      return;
+    }
+    render({ title: `Filling ${onScreen.length}…` });
+    const { planFill, fillSummary } = await lib('fill');
+    let answers;
+    try {
+      const response = await send('answerQuestions', {
+        mode: 'facts',
+        questions: onScreen.map(f => ({
+          label: f.label,
+          type: f.type,
+          options: f.options,
+          autocomplete: f.autocomplete,
+        })),
+      });
+      answers = response.answers || [];
+    } catch (error) {
+      render({ title: 'Lunaschal', error: error.message });
+      return;
+    }
+    const { plan, needsYou } = planFill(onScreen, answers);
+    const batchUndo = [];
+    const filled = [];
+    for (const step of plan) {
+      const field = onScreen[step.index];
+      const before = snapshot(field.element);
+      if (fillOne(field, step.answer)) {
+        batchUndo.push(before);
+        filled.push({
+          label: field.label,
+          answer: step.answer,
+          source: step.source,
+        });
+        noteFilled(field, step.source);
+      } else {
+        needsYou.push({ index: step.index, sensitive: false });
+      }
+    }
+    needsYou.forEach(n => markNeedsYou(onScreen[n.index].element));
+    if (batchUndo.length) undoStack.push(batchUndo);
+    await showBar();
+    render({ title: fillSummary(filled.length, needsYou), items: [] });
+    recordFilled(filled).catch(() => {});
+  }
+
+  /** One field, the one the person was last in, answered on request. */
+  async function draftField() {
+    const el =
+      lastEditable && document.contains(lastEditable) ? lastEditable : null;
+    if (!el || !el.matches?.('input, textarea, select')) {
+      render({
+        title: 'Lunaschal',
+        error: 'Tap into a field first, then Draft field.',
+      });
+      return;
+    }
+    const { deriveLabel, classify, optionsFor, autocompleteOf } =
+      await fields();
+    const label = deriveLabel(el);
+    if (!label) {
+      render({
+        title: 'Lunaschal',
+        error: 'That field has no readable label.',
+      });
+      return;
+    }
+    render({ title: `Drafting “${label}”…` });
+    try {
+      const { answers } = await send('answerQuestions', {
+        questions: [
+          {
+            label,
+            type: classify(el),
+            options: optionsFor(el),
+            autocomplete: autocompleteOf(el),
+          },
+        ],
+      });
+      const answer = answers[0];
+      if (!answer || answer.source === 'unanswered') {
+        render({
+          title: 'Lunaschal',
+          error: answer?.sensitive
+            ? 'This one is yours to answer. Lunaschal never guesses at identity or legal questions.'
+            : 'No answer could be written for that.',
+        });
+        return;
+      }
+      const before = snapshot(el);
+      // Asked for this field by name, so it may replace what is there.
+      if (fillOne({ element: el, label }, answer.answer)) {
+        undoStack.push([before]);
+        noteFilled({ element: el, label }, answer.source);
+      }
+      await showBar();
+      render({
+        title: 'Drafted — check it',
+        items: [{ label, answer: answer.answer, source: answer.source }],
+      });
+      recordFilled([
+        { label, answer: answer.answer, source: answer.source },
+      ]).catch(() => {});
+    } catch (error) {
+      render({ title: 'Lunaschal', error: error.message });
+    }
+  }
+
+  /** Scroll to the next empty field below the one in focus, and focus it. */
+  async function nextEmpty() {
+    const { collectFields } = await fields();
+    const empty = collectFields(document).filter(f => !f.filled);
+    if (!empty.length) {
+      render({ title: 'Every field has something in it', items: [] });
+      return;
+    }
+    const current =
+      lastEditable && document.contains(lastEditable) ? lastEditable : null;
+    const after = current
+      ? empty.find(
+          f =>
+            current.compareDocumentPosition(f.element) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+        )
+      : null;
+    const target = (after || empty[0]).element;
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    target.focus({ preventScroll: true });
+    lastEditable = target;
+  }
+
+  function undoLast() {
+    const batch = undoStack.pop();
+    if (!batch) return;
+    batch.slice().reverse().forEach(restore);
+    // What Lunaschal filled is no longer in the form: forget it, so a later
+    // save does not call the restored value the candidate's edit, and say so
+    // to the server, which recorded the fill as it went in.
+    const undone = [];
+    for (const saved of batch) {
+      const entry = filledBy.get(saved.el);
+      if (!entry) continue;
+      filledBy.delete(saved.el);
+      if (entry.label)
+        undone.push({ label: entry.label, answer: '', source: 'unanswered' });
+    }
+    recordFilled(undone).catch(() => {});
+    if (bar) bar.el.querySelector('.undo').hidden = undoStack.length === 0;
+    render({
+      title: `Undid ${batch.length} field${batch.length === 1 ? '' : 's'}`,
+      items: [],
+    });
+  }
+
+  /**
+   * Show the bar once the page has a form. Pages that build their form after
+   * load (most ATSes are single-page apps) are polled for a few seconds.
+   */
+  async function showWhenThereIsAForm(attempt = 0) {
+    const { collectFields } = await fields();
+    if (collectFields(document).length) {
+      showBar();
+    } else if (attempt < 10) {
+      setTimeout(() => showWhenThereIsAForm(attempt + 1), 1000);
+    }
+  }
+  showWhenThereIsAForm();
+
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const actions = {
       ping: () => ({ ok: true }),
@@ -542,6 +1026,14 @@
         return { ok: true };
       },
       insertDictation: () => ({ ok: insertDictation(message.text || '') }),
+      showOverlay: () => {
+        showBar();
+        return { ok: true };
+      },
+      fillVisible: () => {
+        fillVisible();
+        return { ok: true };
+      },
     };
     const action = actions[message?.type];
     if (!action) return false;

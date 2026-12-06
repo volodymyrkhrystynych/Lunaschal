@@ -205,6 +205,36 @@ export function ProfileEditor() {
             onCommit={v => patchContact.mutate({ location: v })}
           />
         </div>
+        <p className="text-xs text-[var(--color-text-muted)]">
+          Address, for the forms that ask for it in parts.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field
+            label="Street address"
+            value={profile.streetAddress ?? ''}
+            onCommit={v => patchContact.mutate({ streetAddress: v })}
+          />
+          <Field
+            label="City"
+            value={profile.city ?? ''}
+            onCommit={v => patchContact.mutate({ city: v })}
+          />
+          <Field
+            label="Province or state"
+            value={profile.region ?? ''}
+            onCommit={v => patchContact.mutate({ region: v })}
+          />
+          <Field
+            label="Postal code"
+            value={profile.postalCode ?? ''}
+            onCommit={v => patchContact.mutate({ postalCode: v })}
+          />
+          <Field
+            label="Country"
+            value={profile.country ?? ''}
+            onCommit={v => patchContact.mutate({ country: v })}
+          />
+        </div>
         <Field
           label="Headline"
           value={profile.headline}

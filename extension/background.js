@@ -12,7 +12,7 @@
  * Host header, so `http://localhost:5000` skips the middleware entirely. The
  * password is only for a backend reached over Tailscale.
  */
-import { downloadFilename } from './lib/filename.js';
+import { createApplyHandlers } from './lib/apply.js';
 
 const DEFAULT_BASE_URL = 'http://localhost:5000';
 
@@ -70,28 +70,21 @@ async function api(path, { method = 'GET', body } = {}) {
 // have overridden the URL match by hand in the popup, and that choice has to
 // survive navigating to the next page of a multi-step form.
 
-const tabKey = tabId => `tab:${tabId}`;
-
-async function rememberApplication(tabId, applicationId) {
-  await chrome.storage.session.set({ [tabKey(tabId)]: applicationId });
-}
-
-async function applicationForTab(tabId, url) {
-  const stored = await chrome.storage.session.get(tabKey(tabId));
-  const remembered = stored[tabKey(tabId)];
-  if (remembered) return remembered;
-
-  if (!url) return null;
-  const found = await api(
-    `/api/jobs/applications/for-url?url=${encodeURIComponent(url)}`
-  );
-  const id = found?.application?.id || null;
-  if (id) await rememberApplication(tabId, id);
-  return id;
-}
+// The handlers themselves are shared with Safari on iOS (lib/apply.js); this
+// file supplies only how the desktop reaches the server and where a tab's
+// application is remembered — session storage, cleared when the tab closes.
+const apply = createApplyHandlers({
+  api,
+  fetchResume,
+  memory: {
+    get: async key => (await chrome.storage.session.get(key))[key],
+    set: (key, value) => chrome.storage.session.set({ [key]: value }),
+  },
+});
+const { applicationForTab } = apply;
 
 chrome.tabs.onRemoved.addListener(tabId => {
-  chrome.storage.session.remove(tabKey(tabId));
+  chrome.storage.session.remove(apply.tabKey(tabId));
 });
 
 // --------------------------------------------------------------------------
@@ -187,16 +180,10 @@ const MIME = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 };
 
-async function resumeFile(applicationId, ext = 'pdf') {
-  const detail = await api(`/api/jobs/applications/${applicationId}`);
-  const version = (detail.resumes || []).find(r => !r.purgedAt);
-  if (!version) {
-    throw new Error('No resume has been generated for this application yet.');
-  }
-
+async function fetchResume(versionId, ext = 'pdf') {
   const { baseUrl } = await settings();
   const response = await fetch(
-    `${baseUrl}/api/jobs/resumes/${version.id}/download.${ext}`,
+    `${baseUrl}/api/jobs/resumes/${versionId}/download.${ext}`,
     { headers: await authHeaders() }
   );
   if (!response.ok) {
@@ -206,13 +193,7 @@ async function resumeFile(applicationId, ext = 'pdf') {
         : `Could not download the resume (${response.status}).`
     );
   }
-
-  const profile = await api('/api/jobs/profile');
-  return {
-    name: downloadFilename(profile?.profile?.fullName || '', ext),
-    mimeType: MIME[ext],
-    base64: toBase64(await response.arrayBuffer()),
-  };
+  return { mimeType: MIME[ext], base64: toBase64(await response.arrayBuffer()) };
 }
 
 function base64Blob(data, type) {
@@ -227,6 +208,7 @@ function base64Blob(data, type) {
 // --------------------------------------------------------------------------
 
 const handlers = {
+  ...apply.handlers,
   async ffnConnect({ clientId }) {
     return api('/api/fanfic/browser/connect', {
       method: 'POST',
@@ -345,57 +327,6 @@ const handlers = {
     return { ok: true };
   },
 
-  async status({ tabId, url }) {
-    const applicationId = await applicationForTab(tabId, url);
-    if (!applicationId) return { application: null };
-    const detail = await api(`/api/jobs/applications/${applicationId}`);
-    return {
-      application: {
-        id: detail.id,
-        title: detail.title,
-        company: detail.company,
-        status: detail.status,
-        hasResume: (detail.resumes || []).some(r => !r.purgedAt),
-        recordedCount: (detail.recordedAnswers || []).length,
-      },
-    };
-  },
-
-  /** Applications with a resume waiting — what the popup offers to pick from. */
-  async readyApplications() {
-    const applications = await api('/api/jobs/applications?status=ready');
-    return { applications };
-  },
-
-  async chooseApplication({ tabId, applicationId }) {
-    await rememberApplication(tabId, applicationId);
-    return { ok: true };
-  },
-
-  async answerQuestions({ tabId, url, questions }) {
-    const applicationId = await applicationForTab(tabId, url);
-    if (!applicationId) {
-      throw new Error(
-        'No application is linked to this tab. Pick one from the Lunaschal popup.'
-      );
-    }
-    const result = await api(
-      `/api/jobs/applications/${applicationId}/answers`,
-      { method: 'POST', body: { questions } }
-    );
-    return { applicationId, answers: result.answers || [] };
-  },
-
-  async recordAnswers({ tabId, url, answers }) {
-    const applicationId = await applicationForTab(tabId, url);
-    if (!applicationId) return { written: 0 };
-    const result = await api(
-      `/api/jobs/applications/${applicationId}/recorded-answers`,
-      { method: 'POST', body: { answers } }
-    );
-    return { written: result.written };
-  },
-
   async recordFillRun({ tabId, windowId, url, pageTitle, fields }) {
     const applicationId = await applicationForTab(tabId, url);
     if (!applicationId) return { recorded: false };
@@ -417,16 +348,6 @@ const handlers = {
       }
     );
     return { recorded: true, runId: result.id, screenshot: result.screenshot };
-  },
-
-  async resume({ tabId, url, ext }) {
-    const applicationId = await applicationForTab(tabId, url);
-    if (!applicationId) {
-      throw new Error(
-        'No application is linked to this tab. Pick one from the Lunaschal popup.'
-      );
-    }
-    return resumeFile(applicationId, ext || 'pdf');
   },
 
   /** Dictation, through the same local Whisper/Parakeet the rest of the app

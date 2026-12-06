@@ -109,6 +109,8 @@ async function loadPicker() {
 $('choose').addEventListener('click', async () => {
   await send('chooseApplication', {
     tabId: tab.id,
+    // Scopes the choice to this company's pages (lib/apply.js).
+    url: tab.url,
     applicationId: $('applications').value,
   });
   $('picker').hidden = true;
