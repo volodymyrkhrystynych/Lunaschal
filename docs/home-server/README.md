@@ -56,7 +56,7 @@ Known consequences to handle:
 ### Other login work
 
 - Rate limits and lockout; constant-time comparison.
-- Real TOTP. The current 6-digit code is static.
+- The 6-digit display code is static, and today it can only be read in Settings, which needs a session. Once nothing is local, a device with no session could never read it. **Decided:** show it at the bottom of the wall dashboard, so reading it proves you are home. Rotate it after each successful login and at least daily, since anyone who glances at the wall sees it. A new device can then only be signed in at home; existing sessions keep working away. Real TOTP remains an option for signing in away from home.
 - Server-side sessions that can be revoked. Tokens last 30 days today.
 - `Secure` cookies (currently `secure=False`) and HSTS.
 - Refuse to start in network mode with the default `JWT_SECRET`.
@@ -90,6 +90,8 @@ Chat, transcription, captions, polish, tags, embeddings, AI grading and the over
 - **Desktop-only features** need a small helper there: gaming lock, VRAM view, llama logs, meeting recording, and probably the Code agent. Otherwise the gaming lock would watch the Surface.
 - **Storage:** database on the Surface's internal disk, never a network share. Large media on an external ext4 drive. Decide where archive videos, Knowledge files and torrents live.
 - **Backups** move too. Secrets (`.env`, APNs key) must be copied over safely.
+- **Nothing is local any more** (`LUNASCHAL_LOCAL_BYPASS=0`): the desktop window becomes an ordinary client that logs in; the browser extension's default `http://localhost:5000` needs the Surface's address and a password; scripts that curl `localhost` need a token.
+- **Settings → Logs and Backup** read `systemd --user` units, so after the move they show the Surface's services, not the desktop's.
 
 ### Hardware notes
 
@@ -152,7 +154,7 @@ Today a job is deferred only when inference is paused or preempted. Any other ex
 
 Mockup: [dashboard-mockup.html](dashboard-mockup.html), sample data only. Open it in a browser; `+`/`-` change the text size, `m` cycles the modes. It is running on the Surface as a Chromium kiosk.
 
-**You decided:** a Surface-only web app, separate from the regular one and exempt from iOS-first. Weather gets the most space, with some to-dos and past performance. Landscape (the Surface is taped to the wall), manually adjustable text size, default 18. Touch stays off because of phantom touch. A Weather Network-style radar map takes the most space; current temperature with feels-like, high, low and humidity (low/medium/high) sits beside the clock. Rain, snow and ice are shown in one radar map. Past performance is a row of 12-week trend lines; habits show their last two weeks. Night mode (clock only) runs from midnight to 06:00. The pointer hides when the mouse is still. Brightness follows the room's light and never goes above 50%, because the Surface runs warm.
+**You decided:** a Surface-only web app, separate from the regular one and exempt from iOS-first. Weather gets the most space, with some to-dos and past performance. Landscape (the Surface is taped to the wall), manually adjustable text size, default 18. Touch stays off because of phantom touch. A Weather Network-style radar map takes the most space; current temperature with feels-like, high, low and humidity (low/medium/high) sits beside the clock. Rain, snow and ice are shown in one radar map. Past performance is a row of 12-week trend lines; habits show their last two weeks. Night mode (clock only) runs from midnight to 06:00. The login display code sits at the bottom of the screen (see Other login work); it is the one secret on the wall, so the dashboard's read-only token can read it, and a leaked token gives away half a login. The pointer hides when the mouse is still. Brightness follows the room's light and never goes above 50%, because the Surface runs warm.
 
 **Recommended:** display-only with its own read-only token; weather always for the saved Home, never posting a location; no weight, spending, journal, selfies or email on screen; Chromium under `cage`. Show the last data and its age if Luna is down.
 
