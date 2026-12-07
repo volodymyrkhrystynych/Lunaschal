@@ -15,7 +15,7 @@ from backend.day_boundary import day_key_for
 from backend.geo import coord_pair
 from backend.imaging import HEIC_EXTS, transcode_to_jpeg
 from backend.ai import jobs
-from backend.ai.service import InferencePaused, PAUSED_MESSAGE, Preempted
+from backend.ai.service import InferencePaused, Preempted, refusal
 from backend.ai.provider import chat_vision_enabled, is_ai_configured
 from backend.ai.chat_title import generate_conversation_title
 from backend.delegate import chat as delegate_chat
@@ -1600,11 +1600,12 @@ def stream():
             ):
                 yield _format_event(kind, payload)
             yield 'data: [DONE]\n\n'
-        except InferencePaused:
+        except InferencePaused as e:
             # The SSE response is already 200 by the time this can happen, so a
             # 503 is not available — the flag on the frame is what lets the
             # client show the Resume banner instead of a red error.
-            yield f'data: {json.dumps({"error": PAUSED_MESSAGE, "inferencePaused": True})}\n\n'
+            message, flags = refusal(e)
+            yield f'data: {json.dumps({"error": message, **flags})}\n\n'
         except Exception as e:
             yield f'data: {json.dumps({"error": str(e)})}\n\n'
 

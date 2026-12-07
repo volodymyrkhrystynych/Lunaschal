@@ -73,9 +73,34 @@ class InferencePaused(Exception):
     """
 
 
+class InferenceUnreachable(InferencePaused):
+    """llama-server could not be reached, or answered that it is still loading.
+
+    A subclass of `InferencePaused` on purpose. Both mean "the model cannot run
+    right now; run this later", and some thirty-five call sites already turn
+    `InferencePaused` into exactly that — a job left `pending`, a scheduler
+    tick skipped, a 503 — rather than a recorded failure. Inheriting from it
+    gives every one of them, and every future one, the right behaviour with no
+    edits. Only the wording differs, which is what `refusal()` is for: an
+    unreachable server must not tell the user to press Resume.
+
+    Matters once the model runs on another machine that is often asleep; see
+    docs/home-server/README.md.
+    """
+
+
 # The one wording for a paused refusal, so the SSE frames and the HTTP error
 # handler cannot drift into saying different things about the same state.
 PAUSED_MESSAGE = 'GPU inference is paused — resume it in Settings to run this.'
+UNREACHABLE_MESSAGE = ("Can't reach the model server — it may be asleep or"
+                       ' restarting. Try again shortly.')
+
+
+def refusal(e: InferencePaused) -> tuple[str, dict]:
+    """The user-facing message and response flag for a refused model call."""
+    if isinstance(e, InferenceUnreachable):
+        return UNREACHABLE_MESSAGE, {'inferenceUnreachable': True}
+    return PAUSED_MESSAGE, {'inferencePaused': True}
 
 GPU = 'gpu'
 CPU = 'cpu'
@@ -166,7 +191,8 @@ _events_lock = threading.Lock()
 _counters = {
     'calls': 0,        # slots that ran to completion, whatever the outcome
     'preempted': 0,    # background calls asked to stop for an interactive one
-    'refused': 0,      # calls turned away because the GPU lane is paused
+    'refused': 0,      # calls turned away: GPU lane paused, or server unreachable
+    'unreachable': 0,  # calls that could not reach llama-server
     'errors': 0,       # calls whose body raised something that was not either
     'leaked': 0,       # slots dropped by the TTL sweep — should stay at 0
 }
@@ -184,6 +210,8 @@ def _record(kind: str, **fields) -> None:
             _counters['calls'] += 1
             if fields.get('outcome') == 'error':
                 _counters['errors'] += 1
+            elif fields.get('outcome') == 'unreachable':
+                _counters['unreachable'] += 1
         elif kind == 'preempt':
             _counters['preempted'] += 1
         elif kind == 'refused':
@@ -264,6 +292,101 @@ def invalidate_pause_cache() -> None:
         _pause_cache = None
 
 
+# ------------------------------------------------------- unreachable server
+#
+# Once llama-server lives on a desktop that sleeps, "the connection was
+# refused" stops being a bug and becomes the normal state for hours at a time.
+# One record for the whole server, since every alias is served from the one
+# `llama_url`. Background calls are refused outright while it backs off, so a
+# queue of fifty jobs costs one connection attempt rather than fifty; an
+# interactive call always tries, because someone asked and because that try is
+# the cheapest probe there is.
+
+UNREACHABLE_BACKOFF_FIRST = 30.0
+UNREACHABLE_BACKOFF_MAX = 300.0
+
+_unreachable_lock = threading.Lock()
+_unreachable: dict | None = None   # {'since', 'until', 'failures', 'detail'}
+
+
+def _unreachable_cause(exc: BaseException) -> str | None:
+    """A short description if `exc` means "the server is not there", else None.
+
+    Walks the cause chain, because the openai SDK wraps httpx's errors in its
+    own. A connect failure, a connection dropped mid-stream, or a 503 (what
+    llama-server answers while a model is loading, which is the first thing it
+    does after a wake) all count. A *read* timeout does not: a model that is
+    connected and hung must stay an error, or a stuck generation becomes an
+    endless requeue. (`requests.ReadTimeout` is not a `ConnectionError`, so the
+    Code agent proxy's upstream follows the same rule.)
+    """
+    import httpx
+    import requests
+
+    seen = set()
+    e = exc
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout,
+                          requests.ConnectionError)):
+            return f'connect failed: {e}'[:200]
+        if isinstance(e, (httpx.RemoteProtocolError, httpx.ReadError)):
+            return f'connection dropped: {e}'[:200]
+        if getattr(e, 'status_code', None) == 503:
+            return 'server unavailable (503): model loading?'
+        e = e.__cause__ or e.__context__
+    return None
+
+
+def _note_unreachable(detail: str) -> None:
+    global _unreachable
+    now = time.monotonic()
+    with _unreachable_lock:
+        previous = _unreachable
+        failures = (previous['failures'] if previous else 0) + 1
+        backoff = min(UNREACHABLE_BACKOFF_FIRST * 2 ** (failures - 1),
+                      UNREACHABLE_BACKOFF_MAX)
+        _unreachable = {
+            'since': previous['since'] if previous else time.time(),
+            'until': now + backoff,
+            'failures': failures,
+            'detail': detail,
+        }
+    if previous is None:
+        note('unreachable', detail, backoff=backoff)
+    else:
+        logger.info('llama-server still unreachable (%d failures); backing off %.0fs',
+                    failures, backoff)
+
+
+def _note_reachable() -> None:
+    global _unreachable
+    with _unreachable_lock:
+        was = _unreachable
+        _unreachable = None
+    if was is not None:
+        note('reachable', f"after {was['failures']} failed attempt(s)")
+
+
+def is_unreachable() -> bool:
+    """Whether llama-server failed recently and the backoff has not run out."""
+    with _unreachable_lock:
+        return _unreachable is not None and time.monotonic() < _unreachable['until']
+
+
+def unreachable_state() -> dict | None:
+    """For the Settings panel: since when, how often, why, and the next try."""
+    with _unreachable_lock:
+        if _unreachable is None:
+            return None
+        return {
+            'since': _unreachable['since'],
+            'failures': _unreachable['failures'],
+            'detail': _unreachable['detail'],
+            'retryIn': max(0.0, round(_unreachable['until'] - time.monotonic(), 1)),
+        }
+
+
 # ----------------------------------------------------- per-thread priority
 
 def current_priority() -> Priority:
@@ -307,7 +430,7 @@ def _mark_deferred(reason: str) -> None:
 def deferred_reason() -> str | None:
     """Why this thread's last model call did not run, or None if it did.
 
-    `'paused'` or `'preempted'`. Read after a call that returned normally, to
+    `'paused'`, `'unreachable'` or `'preempted'`. Read after a call that returned normally, to
     find out whether it actually returned an answer.
     """
     return getattr(_local, 'deferred', None)
@@ -316,6 +439,16 @@ def deferred_reason() -> str | None:
 def clear_deferral() -> None:
     """Forget any mark, before running work whose outcome is about to be judged."""
     _local.deferred = None
+
+
+def restore_deferral(reason: str | None) -> None:
+    """Put back a mark saved with `deferred_reason()`.
+
+    For work judged inside other work: a job run inline from another job's
+    enqueue must not leave its own refusal on the thread for the outer job to
+    find and take as its own.
+    """
+    _local.deferred = reason
 
 
 @contextmanager
@@ -431,6 +564,12 @@ def slot(*, lane: str, label: str, priority: Priority | None = None,
         _mark_deferred('paused')
         raise InferencePaused('GPU inference is paused')
 
+    if priority == Priority.BACKGROUND and is_unreachable():
+        _record('refused', lane=lane, label=label, priority=int(priority),
+                reason='unreachable')
+        _mark_deferred('unreachable')
+        raise InferenceUnreachable('llama-server is unreachable')
+
     with _cond:
         entry = _Entry(_next_seq, priority, lane, label, preemptible)
         _next_seq += 1
@@ -489,9 +628,19 @@ def slot(*, lane: str, label: str, priority: Priority | None = None,
         outcome = 'abandoned'
         raise
     except BaseException as e:
-        outcome = 'error'
-        detail = f'{type(e).__name__}: {e}'[:200]
-        raise
+        cause = _unreachable_cause(e) if isinstance(e, Exception) else None
+        if cause is None:
+            outcome = 'error'
+            detail = f'{type(e).__name__}: {e}'[:200]
+            raise
+        # Not a failure of this call: the server is not there. Converted here,
+        # in the one place every model call passes through, so no caller has to
+        # know which of httpx's, openai's or requests' exceptions that is.
+        outcome = 'unreachable'
+        detail = cause
+        _mark_deferred('unreachable')
+        _note_unreachable(cause)
+        raise InferenceUnreachable(cause) from e
     finally:
         ran = time.monotonic() - entry.at
         with _cond:
@@ -506,9 +655,14 @@ def slot(*, lane: str, label: str, priority: Priority | None = None,
         _record('call', lane=lane, label=label, priority=int(priority),
                 waited=round(waited, 2), ran=round(ran, 2),
                 outcome=outcome, detail=detail)
+        if outcome == 'ok':
+            _note_reachable()
         if outcome == 'error':
             logger.warning('%s call %s failed after %.1fs: %s',
                            lane, label, ran, detail)
+        elif outcome == 'unreachable':
+            logger.info('%s call %s could not reach llama-server: %s',
+                        lane, label, detail)
         else:
             logger.debug('%s call %s finished %s in %.1fs (waited %.1fs)',
                          lane, label, outcome, ran, waited)
@@ -566,13 +720,14 @@ def status() -> dict:
                 ],
             }
     out['paused'] = is_paused()
+    out['unreachable'] = unreachable_state()
     out['counters'] = counters()
     return out
 
 
 def reset() -> None:
     """Drop all state. For tests only."""
-    global _next_seq
+    global _next_seq, _unreachable
     with _cond:
         for lane in _lanes.values():
             lane.running.clear()
@@ -588,3 +743,5 @@ def reset() -> None:
     # one a test carries between cases when it runs the worker inline.
     clear_deferral()
     invalidate_pause_cache()
+    with _unreachable_lock:
+        _unreachable = None

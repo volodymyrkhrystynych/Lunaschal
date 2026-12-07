@@ -9,7 +9,20 @@ the section names in `llama/presets.ini`, which llama-server matches against the
 `model` field of each request and loads on demand.
 """
 import os
+
+import httpx
 import openai
+
+# How long to wait for llama-server to accept a connection, separate from how
+# long a generation may take. A single total timeout covered both, so a call to
+# a machine that is asleep could hang for the full generation budget — up to
+# half an hour — before anything noticed it was not there.
+CONNECT_TIMEOUT = 10.0
+
+
+def request_timeout(seconds: float) -> httpx.Timeout:
+    """A per-request timeout: `seconds` to read, `CONNECT_TIMEOUT` to connect."""
+    return httpx.Timeout(seconds, connect=CONNECT_TIMEOUT)
 
 # Router aliases from llama/presets.ini. `DEFAULT_MODEL` is the conversational
 # model; `EMBED_MODEL` is a separate small entry the router keeps resident

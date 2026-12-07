@@ -16,7 +16,7 @@ A job is data rather than a captured closure. `kind` names a handler in
 backend/ai/job_handlers.py; `payload` is its arguments as JSON. A closure
 cannot be written to SQLite, which is the whole reason for the registry.
 
-**Three ways a job can end, and only one is a failure.**
+**Four ways a job can end, and only one is a failure.**
 
 - `InferencePaused` — the GPU is off. Not an error: the row stays `pending` and
   the worker stands down until it is switched back on. This is the queue doing
@@ -24,6 +24,11 @@ cannot be written to SQLite, which is the whole reason for the registry.
 - `Preempted` — an interactive call took the lane. Also not an error: the row
   stays `pending` with `cancels` incremented, and after `MAX_CANCELS` it runs
   non-preemptibly so a busy day cannot starve it forever.
+- `InferenceUnreachable` — llama-server refused the connection, dropped it, or
+  answered 503 while loading a model. Treated like a pause: the row stays
+  `pending`, and the service backs off before the next background attempt.
+  Without this, one night with the model's machine asleep would record every
+  job queued that night as a permanent error.
 - Anything else — `status='error'` with the message, which is where it stops.
   Deliberately no automatic retry: these handlers are idempotent enough to
   re-run by hand, and a failing job retried in a loop is how a broken model
@@ -149,7 +154,22 @@ def pending_count() -> int:
 # -------------------------------------------------------------------- running
 
 def process_one(job_id: str) -> dict:
-    """Run one job to completion. Never raises."""
+    """Run one job to completion. Never raises.
+
+    The thread's deferral mark is put back as it was found. A job can run
+    inside another — `run_jobs_sync` runs an enqueue inline, and a handler may
+    enqueue a follow-up — and the inner job's refusal is its own: left on the
+    thread, the outer job would read it as its own and requeue work it had in
+    fact finished.
+    """
+    outer = service.deferred_reason()
+    try:
+        return _process_one(job_id)
+    finally:
+        service.restore_deferral(outer)
+
+
+def _process_one(job_id: str) -> dict:
     from backend.db.connection import get_db
 
     db = get_db()
@@ -185,6 +205,13 @@ def process_one(job_id: str) -> dict:
     try:
         with service.background(preemptible=preemptible):
             fn(row['target_id'], payload)
+    except service.InferenceUnreachable as e:
+        # The model server is asleep, restarting or loading. Same as a pause
+        # from the queue's side: nothing failed, so nothing is counted.
+        logger.info('Deferred %s job %s: llama-server unreachable (%s)',
+                    row['kind'], job_id, e)
+        _requeue(db, job_id, bump_cancels=False)
+        return {'ok': False, 'error': 'unreachable'}
     except service.InferencePaused:
         # Not a failure and not an attempt anybody should have to chase: the
         # switch is off. Left `pending`, and said out loud so a queue that is
@@ -216,6 +243,11 @@ def process_one(job_id: str) -> dict:
     # lost only the first: these are all re-runnable by construction, which is
     # the same property `_reset_stale_llm_jobs` already depends on.
     deferred = service.deferred_reason()
+    if deferred == 'unreachable':
+        logger.info('Deferred %s job %s: the handler swallowed an unreachable'
+                    ' llama-server; requeued', row['kind'], job_id)
+        _requeue(db, job_id, bump_cancels=False)
+        return {'ok': False, 'error': 'unreachable'}
     if deferred == 'paused':
         logger.info('Deferred %s job %s: the handler swallowed a paused call;'
                     ' requeued', row['kind'], job_id)
@@ -273,7 +305,7 @@ def drain_once(exclude: set[str] | None = None) -> str | None:
     finally:
         with _lock:
             _current = None
-    if result.get('error') == 'paused' and exclude is not None:
+    if result.get('error') in ('paused', 'unreachable') and exclude is not None:
         exclude.add(row['id'])
     return row['id']
 
@@ -286,19 +318,23 @@ def _worker_loop() -> None:
     # is the durable half, and losing the hint on a restart just means one
     # wasted attempt each.
     deferred: set[str] = set()
-    was_paused = False
+    was_held = False
 
     while not _stop.is_set():
         try:
+            # Held: paused by hand, or llama-server unreachable and still
+            # inside its backoff. When either lifts, every job set aside gets
+            # another go — after a backoff that means one of them is the probe.
             paused = service.is_paused()
-            if was_paused and not paused:
+            held = paused or service.is_unreachable()
+            if was_held and not held:
                 deferred.clear()
-            was_paused = paused
+            was_held = held
 
             if drain_once(deferred) is None:
-                # Nothing runnable. Wait longer while paused: the only thing
-                # that can change is a human pressing Resume, which wakes us.
-                _wake.wait(PAUSED_SLEEP if paused else IDLE_SLEEP)
+                # Nothing runnable. Wait longer while held: a pause lifts on
+                # Resume, which wakes us, and a backoff is tens of seconds.
+                _wake.wait(PAUSED_SLEEP if held else IDLE_SLEEP)
                 _wake.clear()
         except Exception as e:
             logger.warning('Background job worker tick failed: %s', e)

@@ -26,6 +26,18 @@ def _media_root(tmp_path, monkeypatch):
     monkeypatch.setenv('CALENDAR_ROOT', str(tmp_path / 'calendar-media'))
 
 
+@pytest.fixture(autouse=True)
+def _no_model(monkeypatch):
+    """No real model call from these tests: they used to reach whatever was on
+    localhost:8080, so they passed or failed depending on whether llama-server
+    happened to be up. A test that wants an answer patches `chat_json` itself,
+    which overrides this. An ordinary error, not a refused connection, because
+    a refused connection now (correctly) leaves the job pending."""
+    def no_model(*a, **k):
+        raise RuntimeError('no model in this test')
+    monkeypatch.setattr(calendar_ai, 'chat_json', no_model)
+
+
 @pytest.fixture
 def transcript(monkeypatch):
     said = {'text': 'Walked along the lake with Sam after lunch today'}
@@ -40,13 +52,16 @@ def _queued(kind=None):
 
 
 def _drain():
-    while True:
+    # Bounded: a job that is requeued rather than finished (paused, unreachable)
+    # would otherwise keep this loop going forever.
+    for _ in range(20):
         rows = get_db().execute(
             "SELECT id FROM llm_jobs WHERE status='pending' ORDER BY id").fetchall()
         if not rows:
             return
         for row in rows:
             llm_jobs.process_one(row['id'])
+    raise AssertionError('jobs still pending after 20 passes')
 
 
 def _event(id=EVENT):

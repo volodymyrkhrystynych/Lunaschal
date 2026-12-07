@@ -229,7 +229,11 @@ def _upstream_chunks(body: dict, cancel: threading.Event) -> Iterator[dict]:
         raise UpstreamError(f'llama-server is unreachable: {e}') from e
     try:
         if resp.status_code != 200:
-            raise UpstreamError(f'llama-server answered {resp.status_code}: {resp.text[:300]}')
+            err = UpstreamError(f'llama-server answered {resp.status_code}: {resp.text[:300]}')
+            # Read by service.slot: a 503 is llama-server still loading a model,
+            # which is "try later", not a broken call.
+            err.status_code = resp.status_code
+            raise err
         for line in resp.iter_lines(decode_unicode=True):
             if cancel.is_set():
                 raise service.Preempted('cancelled for an interactive call')
@@ -360,8 +364,8 @@ def make_app(gen: Generator, lookups=None) -> Flask:
         if not body.get('stream'):
             try:
                 return jsonify(gen.complete(body))
-            except service.InferencePaused:
-                return jsonify({'error': {'message': service.PAUSED_MESSAGE}}), 503
+            except service.InferencePaused as e:
+                return jsonify({'error': {'message': service.refusal(e)[0]}}), 503
             except UpstreamError as e:
                 return jsonify({'error': {'message': str(e)}}), 502
 
@@ -370,8 +374,8 @@ def make_app(gen: Generator, lookups=None) -> Flask:
         def work():
             try:
                 results.put(('ok', gen.complete(body)))
-            except service.InferencePaused:
-                results.put(('error', service.PAUSED_MESSAGE))
+            except service.InferencePaused as e:
+                results.put(('error', service.refusal(e)[0]))
             except Exception as e:  # reported to the agent as a stream error
                 logger.exception('code agent proxy call failed')
                 results.put(('error', str(e)))

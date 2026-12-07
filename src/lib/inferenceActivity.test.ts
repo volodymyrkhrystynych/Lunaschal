@@ -124,6 +124,36 @@ describe('eventLine', () => {
     ).toBe('Resumed — 2 job(s) queued');
   });
 
+  it('tells an unreachable server apart from a pause', () => {
+    // Nothing in Settings fixes an asleep desktop, so the line must not read
+    // like the pause the user can switch off.
+    const held = eventLine(
+      event({ kind: 'refused', label: 'journal.polish', reason: 'unreachable' })
+    );
+    expect(held.text).toContain('unreachable');
+    expect(held.text).not.toContain('paused');
+
+    const call = eventLine(
+      event({
+        kind: 'call',
+        label: 'chat.reply',
+        outcome: 'unreachable',
+        detail: 'connect failed: refused',
+      })
+    );
+    expect(call.tone).toBe('warn');
+    expect(call.text).toContain('could not reach the model server');
+
+    expect(
+      eventLine(
+        event({ kind: 'unreachable', detail: 'connect failed', backoff: 30 })
+      ).text
+    ).toBe(
+      'Model server unreachable — connect failed; background work waits 30s before trying again'
+    );
+    expect(eventLine(event({ kind: 'reachable' })).tone).toBe('ok');
+  });
+
   it('flags a leaked slot as the bug it is', () => {
     const line = eventLine(
       event({ kind: 'leak', label: 'chat.reply', age: 1800 })
