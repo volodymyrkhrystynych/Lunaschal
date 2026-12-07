@@ -80,18 +80,32 @@ def no_llama_server():
     Patched in each module that imports the factory by name, since patching
     `provider` alone would not reach those copies. A test that stubs the client
     itself still wins: its patch is applied after this autouse one.
+
+    That connection error is now classified as an unreachable server, which
+    leaves two marks behind: the thread's deferral reason and the service's
+    backoff. Both are cleared on either side of every test, or one test's
+    unstubbed call makes a later test's job look deferred (the metadata handler
+    then skips queueing to-do extraction) and refuses its background calls.
     """
     import openai
+    from backend.ai import service
 
     def offline_client(config=None):
         return openai.OpenAI(base_url='http://127.0.0.1:9/v1', api_key='llama', max_retries=0)
+
+    def forget_unreachable():
+        service.clear_deferral()
+        with service._unreachable_lock:
+            service._unreachable = None
 
     patch = pytest.MonkeyPatch()
     for module in ('backend.ai.provider', 'backend.ai.llm',
                    'backend.ai.embeddings', 'backend.ai.audio_description'):
         patch.setattr(f'{module}.get_llama_client', offline_client)
+    forget_unreachable()
     yield
     patch.undo()
+    forget_unreachable()
 
 
 @pytest.fixture(autouse=True)
