@@ -188,7 +188,7 @@ this switch does not release.
   stands down. This is the queue working.
 - `Preempted` — an interactive call took the lane. The row stays `pending` with
   `cancels` incremented.
-- `InferenceUnreachable` — llama-server refused the connection, dropped it, or
+- `InferenceUnreachable` — llama-server refused the connection, or
   answered 503 while loading a model. Treated like a pause; see below.
 - Anything else — `status='error'` with the message, and it stops there.
   Deliberately no automatic retry: a failing job retried in a loop is how a
@@ -202,11 +202,15 @@ the normal state whenever the desktop sleeps. Before, it was an ordinary
 exception, so every job attempted that night became a permanent `error`.
 
 `slot()` classifies the failure in the one place every call passes through: a
-connect error or timeout, a connection dropped mid-stream, `requests`'
-`ConnectionError` (the Code agent proxy) and a 503 all become
-`InferenceUnreachable`, raised `from` the original. A **read timeout does
-not**: a model that is connected and hung stays an error, or a stuck generation
-would requeue forever. The connect timeout is its own 10 seconds
+connect error or timeout, `requests`' `ConnectionError` (the Code agent
+proxy) and a 503 all become `InferenceUnreachable`, raised `from` the original.
+**Nothing that happens after llama-server accepted the connection does**: a
+read timeout is a connected model that hung, and a connection dropped mid-reply
+is most often llama-server crashing on that very input. Requeued, either would
+retry forever, and the crash would take the server down on every retry. A
+desktop that suspends mid-generation does not show up as a drop anyway (the
+socket goes quiet until the read timeout), so nothing is lost by leaving drops
+as errors. The connect timeout is its own 10 seconds
 (`provider.request_timeout`), so a sleeping host is noticed in seconds rather
 than after the whole generation budget.
 

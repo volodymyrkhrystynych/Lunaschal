@@ -53,9 +53,8 @@ def call(raiser, *, priority=service.Priority.INTERACTIVE, lane=service.GPU):
 @pytest.mark.parametrize('raiser', [
     connect_refused,
     loading_503,
-    lambda: (_ for _ in ()).throw(httpx.RemoteProtocolError('peer closed', request=REQ)),
     lambda: (_ for _ in ()).throw(requests.ConnectionError('refused')),
-], ids=['connect-refused', 'loading-503', 'dropped-mid-stream', 'requests-connect'])
+], ids=['connect-refused', 'loading-503', 'requests-connect'])
 def test_an_absent_server_becomes_unreachable_which_is_also_a_pause(raiser):
     with pytest.raises(service.InferenceUnreachable) as caught:
         call(raiser)
@@ -64,6 +63,35 @@ def test_an_absent_server_becomes_unreachable_which_is_also_a_pause(raiser):
     assert isinstance(caught.value, service.InferencePaused)
     assert service.deferred_reason() == 'unreachable'
     assert service.is_unreachable()
+
+
+def _dropped_mid_reply():
+    try:
+        raise httpx.RemoteProtocolError('peer closed connection without sending'
+                                        ' complete message body', request=REQ)
+    except httpx.RemoteProtocolError as e:
+        raise openai.APIConnectionError(request=REQ) from e
+
+
+def _requests_aborted():
+    from urllib3.exceptions import ProtocolError
+    raise requests.ConnectionError(ProtocolError('Connection aborted.',
+                                                 ConnectionResetError(104, 'reset')))
+
+
+@pytest.mark.parametrize('raiser', [
+    _dropped_mid_reply,
+    lambda: (_ for _ in ()).throw(httpx.ReadError('connection reset', request=REQ)),
+    _requests_aborted,
+], ids=['httpx-remote-protocol', 'httpx-read-error', 'requests-aborted'])
+def test_a_connection_dropped_after_it_was_accepted_stays_an_error(raiser):
+    """Most often llama-server crashing on this input: requeued as "later", the
+    job would crash the server again on every retry, forever."""
+    with pytest.raises(Exception) as caught:
+        call(raiser, priority=service.Priority.BACKGROUND)
+    assert not isinstance(caught.value, service.InferencePaused)
+    assert not service.is_unreachable()
+    assert service.deferred_reason() is None
 
 
 def test_a_read_timeout_stays_an_error():

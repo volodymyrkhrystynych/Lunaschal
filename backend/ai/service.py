@@ -313,25 +313,34 @@ def _unreachable_cause(exc: BaseException) -> str | None:
     """A short description if `exc` means "the server is not there", else None.
 
     Walks the cause chain, because the openai SDK wraps httpx's errors in its
-    own. A connect failure, a connection dropped mid-stream, or a 503 (what
-    llama-server answers while a model is loading, which is the first thing it
-    does after a wake) all count. A *read* timeout does not: a model that is
-    connected and hung must stay an error, or a stuck generation becomes an
-    endless requeue. (`requests.ReadTimeout` is not a `ConnectionError`, so the
-    Code agent proxy's upstream follows the same rule.)
+    own. Two things count: a connection that could not be made at all, and a
+    503 (what llama-server answers while a model is loading, which is the first
+    thing it does after a wake).
+
+    Everything that happens *after* llama-server accepted the connection stays
+    an error. A read timeout is a connected model that hung; a connection
+    dropped mid-reply is most often llama-server crashing on this very input.
+    Requeued as "later", either would retry the same job forever — and the
+    crash would take the server down again on every retry. A desktop that
+    suspends mid-generation is not seen as a drop either (the socket just goes
+    quiet until the read timeout), so nothing is lost by leaving these out.
+    (`requests` reports a drop as a `ConnectionError` wrapping urllib3's
+    `ProtocolError` — "Connection aborted" — so that one is excluded by name.)
     """
     import httpx
     import requests
+    from urllib3.exceptions import ProtocolError
 
     seen = set()
     e = exc
     while e is not None and id(e) not in seen:
         seen.add(id(e))
-        if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout,
-                          requests.ConnectionError)):
+        if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
             return f'connect failed: {e}'[:200]
-        if isinstance(e, (httpx.RemoteProtocolError, httpx.ReadError)):
-            return f'connection dropped: {e}'[:200]
+        if isinstance(e, requests.ConnectionError):
+            if any(isinstance(a, ProtocolError) for a in e.args):
+                return None
+            return f'connect failed: {e}'[:200]
         if getattr(e, 'status_code', None) == 503:
             return 'server unavailable (503): model loading?'
         e = e.__cause__ or e.__context__
