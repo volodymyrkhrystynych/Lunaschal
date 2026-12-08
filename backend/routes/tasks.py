@@ -180,22 +180,25 @@ def update_task(task_id):
     body = request.json or {}
     if 'title' not in body and 'cue' not in body and 'gamingRequired' not in body:
         return jsonify({'error': 'title required'}), 400
+    # Every field is checked before anything is written: the connection is
+    # shared, so a write left behind by a 400 would be committed by whoever
+    # commits next.
     if 'gamingRequired' in body and not isinstance(body['gamingRequired'], bool):
         return jsonify({'error': 'gamingRequired must be true or false'}), 400
+    title = (body.get('title') or '').strip() if 'title' in body else None
+    if 'title' in body and not title:
+        return jsonify({'error': 'title required'}), 400
+    cue = body.get('cue')
+    if cue is not None and not isinstance(cue, str):
+        return jsonify({'error': 'cue must be text'}), 400
     db = get_db()
     now = int(time.time())
     if 'gamingRequired' in body:
         db.execute('UPDATE daily_tasks SET gaming_required=?, updated_at=? WHERE id=?',
                    (int(body['gamingRequired']), now, task_id))
-    if 'title' in body:
-        title = (body.get('title') or '').strip()
-        if not title:
-            return jsonify({'error': 'title required'}), 400
+    if title is not None:
         db.execute('UPDATE daily_tasks SET title=?, updated_at=? WHERE id=?', (title, now, task_id))
     if 'cue' in body:
-        cue = body.get('cue')
-        if cue is not None and not isinstance(cue, str):
-            return jsonify({'error': 'cue must be text'}), 400
         cue = (cue or '').strip()[:200] or None
         db.execute('UPDATE daily_tasks SET cue=?, updated_at=? WHERE id=?', (cue, now, task_id))
     if 'title' in body:

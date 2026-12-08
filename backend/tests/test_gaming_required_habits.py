@@ -275,3 +275,37 @@ def test_a_flip_from_the_budget_to_the_stop_time_is_not_a_second_warning(tmp_pat
     play(106 * 60)
     enforcer.tick(later, proc=proc, close=closer([]))
     assert [m['coach']['key'] for _, m in _messages()] == ['120:15']
+
+
+def test_the_reply_is_told_the_required_habits_come_first():
+    note = tools.answer_note([{'kind': 'unlock_gaming', 'data': {
+        'rating': 3, 'open': [], 'choices': [{'kind': 'todo', 'id': 'x', 'title': 'Dishes', 'done': True}],
+        'required': [{'kind': 'habit', 'id': 'h', 'title': 'Stretch'}]}}])
+    assert 'Stretch' in note and 'works as it is' not in note
+    note = tools.answer_note([{'kind': 'start_gaming', 'data': {
+        'required': [{'kind': 'habit', 'id': 'h', 'title': 'Stretch'}]}}])
+    assert 'Stretch' in note
+    note = tools.answer_note([{'kind': 'unlock_gaming', 'data': {
+        'rating': 3, 'open': [], 'choices': [{'kind': 'todo', 'id': 'x', 'title': 'Dishes', 'done': True}]}}])
+    assert 'works as it is' in note
+
+
+def test_a_refused_patch_writes_nothing(client):
+    hid = habit('Stretch')
+    assert client.patch(f'/api/tasks/{hid}', json={'gamingRequired': True, 'title': ''}).status_code == 400
+    assert client.patch(f'/api/tasks/{hid}', json={'gamingRequired': True, 'cue': 5}).status_code == 400
+    get_db().commit()
+    [row] = client.get('/api/tasks').json
+    assert row['gamingRequired'] is False
+
+
+def test_time_up_with_nothing_open_adds_the_hour_and_says_so(tmp_path):
+    db = get_db()
+    enable()
+    lock.lift(db, 'review', stop_at=STOP, now=NOW)
+    play(120 * 60)
+    enforcer.tick(NOW, proc=fake_proc(tmp_path, [GAME]), close=closer([]))
+    [(content, meta)] = [(c, m) for c, m in _messages() if m['coach']['kind'] == 'gaming_session_end']
+    assert 'added an hour' in content and 'proposals' not in meta
+    state = lock.status(db, NOW)
+    assert state['session']['budgetMinutes'] == 180 and state['locked'] is False
