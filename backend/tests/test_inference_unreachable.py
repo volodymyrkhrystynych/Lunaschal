@@ -79,11 +79,21 @@ def _requests_aborted():
                                                  ConnectionResetError(104, 'reset')))
 
 
+def _requests_stream_stalled():
+    """What `requests`' `iter_content` raises when a streamed body times out:
+    urllib3's ReadTimeoutError re-wrapped as a ConnectionError (the Code-agent
+    proxy reads llama-server this way)."""
+    from urllib3.exceptions import ReadTimeoutError
+    raise requests.ConnectionError(ReadTimeoutError(None, None, 'Read timed out.'))
+
+
 @pytest.mark.parametrize('raiser', [
     _dropped_mid_reply,
     lambda: (_ for _ in ()).throw(httpx.ReadError('connection reset', request=REQ)),
     _requests_aborted,
-], ids=['httpx-remote-protocol', 'httpx-read-error', 'requests-aborted'])
+    _requests_stream_stalled,
+], ids=['httpx-remote-protocol', 'httpx-read-error', 'requests-aborted',
+        'requests-stream-read-timeout'])
 def test_a_connection_dropped_after_it_was_accepted_stays_an_error(raiser):
     """Most often llama-server crashing on this input: requeued as "later", the
     job would crash the server again on every retry, forever."""
@@ -304,3 +314,11 @@ def test_a_polish_that_could_not_reach_the_server_says_so(client, monkeypatch):
 
     assert r.status_code == 503
     assert r.get_json().get('inferenceUnreachable') is True
+
+
+def test_the_sdk_does_not_retry_on_its_own():
+    """Its retries multiplied the connect timeout before the service's backoff
+    ever saw the failure."""
+    from backend.ai.provider import get_llama_client
+    client = get_llama_client({'llama_url': 'http://192.0.2.1:8080'})
+    assert client.max_retries == 0

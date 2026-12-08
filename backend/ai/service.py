@@ -324,12 +324,13 @@ def _unreachable_cause(exc: BaseException) -> str | None:
     crash would take the server down again on every retry. A desktop that
     suspends mid-generation is not seen as a drop either (the socket just goes
     quiet until the read timeout), so nothing is lost by leaving these out.
-    (`requests` reports a drop as a `ConnectionError` wrapping urllib3's
-    `ProtocolError` — "Connection aborted" — so that one is excluded by name.)
+    (`requests` reports both as a `ConnectionError` while a body is being
+    streamed — a drop wraps urllib3's `ProtocolError`, "Connection aborted", and
+    a stalled stream its `ReadTimeoutError` — so those two are excluded by name.)
     """
     import httpx
     import requests
-    from urllib3.exceptions import ProtocolError
+    from urllib3.exceptions import ProtocolError, ReadTimeoutError
 
     seen = set()
     e = exc
@@ -338,7 +339,7 @@ def _unreachable_cause(exc: BaseException) -> str | None:
         if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
             return f'connect failed: {e}'[:200]
         if isinstance(e, requests.ConnectionError):
-            if any(isinstance(a, ProtocolError) for a in e.args):
+            if any(isinstance(a, (ProtocolError, ReadTimeoutError)) for a in e.args):
                 return None
             return f'connect failed: {e}'[:200]
         if getattr(e, 'status_code', None) == 503:
