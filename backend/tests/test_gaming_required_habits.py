@@ -231,7 +231,7 @@ def test_another_hour_is_offered_at_45_and_again_at_15_minutes_left(tmp_path):
     enforcer.tick(NOW + 15, proc=proc, close=closer([]))
     enforcer.tick(NOW + 20, proc=proc, close=closer([]))
     warnings = [(c, m) for c, m in _messages() if m['coach']['kind'] == 'gaming_warning']
-    assert [m['coach']['key'] for _, m in warnings] == ['time:120:45', 'time:120:15']
+    assert [m['coach']['key'] for _, m in warnings] == ['120:45', '120:15']
     assert all(m['proposals'][0]['kind'] == 'extend_gaming' for _, m in warnings)
     assert warnings[0][0].startswith('43 minutes') or warnings[0][0].startswith('44 minutes')
 
@@ -246,7 +246,7 @@ def test_the_prompts_start_over_for_each_hour_bought(tmp_path):
     play(136 * 60)  # 44 left of 180
     enforcer.tick(NOW, proc=proc, close=closer([]))
     keys = [m['coach']['key'] for _, m in _messages()]
-    assert keys == ['time:180:45']
+    assert keys == ['180:45']
 
 
 def test_the_stop_time_is_warned_at_both_and_only_the_last_says_save_point(tmp_path):
@@ -257,5 +257,21 @@ def test_the_stop_time_is_warned_at_both_and_only_the_last_says_save_point(tmp_p
     enforcer.tick(int(datetime(2026, 11, 11, 18, 16).timestamp()), proc=proc, close=closer([]))
     enforcer.tick(int(datetime(2026, 11, 11, 18, 46).timestamp()), proc=proc, close=closer([]))
     [(early, m1), (late, m2)] = _messages()
-    assert m1['coach']['key'] == 'stop:120:45' and 'save point' not in early
-    assert m2['coach']['key'] == 'stop:120:15' and 'save point' in late
+    assert m1['coach']['key'] == '120:45' and 'save point' not in early
+    assert m2['coach']['key'] == '120:15' and 'save point' in late
+
+
+def test_a_flip_from_the_budget_to_the_stop_time_is_not_a_second_warning(tmp_path):
+    """The budget only runs during play and the stop time runs on the clock,
+    so which is closer can change between ticks at the same threshold."""
+    db = get_db()
+    enable()
+    lock.lift(db, 'review', stop_at='19:00', now=NOW)
+    todo('Dishes')
+    proc = fake_proc(tmp_path, [GAME])
+    play(106 * 60)  # 14 left of the budget; 60 to the stop time
+    enforcer.tick(NOW, proc=proc, close=closer([]))
+    later = int(datetime(2026, 11, 11, 18, 50).timestamp())  # 10 to the stop time, the closer one now
+    play(106 * 60)
+    enforcer.tick(later, proc=proc, close=closer([]))
+    assert [m['coach']['key'] for _, m in _messages()] == ['120:15']

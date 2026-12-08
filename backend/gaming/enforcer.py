@@ -119,7 +119,10 @@ def warn(db, day: str, state: dict, now: int, threshold: int | None = None) -> s
     for this budget, and offer more time each time."""
     from backend.coach.deliver import deliver
     threshold = threshold or warn_threshold(state['remainingMinutes']) or min(session.WARN_AT)
-    key = f"{state['limitedBy']}:{state['budgetMinutes']}:{threshold}"
+    # Not keyed by `limitedBy`: the stop time runs on the clock while the
+    # budget only runs during play, so which one is closer can flip mid-session,
+    # and keying by it sent a second warning for the same point in the session.
+    key = f"{state['budgetMinutes']}:{threshold}"
     if _announced(db, day, 'gaming_warning', key):
         return None
     meta = {'coach': {'kind': 'gaming_warning', 'day': day, 'key': key}}
