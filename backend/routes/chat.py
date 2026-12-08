@@ -58,8 +58,15 @@ def get_today():
     msgs = db.execute(
         'SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at', (conv['id'],)
     ).fetchall()
-    conv['messages'] = _enrich_with_attachments(db, [row_to_dict(m) for m in msgs])
+    conv['messages'] = _refresh_gaming_cards(db, _enrich_with_attachments(db, [row_to_dict(m) for m in msgs]))
     return jsonify(conv)
+
+
+def _refresh_gaming_cards(db, messages: list[dict]) -> list[dict]:
+    """Pending unlock/start cards show today's required habits as they are
+    now, not as they were when the card was staged (backend/gaming/session.py)."""
+    from backend.gaming.session import refresh_required
+    return refresh_required(db, messages, day_key_for())
 
 
 @bp.get('/journal-conversations')
@@ -94,7 +101,7 @@ def get_conversation(id):
     msgs = db.execute(
         'SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at', (id,)
     ).fetchall()
-    conv['messages'] = _enrich_with_attachments(db, [row_to_dict(m) for m in msgs])
+    conv['messages'] = _refresh_gaming_cards(db, _enrich_with_attachments(db, [row_to_dict(m) for m in msgs]))
     return jsonify(conv)
 
 

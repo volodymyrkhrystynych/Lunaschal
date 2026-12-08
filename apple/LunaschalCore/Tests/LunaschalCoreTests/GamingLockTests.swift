@@ -103,6 +103,8 @@ final class GamingLockTests: XCTestCase {
         XCTAssertEqual(s.summary(), "Locked until you tick Stretch, Read")
         let card = ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "start_gaming", "data": {"required": [{"kind": "habit", "id": "h1", "title": "Stretch"}]}}"#)!)!
         XCTAssertEqual(card.gamingRequired, [GamingChoice(kind: "habit", id: "h1", title: "Stretch")])
+        let redrawn = ChatProposal(JSONValue.parse(#"{"id": "3", "kind": "unlock_gaming", "data": {"required": [{"kind": "habit", "id": "h1", "title": "Stretch", "done": true}, {"kind": "habit", "id": "h2", "title": "Read"}]}}"#)!)!
+        XCTAssertEqual(redrawn.gamingRequired.map(\.isDone), [true, false], "the server marks ticked ones done")
         let none = ChatProposal(JSONValue.parse(#"{"id": "2", "kind": "start_gaming", "data": {}}"#)!)!
         XCTAssertEqual(none.gamingRequired, [])
     }

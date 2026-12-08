@@ -199,7 +199,7 @@ def answer_note(proposals: list[dict], conversation_id: str | None = None,
     from backend.gaming.session import label as said
     todos = ', '.join(said(c) for c in choices if not c.get('done'))
     required = ', '.join(c.get('title', '') for c in (data.get('required') or [])
-                         if isinstance(c, dict)) if card['kind'] != 'extend_gaming' else ''
+                         if isinstance(c, dict) and not c.get('done')) if card['kind'] != 'extend_gaming' else ''
     if done and required:
         todo_line = (f' They already finished {done}, which pays the to-do part.')
     elif done:
@@ -326,9 +326,11 @@ def end_workday(event: dict, now: int | None = None):
         event['title'] = 'Another hour'
         event['proposal'] = {'kind': 'extend_gaming', 'data': {'day': day, 'choices': choices, 'stagedAt': now}}
         return json.dumps(result), event
-    required = state.get('requiredHabits') or []
-    if required:
-        result['requiredHabits'] = [c['title'] for c in required]
+    open_required = state.get('requiredHabits') or []
+    if open_required:
+        result['requiredHabits'] = [c['title'] for c in open_required]
+    from backend.gaming import session as gaming_session
+    required = gaming_session.required_list(db, day) if open_required else []
     if state['workday']:
         result['gaming'] = 'An Unlock gaming card is now in front of the user. Nothing is unlocked until they accept it.'
         event['title'] = 'Unlock gaming'
@@ -336,12 +338,12 @@ def end_workday(event: dict, now: int | None = None):
             'day': day, 'rating': today['rating'], 'done': today['done'], 'missed': today['missed'],
             'open': result['openItems'][:10], 'workEnd': state['workEnd'], 'pauseInference': True,
             'choices': lock.card_choices(db, day), 'required': required, 'stagedAt': now, 'stopAt': None}}
-        if required:
-            result['gaming'] += _required_note(required)
+        if open_required:
+            result['gaming'] += _required_note(open_required)
         return json.dumps(result), event
     result['gaming'] = 'A Start gaming card is now in front of the user. Nothing is unlocked until they accept it.'
-    if required:
-        result['gaming'] += _required_note(required)
+    if open_required:
+        result['gaming'] += _required_note(open_required)
     event['title'] = 'Start gaming'
     event['proposal'] = {'kind': 'start_gaming', 'data': {
         'day': day, 'pauseInference': True, 'required': required, 'stagedAt': now, 'stopAt': None}}

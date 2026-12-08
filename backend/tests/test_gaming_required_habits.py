@@ -309,3 +309,24 @@ def test_time_up_with_nothing_open_adds_the_hour_and_says_so(tmp_path):
     assert 'added an hour' in content and 'proposals' not in meta
     state = lock.status(db, NOW)
     assert state['session']['budgetMinutes'] == 180 and state['locked'] is False
+
+
+def test_a_pending_card_shows_the_required_habits_as_they_are_now(client):
+    """The list stored when the card was staged goes stale; the chat routes
+    redraw it on read, ticked ones marked done."""
+    from backend.day_boundary import day_key_for
+    from backend.tests.test_gaming_session import _card
+    lock.update_settings(get_db(), {'enabled': True, 'days': [0, 1, 2, 3, 4, 5, 6]})
+    today = day_key_for()
+    stretch = habit('Stretch', required=True, position=1)
+    _card('start_gaming', {'day': today, 'stopAt': None, 'required': []})
+    read = habit('Read', position=2)
+    client.patch(f'/api/tasks/{read}', json={'gamingRequired': True})
+    client.post(f'/api/tasks/{stretch}/complete')
+    conv = get_db().execute('SELECT id FROM conversations').fetchone()['id']
+    [message] = client.get(f'/api/chat/conversations/{conv}').json['messages']
+    [card] = json.loads(message['metadata'])['proposals']
+    assert [(c['title'], bool(c.get('done'))) for c in card['data']['required']] == [
+        ('Stretch', True), ('Read', False)]
+    stored = json.loads(get_db().execute('SELECT metadata FROM messages').fetchone()['metadata'])
+    assert stored['proposals'][0]['data']['required'] == [], 'read-time only'

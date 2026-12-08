@@ -953,7 +953,14 @@ function PendingCard({
       )}
       <ProposalForm
         kind={proposal.kind}
-        data={data}
+        // A gaming card's required habits are redrawn by the server on every
+        // read (backend/gaming/session.py refresh_required), so they come from
+        // the live proposal rather than the copy seeded into the edit state.
+        data={
+          GAMING_CARDS.includes(proposal.kind)
+            ? { ...data, required: proposal.data.required }
+            : data
+        }
         set={set}
         reconstructed={!!proposal.reconstructionDay}
       />

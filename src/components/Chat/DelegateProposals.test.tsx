@@ -582,6 +582,28 @@ describe('unlock_gaming', () => {
     await waitFor(() => expect(screen.getByText('☑')).toBeTruthy());
   });
 
+  it('redraws the required habits from the live card, not the first copy', () => {
+    const card = (required: unknown[]) => [
+      {
+        id: 's2',
+        kind: 'start_gaming',
+        status: 'pending' as const,
+        data: { day: '2026-11-14', stopAt: null, required },
+      },
+    ];
+    const client = new QueryClient();
+    const view = (required: unknown[]) => (
+      <QueryClientProvider client={client}>
+        <DelegateProposals messageId="m1" proposals={card(required)} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view([]));
+    expect(screen.queryByText('Do these habits before gaming:')).toBeNull();
+    rerender(view([{ kind: 'habit', id: 'h1', title: 'Read' }]));
+    expect(screen.getByText('Do these habits before gaming:')).toBeTruthy();
+    expect(screen.getByText('Read')).toBeTruthy();
+  });
+
   it('lists each choice with its time and ticks a habit off', async () => {
     vi.mocked(api.tasks.complete).mockResolvedValue({ success: true });
     renderProposals([

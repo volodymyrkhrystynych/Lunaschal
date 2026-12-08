@@ -129,16 +129,59 @@ def choices(db, day: str, limit: int = CHOICES) -> list[dict]:
     return picked[:limit]
 
 
-def required_open(db, day: str) -> list[dict]:
-    """Habits marked as needed before games unlock (`daily_tasks.gaming_required`)
-    that are neither ticked nor excused on `day`, as habit choices in list order.
-    An unlock or start card is refused while any is left; the override is not."""
+def required_list(db, day: str) -> list[dict]:
+    """Habits marked as needed before games unlock (`daily_tasks.gaming_required`),
+    as habit choices in list order: ticked ones marked `done`, excused ones left
+    out. What an unlock or start card draws, as of now."""
     excused = _excused_habits(db, day)
     rows = db.execute(
-        'SELECT t.id, t.title, t.est_minutes FROM daily_tasks t'
+        'SELECT t.id, t.title, t.est_minutes, c.id AS ticked FROM daily_tasks t'
         ' LEFT JOIN daily_task_completions c ON c.task_id = t.id AND c.date = ?'
-        ' WHERE t.gaming_required = 1 AND c.id IS NULL ORDER BY t.position', (day,)).fetchall()
-    return [_choice('habit', r, r['est_minutes']) for r in rows if r['id'] not in excused]
+        ' WHERE t.gaming_required = 1 ORDER BY t.position', (day,)).fetchall()
+    out = []
+    for r in rows:
+        if r['id'] in excused:
+            continue
+        choice = _choice('habit', r, r['est_minutes'])
+        if r['ticked']:
+            choice['done'] = True
+        out.append(choice)
+    return out
+
+
+def required_open(db, day: str) -> list[dict]:
+    """The required habits still open on `day`. An unlock or start card is
+    refused while any is left; the override is not."""
+    return [c for c in required_list(db, day) if not c.get('done')]
+
+
+def refresh_required(db, messages: list[dict], day: str) -> list[dict]:
+    """Pending unlock and start cards for `day` with `data.required` redrawn from
+    the habits as they are now. The list stored when a card was staged goes
+    stale as habits are ticked or marked required, and the server checks the
+    current list on accept; this keeps what the card shows the same as what
+    accept will ask for. Read-time only: nothing is written back."""
+    current = None
+    for message in messages:
+        raw = message.get('metadata')
+        if not isinstance(raw, str) or ('"unlock_gaming"' not in raw and '"start_gaming"' not in raw):
+            continue
+        try:
+            meta = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        changed = False
+        for card in meta.get('proposals') or []:
+            if (isinstance(card, dict) and card.get('kind') in ('unlock_gaming', 'start_gaming')
+                    and card.get('status') == 'pending' and isinstance(card.get('data'), dict)
+                    and card['data'].get('day') == day):
+                if current is None:
+                    current = required_list(db, day)
+                card['data']['required'] = current
+                changed = True
+        if changed:
+            message['metadata'] = json.dumps(meta)
+    return messages
 
 
 def label(choice: dict) -> str:
