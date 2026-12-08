@@ -61,11 +61,32 @@ def get_provider_config() -> dict:
     }
 
 
+def llama_api_key() -> str | None:
+    """The key llama-server was started with (`--api-key`), or None.
+
+    Read from the environment, never the settings table: the table is copied
+    into backups and parts of it reach the phone, and a key that opens the
+    model server to the whole LAN belongs with the other secrets in `.env`.
+    It only matters once llama-server listens beyond loopback — when the
+    server runs on the Surface and the model on the desktop (see
+    docs/home-server/surface-setup.md). Unset, nothing is sent, which is
+    exactly what a loopback llama-server without a key expects.
+    """
+    return os.environ.get('LLAMA_API_KEY') or None
+
+
+def llama_headers() -> dict:
+    """Auth headers for a direct HTTP call to llama-server (not via the SDK)."""
+    key = llama_api_key()
+    return {'Authorization': f'Bearer {key}'} if key else {}
+
+
 def get_llama_client(config: dict | None = None) -> openai.OpenAI:
-    """OpenAI client bound to llama-server. `api_key` is required by the SDK but
-    ignored by the server."""
+    """OpenAI client bound to llama-server. The SDK requires some `api_key`; a
+    llama-server started without `--api-key` ignores it."""
     c = config or get_provider_config()
-    return openai.OpenAI(base_url=f"{c['llama_url'].rstrip('/')}/v1", api_key='llama')
+    return openai.OpenAI(base_url=f"{c['llama_url'].rstrip('/')}/v1",
+                         api_key=llama_api_key() or 'llama')
 
 
 def get_model(config: dict | None = None) -> str:

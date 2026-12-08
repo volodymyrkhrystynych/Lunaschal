@@ -8,6 +8,7 @@ from flask import Blueprint, jsonify, request, send_file
 from ulid import ULID
 
 from backend.db.connection import build_update, get_db, row_to_dict
+from backend.host import desktop_only
 from backend.meetings import recorder, storage
 from backend.meetings.merge import render_transcript
 from backend.meetings.pipeline import start_pipeline
@@ -23,6 +24,7 @@ _LIST_COLS = (
 
 
 @bp.post('/start')
+@desktop_only
 def start_meeting():
     db = get_db()
     if recorder.active_meeting_id() is not None:
@@ -106,6 +108,7 @@ def upload_meeting():
 
 
 @bp.post('/<id>/start-transcription')
+@desktop_only
 def start_transcription(id):
     body = request.json or {}
     model = (body.get('whisperModel') or '').strip()
@@ -135,6 +138,7 @@ def start_transcription(id):
 
 
 @bp.post('/<id>/retry')
+@desktop_only
 def retry_meeting(id):
     """Re-attempts a failed meeting, typically with a different model/device
     (e.g. after a CUDA OOM). `phase` was left untouched by the failure, so it
@@ -167,6 +171,7 @@ def retry_meeting(id):
 
 
 @bp.post('/<id>/redo')
+@desktop_only
 def redo_meeting(id):
     """Fully restarts transcription from scratch — for when the user wants a
     completely fresh pass (e.g. a better model on a finished meeting) rather
@@ -222,6 +227,7 @@ def pause_meeting(id):
 
 
 @bp.post('/<id>/resume')
+@desktop_only
 def resume_meeting(id):
     db = get_db()
     now = int(time.time())

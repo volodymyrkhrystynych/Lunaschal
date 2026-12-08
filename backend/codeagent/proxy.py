@@ -44,7 +44,7 @@ from flask import Flask, Response, jsonify, request
 
 from backend.ai import service
 from backend.ai.llm import THINKING_BUDGET_MESSAGE
-from backend.ai.provider import get_model, get_provider_config
+from backend.ai.provider import get_model, get_provider_config, llama_headers
 from backend.codeagent import toolfix
 
 logger = logging.getLogger(__name__)
@@ -224,7 +224,8 @@ def _upstream_chunks(body: dict, cancel: threading.Event) -> Iterator[dict]:
     Closing the response in the finally is what frees the server's slot."""
     url = f"{get_provider_config()['llama_url'].rstrip('/')}/v1/chat/completions"
     try:
-        resp = requests.post(url, json=body, stream=True, timeout=UPSTREAM_TIMEOUT)
+        resp = requests.post(url, json=body, stream=True, timeout=UPSTREAM_TIMEOUT,
+                             headers=llama_headers())
     except requests.RequestException as e:
         raise UpstreamError(f'llama-server is unreachable: {e}') from e
     try:

@@ -1,0 +1,21 @@
+# systemd --user unit for the desktop's transcription service, used when the
+# Lunaschal server runs on another machine (docs/home-server/surface-setup.md).
+#
+# Install on the desktop:
+#   cp stt/stt-host.env.example stt/stt-host.env   # then fill it in
+#   ln -sf "$PWD/stt/lunaschal-stt-host.service" ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now lunaschal-stt-host
+
+[Unit]
+Description=Lunaschal transcription host (Parakeet/Whisper for a remote server)
+After=network-online.target
+
+[Service]
+Type=exec
+ExecStart=%h/workspace/Lunaschal/stt/stt-host.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

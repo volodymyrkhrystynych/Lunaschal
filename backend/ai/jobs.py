@@ -322,11 +322,13 @@ def _worker_loop() -> None:
 
     while not _stop.is_set():
         try:
-            # Held: paused by hand, or llama-server unreachable and still
-            # inside its backoff. When either lifts, every job set aside gets
-            # another go — after a backoff that means one of them is the probe.
+            # Held: paused by hand, or llama-server or the remote
+            # transcription host unreachable and still inside its backoff.
+            # When any of them lifts, every job set aside gets another go —
+            # after a backoff that means one of them is the probe.
+            from backend import stt_remote
             paused = service.is_paused()
-            held = paused or service.is_unreachable()
+            held = paused or service.is_unreachable() or stt_remote.is_unreachable()
             if was_held and not held:
                 deferred.clear()
             was_held = held

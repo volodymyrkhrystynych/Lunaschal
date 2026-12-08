@@ -86,8 +86,8 @@ Chat, transcription, captions, polish, tags, embeddings, AI grading and the over
 
 ### Needs work
 
-- **Transcription** runs inside Flask. Move it to a service on the desktop under the same queue rules.
-- **Desktop-only features** need a small helper there: gaming lock, VRAM view, llama logs, meeting recording, and probably the Code agent. Otherwise the gaming lock would watch the Surface.
+- **Transcription** runs inside Flask. Move it to a service on the desktop under the same queue rules. **Built on `feat/surface-server`:** `backend/stt_host.py` on the desktop, `backend/stt_remote.py` on the server.
+- **Desktop-only features** need a small helper there: gaming lock, VRAM view, llama logs, meeting recording, and probably the Code agent. Otherwise the gaming lock would watch the Surface. For the first move they are switched off instead (`LUNASCHAL_DESKTOP_FEATURES=0`, `backend/host.py`).
 - **Storage:** database on the Surface's internal disk, never a network share. Large media on an external ext4 drive. Decide where archive videos, Knowledge files and torrents live.
 - **Backups** move too. Secrets (`.env`, APNs key) must be copied over safely.
 
@@ -195,9 +195,9 @@ Skip a Pi 1 or Zero, or anything without security updates. Then the Surface runs
 
 1. Tighten the local-request rule. Proposed branch: `fix/auth-local-requests`.
 2. Add the unreachable state (`feat/inference-unreachable`, built: see [docs/llm-service.md](../llm-service.md#an-unreachable-server)).
-3. Test Wake-on-LAN on the real desktop.
-4. Add waking and auto-suspend, with status in the iOS app first.
-5. Move Luna to the Surface and split out transcription, still on Tailscale.
+3. Test Wake-on-LAN on the real desktop. Deferred: the desktop stays on.
+4. Add waking and auto-suspend, with status in the iOS app first. Deferred with 3.
+5. Move Luna to the Surface and split out transcription, still on Tailscale (`feat/surface-server`; steps in [surface-setup.md](surface-setup.md)). Done before Wake-on-LAN: the desktop stays on for now.
 6. Harden login, add the Pi gateway and mTLS, then drop Tailscale.
 7. Add Jellyfin.
 

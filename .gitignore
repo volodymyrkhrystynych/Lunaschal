@@ -20,3 +20,5 @@ certs/
 .claude/
 .idea
 graphify-out/
+llama/llama.env
+stt/stt-host.env

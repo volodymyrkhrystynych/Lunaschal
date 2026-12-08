@@ -109,7 +109,7 @@ install_deps() {
   changed=$(git diff --name-only "$1" "$2")
   if echo "$changed" | grep -qE '^requirements\.txt$'; then
     echo "Python requirements changed — reinstalling"
-    .venv/bin/pip install -r requirements.txt
+    ops/pip-install.sh
   fi
   if echo "$changed" | grep -qE '^(package\.json|package-lock\.json)$'; then
     echo "Dependency manifest changed — running npm ci"

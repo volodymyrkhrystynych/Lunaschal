@@ -58,6 +58,7 @@ def grade_attempt(attempt_id: str) -> None:
     """Transcribe a spoken clip → voice-normalize → embedding gate → cached
     claims → coverage."""
     from backend.ai import learning_grading
+    from backend.ai.service import InferencePaused
     from backend.learning.dedup import cosine, embed_answer
     db = get_db()
     try:
@@ -102,6 +103,11 @@ def grade_attempt(attempt_id: str) -> None:
             suggested_rating=learning_grading.suggest_rating(coverage),
             normalized_answer=answer,
         )
+    except InferencePaused:
+        # Paused, or the model or transcription service unreachable: the
+        # llm_jobs row requeues it, and the attempt stays pending meanwhile
+        # rather than showing a failed grade that is only waiting.
+        raise
     except Exception as e:
         print(f'Background grade failed for attempt {attempt_id}: {e}')
         try:

@@ -305,6 +305,7 @@ def transcribe_spending_media(media_id: str) -> None:
     """Transcribe one clip, append it to the entry's note the first time, and
     structure whatever the entry now says — on failure too, since a receipt may
     still be there to read."""
+    from backend.ai.service import InferencePaused
     from backend.routes import stt as stt_routes
 
     db = get_db()
@@ -318,6 +319,11 @@ def transcribe_spending_media(media_id: str) -> None:
             raise RuntimeError('The recording is missing')
         text = stt_routes.transcribe_file(p)
         status, error = 'done', None
+    except InferencePaused:
+        # Unreachable transcription service (a subclass): the llm_jobs row is
+        # what remembers, so 'error' here would mark a clip failed that only
+        # has to wait for the desktop.
+        raise
     except Exception as e:
         text, status, error = None, 'error', str(e) or 'Failed'
     updates = {'transcript_status': status, 'transcript_error': error}
