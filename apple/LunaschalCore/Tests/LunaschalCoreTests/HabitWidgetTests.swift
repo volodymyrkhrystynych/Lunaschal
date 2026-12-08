@@ -77,6 +77,20 @@ final class HabitWidgetTests: XCTestCase {
         XCTAssertFalse(task.atRisk(today: "2026-11-02"))
         let cued = TodoLists(tasks: [task]).applying([TodoOp(change: .setTaskCue(id: "T", cue: nil))], today: "2026-11-02")
         XCTAssertNil(cued.tasks[0].cue)
+        XCTAssertFalse(task.gamingRequired, "absent from a server from before the flag")
+    }
+
+    func testTheGamingFlagDecodesAndAppliesBeforeTheServerHasIt() throws {
+        let json = #"[{"id":"T","title":"Stretch","position":1,"done":0,"gamingRequired":true}]"#
+        let task = try XCTUnwrap(JSONDecoder().decode([DailyTask].self, from: Data(json.utf8)).first)
+        XCTAssertTrue(task.gamingRequired)
+        let off = TodoLists(tasks: [task]).applying(
+            [TodoOp(change: .setTaskGamingRequired(id: "T", required: false))], today: "2026-11-02")
+        XCTAssertFalse(off.tasks[0].gamingRequired)
+        let cached = try JSONDecoder().decode(DailyTask.self, from: JSONEncoder().encode(off.tasks[0]))
+        XCTAssertFalse(cached.gamingRequired)
+        let op = TodoOp(change: .setTaskGamingRequired(id: "T", required: true))
+        XCTAssertEqual(try JSONDecoder().decode(TodoOp.self, from: JSONEncoder().encode(op)), op)
     }
 
     func testDayArithmeticCrossesMonthsAndYears() {

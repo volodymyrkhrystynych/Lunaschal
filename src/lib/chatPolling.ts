@@ -37,3 +37,25 @@ export function shouldPollConversation(
 
 /** How often to re-ask while something is still happening. */
 export const POLL_INTERVAL_MS = 1500;
+
+/**
+ * How often to re-ask when nothing is in flight. The server also writes into
+ * the chat on its own: the gaming lock's warnings and session ends, coach
+ * check-ins, goal rollovers, an answer to a lock-screen reply. None of those
+ * reach an open tab any other way, so without this the conversation stayed as
+ * it was until the view was left and reopened. This matters most on the PC,
+ * where the chat sits open beside a game and is exactly where the 45- and
+ * 15-minute warnings are posted. React Query pauses interval refetches while the page is
+ * hidden, so a minimised window costs nothing.
+ */
+export const IDLE_POLL_INTERVAL_MS = 15_000;
+
+/** The `today` query's refetch interval: fast while something is being
+ *  written, slow otherwise, never off. */
+export function conversationPollInterval(
+  messages: Message[] | undefined
+): number {
+  return shouldPollConversation(messages)
+    ? POLL_INTERVAL_MS
+    : IDLE_POLL_INTERVAL_MS;
+}

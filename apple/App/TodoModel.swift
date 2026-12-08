@@ -154,6 +154,12 @@ final class TodoModel: ObservableObject {
         queue(.setTaskCue(id: task.id, cue: value))
     }
 
+    /// Whether games stay locked until this habit is ticked today.
+    func setGamingRequired(_ task: DailyTask, _ required: Bool) {
+        guard required != task.gamingRequired else { return }
+        queue(.setTaskGamingRequired(id: task.id, required: required))
+    }
+
     func moveTasks(from source: IndexSet, to destination: Int) {
         var order = tasks
         order.move(fromOffsets: source, toOffset: destination)

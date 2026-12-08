@@ -8,7 +8,8 @@ mystery, and the reply to that message is exactly where "I'm done for the
 day" goes. Once a day only; a launcher retried ten times is not ten messages.
 
 While a session is open it adds up the time a game is actually running
-(`processes.playing`), warns once per budget when ten minutes are left —
+(`processes.playing`), warns at 45 and again at 15 minutes left, each once
+per budget —
 with a card offering an hour for a to-do, or the hour itself when no to-do
 is open — and, when the session ends, closes games and says why once.
 
@@ -105,10 +106,23 @@ def _until(state: dict) -> str:
     return f" (stop time {state['stopAt']})" if state.get('stopAt') else ''
 
 
-def warn(db, day: str, state: dict, now: int) -> str | None:
-    """Ten minutes left: say so once for this budget, and offer more time."""
+def warn_threshold(remaining: int) -> int | None:
+    """The tightest of `session.WARN_AT` that `remaining` minutes is under, or
+    None. Only that one is said: a session first seen at 12 minutes left gets
+    the 15-minute prompt, not a 45-minute one as well."""
+    crossed = [t for t in session.WARN_AT if remaining < t]
+    return min(crossed) if crossed else None
+
+
+def warn(db, day: str, state: dict, now: int, threshold: int | None = None) -> str | None:
+    """Time nearly up (45, then 15 minutes left): say so once per threshold
+    for this budget, and offer more time each time."""
     from backend.coach.deliver import deliver
-    key = f"{state['limitedBy']}:{state['budgetMinutes']}"
+    threshold = threshold or warn_threshold(state['remainingMinutes']) or min(session.WARN_AT)
+    # Not keyed by `limitedBy`: the stop time runs on the clock while the
+    # budget only runs during play, so which one is closer can flip mid-session,
+    # and keying by it sent a second warning for the same point in the session.
+    key = f"{state['budgetMinutes']}:{threshold}"
     if _announced(db, day, 'gaming_warning', key):
         return None
     meta = {'coach': {'kind': 'gaming_warning', 'day': day, 'key': key}}
@@ -122,29 +136,45 @@ def warn(db, day: str, state: dict, now: int) -> str | None:
             meta['proposals'] = [card]
             content = f'{left} minutes of play left. {_cost_line(card)}'
     elif state['limitedBy'] == 'stop':
-        content = f"{left} minutes until your stop time ({state['stopAt']}). Time to find a save point."
+        content = f"{left} minutes until your stop time ({state['stopAt']})." + _save_point(threshold)
     else:
-        content = (f"{left} minutes of play left, and that's the {state['capMinutes'] // 60} hours for today. "
-                   'Time to find a save point.')
+        content = (f"{left} minutes of play left, and that's the {state['capMinutes'] // 60} hours for today."
+                   + _save_point(threshold))
     sent = deliver(content, meta, title='Game time almost up', body=content,
                    category='COACH_CHECKIN', collapse_id=f'gaming-warning-{day}', now=now)
     return sent['messageId']
 
 
+def end_key(state: dict) -> str:
+    """What one session end is announced under: the stop time once a day, but
+    running out of budget once per budget. Keyed by reason alone, an hour bought
+    after the first time-up ended silently — games closed with no message and no
+    card to buy the next hour, which read as the lock simply stopping."""
+    if state['overReason'] == 'stop':
+        return 'stop'
+    return f"time:{state['budgetMinutes']}"
+
+
+def _save_point(threshold: int) -> str:
+    return ' Time to find a save point.' if threshold == min(session.WARN_AT) else ''
+
+
 def announce_end(db, day: str, state: dict, what: list[str], now: int) -> str | None:
-    """The session is over and games were closed: say why, once per reason."""
+    """The session is over and games were closed: say why, once per budget."""
     from backend.coach.deliver import deliver
-    key = state['overReason']
+    key = end_key(state)
     if _announced(db, day, 'gaming_session_end', key):
         return None
     meta = {'coach': {'kind': 'gaming_session_end', 'day': day, 'key': key}}
     listed = _listed(what)
-    if key == 'stop':
+    if state['overReason'] == 'stop':
         content = f"It's {state['stopAt']}, the time you said you'd stop — I closed {listed}."
     elif state['canExtend']:
-        card = extend_card(db, day, now)
+        card, granted = _offer_more(db, day, now)
         content = f"Game time's up — I closed {listed}."
-        if card is not None:
+        if granted:
+            content += f' No to-dos are open, so I added an hour — start it back up{_until(state)}.'
+        else:
             meta['proposals'] = [card]
             content += ' ' + _cost_line(card)
     else:
@@ -163,9 +193,10 @@ def _session_tick(db, day: str, row: dict, patterns: list[str], now: int, proc) 
         return state
     lock.record_play(db, day, now, INTERVAL_S)
     state = lock.session_state(db, lock.unlock_row(db, day), now)
-    if not state['over'] and state['remainingMinutes'] < session.WARN_MINUTES:
+    threshold = None if state['over'] else warn_threshold(state['remainingMinutes'])
+    if threshold is not None:
         try:
-            warn(db, day, state, now)
+            warn(db, day, state, now, threshold)
         except Exception:
             logger.exception('Gaming lock could not warn')
         state = lock.session_state(db, lock.unlock_row(db, day), now)

@@ -71,7 +71,8 @@ private struct PendingCard: View {
             }
             ProposalForm(kind: proposal.kind, data: $data, reconstructed: proposal.reconstructionDay != nil)
             if proposal.isGamingCard {
-                GamingCardFields(resolver: resolver, kind: proposal.kind, choices: proposal.gamingChoices, data: $data)
+                GamingCardFields(resolver: resolver, kind: proposal.kind, choices: proposal.gamingChoices,
+                                 required: proposal.gamingRequired, data: $data)
             }
             HStack {
                 Spacer()
@@ -353,6 +354,9 @@ private struct GamingCardFields: View {
     let resolver: ProposalResolver
     let kind: String
     let choices: [GamingChoice]
+    /// Habits the user marked as required before gaming, still open when the
+    /// card was staged: every one must be ticked before it unlocks.
+    var required: [GamingChoice] = []
     @Binding var data: [String: JSONValue]
     @State private var finished: Set<String> = []
     @State private var working: String?
@@ -368,24 +372,30 @@ private struct GamingCardFields: View {
                  : "Two hours of play, then an hour per to-do.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        if !required.isEmpty && kind != "extend_gaming" {
+            Text("Do these habits before gaming:").font(.caption.weight(.medium))
+            ForEach(required) { tick($0, id: "gaming-required") }
+        }
         if !choices.isEmpty {
             Text(kind == "extend_gaming" ? "Finish one of these for another hour:" : "Finish one of these first:")
                 .font(.caption.weight(.medium))
-            ForEach(choices) { choice in
-                let done = choice.isDone || finished.contains(choice.id)
-                Button {
-                    Task { await finish(choice) }
-                } label: {
-                    Label(choice.label, systemImage: done ? "checkmark.circle.fill" : "circle")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.borderless)
-                .disabled(done || working != nil)
-                .foregroundStyle(done ? .secondary : .primary)
-                .accessibilityIdentifier("gaming-choice")
-            }
-            if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
+            ForEach(choices) { tick($0, id: "gaming-choice") }
         }
+        if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
+    }
+
+    private func tick(_ choice: GamingChoice, id: String) -> some View {
+        let done = choice.isDone || finished.contains(choice.id)
+        return Button {
+            Task { await finish(choice) }
+        } label: {
+            Label(choice.label, systemImage: done ? "checkmark.circle.fill" : "circle")
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.borderless)
+        .disabled(done || working != nil)
+        .foregroundStyle(done ? .secondary : .primary)
+        .accessibilityIdentifier(id)
     }
 
     private func finish(_ choice: GamingChoice) async {

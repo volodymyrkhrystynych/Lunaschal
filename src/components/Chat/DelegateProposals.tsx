@@ -799,10 +799,15 @@ export function choiceLabel(c: GamingChoice): string {
 
 const GAMING_CARDS = ['unlock_gaming', 'start_gaming', 'extend_gaming'];
 
-/** The gaming cards' choices: the open to-dos one of which must be finished. */
-function gamingChoices(data: Record<string, unknown>): GamingChoice[] {
-  return Array.isArray(data.choices)
-    ? (data.choices as GamingChoice[]).filter(c => c && c.id && c.kind)
+/** The gaming cards' choices: the open to-dos one of which must be finished
+ *  (`choices`), or the habits that must all be ticked first (`required`). */
+export function gamingChoices(
+  data: Record<string, unknown>,
+  key: 'choices' | 'required' = 'choices'
+): GamingChoice[] {
+  const list = data[key];
+  return Array.isArray(list)
+    ? (list as GamingChoice[]).filter(c => c && c.id && c.kind)
     : [];
 }
 
@@ -839,8 +844,30 @@ function GamingFields({
     onError: e => setProblem(e instanceof Error ? e.message : String(e)),
   });
   const choices = gamingChoices(data);
+  const required = gamingChoices(data, 'required');
+  const tick = (c: GamingChoice) => {
+    const done = !!c.done || finished.includes(c.id);
+    return (
+      <button
+        key={c.id}
+        type="button"
+        onClick={() => finish.mutate(c)}
+        disabled={done || finish.isPending}
+        className="flex w-full items-center gap-2 text-left text-sm disabled:opacity-60"
+      >
+        <span aria-hidden>{done ? '☑' : '☐'}</span>
+        {choiceLabel(c)}
+      </button>
+    );
+  };
   return (
     <div className="space-y-1.5">
+      {required.length > 0 && kind !== 'extend_gaming' && (
+        <div className="space-y-1" data-testid="gaming-required">
+          <p className="text-xs font-medium">Do these habits before gaming:</p>
+          {required.map(tick)}
+        </div>
+      )}
       {kind !== 'extend_gaming' && (
         <>
           <label className="flex items-center gap-2 text-xs">
@@ -867,24 +894,10 @@ function GamingFields({
               ? 'Finish one of these for another hour:'
               : 'Finish one of these first:'}
           </p>
-          {choices.map(c => {
-            const done = !!c.done || finished.includes(c.id);
-            return (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => finish.mutate(c)}
-                disabled={done || finish.isPending}
-                className="flex w-full items-center gap-2 text-left text-sm disabled:opacity-60"
-              >
-                <span aria-hidden>{done ? '☑' : '☐'}</span>
-                {choiceLabel(c)}
-              </button>
-            );
-          })}
-          {problem && <p className="text-xs text-red-400">{problem}</p>}
+          {choices.map(tick)}
         </div>
       )}
+      {problem && <p className="text-xs text-red-400">{problem}</p>}
     </div>
   );
 }
@@ -940,7 +953,14 @@ function PendingCard({
       )}
       <ProposalForm
         kind={proposal.kind}
-        data={data}
+        // A gaming card's required habits are redrawn by the server on every
+        // read (backend/gaming/session.py refresh_required), so they come from
+        // the live proposal rather than the copy seeded into the edit state.
+        data={
+          GAMING_CARDS.includes(proposal.kind)
+            ? { ...data, required: proposal.data.required }
+            : data
+        }
         set={set}
         reconstructed={!!proposal.reconstructionDay}
       />

@@ -15,7 +15,7 @@ import { ChatClips, clipAttachments, photoAttachments } from './ChatClips';
 import { ThinkingLabel } from './ThinkingLabel';
 import { NoteReviewButton } from '../NoteReview';
 import { contextMessages, isBreak } from '@/lib/chatSegments';
-import { POLL_INTERVAL_MS, shouldPollConversation } from '@/lib/chatPolling';
+import { conversationPollInterval } from '@/lib/chatPolling';
 import { readSSE } from '@/lib/sse';
 import { isAtBottom } from '@/lib/chatScroll';
 import { formatMessageTime } from '@/lib/chatTime';
@@ -91,17 +91,17 @@ export function ChatPanel() {
 
   // The single conversation for the current chat day (4am -> 4am).
   //
-  // refetchInterval keeps polling while anything is still being written on the
+  // refetchInterval polls fast while anything is still being written on the
   // server — a reply generating on a background thread, or a voice message
-  // still being transcribed. Neither is returned to a request, so this poll is
-  // how both reach the screen; `shouldPollConversation` holds the rule and why.
+  // still being transcribed — and slowly otherwise, for the messages the
+  // server posts on its own (gaming lock, coach). None of those is returned to
+  // a request, so this poll is how they reach the screen;
+  // `conversationPollInterval` in src/lib/chatPolling.ts holds the rule and why.
   const { data: conversation } = useQuery({
     queryKey: ['chat', 'today', 'chat'],
     queryFn: () => api.chat.today(),
     refetchInterval: query =>
-      shouldPollConversation(query.state.data?.messages)
-        ? POLL_INTERVAL_MS
-        : false,
+      conversationPollInterval(query.state.data?.messages),
   });
 
   const { data: settings } = useQuery({

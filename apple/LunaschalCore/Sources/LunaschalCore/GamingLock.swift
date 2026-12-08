@@ -112,6 +112,9 @@ public struct GamingStatus: Codable, Equatable {
     public var session: GamingSession?
     /// The to-dos on offer for the next step, while there is one to buy.
     public var choices: [GamingChoice]?
+    /// Habits marked required before gaming that are still open today: the
+    /// unlock or start card is refused until every one is ticked or excused.
+    public var requiredHabits: [GamingChoice]?
     public var settings: Settings
 
     /// Shortest an override reason may be; the server enforces the same.
@@ -126,6 +129,9 @@ public struct GamingStatus: Codable, Equatable {
         if !applies { return "Games are open" }
         if let session, session.over { return session.summary }
         if locked {
+            if let required = requiredHabits, !required.isEmpty {
+                return "Locked until you tick " + required.map(\.title).joined(separator: ", ")
+            }
             if workday == false { return "Locked until you tell the chat you want to play" }
             return "Locked until you tell the chat you're done with work"
                 + (workEnd.map { " (work ends \($0))" } ?? "")
