@@ -337,7 +337,7 @@ def _messages():
             for r in get_db().execute("SELECT content, metadata FROM messages WHERE role='assistant' ORDER BY id")]
 
 
-def test_ten_minutes_left_warns_once_with_an_extend_card(tmp_path, no_push):
+def test_a_late_first_look_warns_once_with_an_extend_card(tmp_path, no_push):
     db = get_db()
     enable()
     lock.lift(db, 'review', stop_at=STOP, now=NOW)

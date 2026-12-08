@@ -20,7 +20,10 @@ from backend.day_boundary import DAY_ROLLOVER_HOUR, day_bounds
 
 FREE_MINUTES = 120
 HOUR = 60
-WARN_MINUTES = 10
+# Minutes left at which the enforcer warns and offers another hour, each once
+# per budget: early enough to finish a to-do before time runs out, then again
+# as a last call.
+WARN_AT = (45, 15)
 WORKDAY_CAP = 300
 FREE_DAY_CAP = 600
 CHOICES = 5

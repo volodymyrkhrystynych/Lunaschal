@@ -44,8 +44,8 @@ export const POLL_INTERVAL_MS = 1500;
  * check-ins, goal rollovers, an answer to a lock-screen reply. None of those
  * reach an open tab any other way, so without this the conversation stayed as
  * it was until the view was left and reopened. This matters most on the PC,
- * where the chat sits open beside a game and is exactly where "ten minutes
- * left" is posted. React Query pauses interval refetches while the page is
+ * where the chat sits open beside a game and is exactly where the 45- and
+ * 15-minute warnings are posted. React Query pauses interval refetches while the page is
  * hidden, so a minimised window costs nothing.
  */
 export const IDLE_POLL_INTERVAL_MS = 15_000;

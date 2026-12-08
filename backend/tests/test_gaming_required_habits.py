@@ -211,3 +211,51 @@ def test_the_stop_time_is_still_said_once(tmp_path):
     enforcer.tick(after, proc=proc, close=closer([]))
     enforcer.tick(after + 5, proc=proc, close=closer([]))
     assert [m['coach']['key'] for _, m in _messages()] == ['stop']
+
+
+# --- the two prompts ---------------------------------------------------------------------
+
+def test_another_hour_is_offered_at_45_and_again_at_15_minutes_left(tmp_path):
+    db = get_db()
+    enable()
+    lock.lift(db, 'review', stop_at=STOP, now=NOW)
+    todo('Dishes')
+    proc = fake_proc(tmp_path, [GAME])
+    play(60 * 60)  # an hour left: nothing yet
+    enforcer.tick(NOW, proc=proc, close=closer([]))
+    assert _messages() == []
+    play(76 * 60)  # 44 left
+    enforcer.tick(NOW + 5, proc=proc, close=closer([]))
+    enforcer.tick(NOW + 10, proc=proc, close=closer([]))
+    play(106 * 60)  # 14 left
+    enforcer.tick(NOW + 15, proc=proc, close=closer([]))
+    enforcer.tick(NOW + 20, proc=proc, close=closer([]))
+    warnings = [(c, m) for c, m in _messages() if m['coach']['kind'] == 'gaming_warning']
+    assert [m['coach']['key'] for _, m in warnings] == ['time:120:45', 'time:120:15']
+    assert all(m['proposals'][0]['kind'] == 'extend_gaming' for _, m in warnings)
+    assert warnings[0][0].startswith('43 minutes') or warnings[0][0].startswith('44 minutes')
+
+
+def test_the_prompts_start_over_for_each_hour_bought(tmp_path):
+    db = get_db()
+    enable()
+    lock.lift(db, 'review', stop_at=STOP, now=NOW)
+    proc = fake_proc(tmp_path, [GAME])
+    lock.extend(db, {'waived': True}, now=NOW)  # 180
+    todo('Dishes')
+    play(136 * 60)  # 44 left of 180
+    enforcer.tick(NOW, proc=proc, close=closer([]))
+    keys = [m['coach']['key'] for _, m in _messages()]
+    assert keys == ['time:180:45']
+
+
+def test_the_stop_time_is_warned_at_both_and_only_the_last_says_save_point(tmp_path):
+    db = get_db()
+    enable()
+    lock.lift(db, 'review', stop_at='19:00', now=NOW)
+    proc = fake_proc(tmp_path, [GAME])
+    enforcer.tick(int(datetime(2026, 11, 11, 18, 16).timestamp()), proc=proc, close=closer([]))
+    enforcer.tick(int(datetime(2026, 11, 11, 18, 46).timestamp()), proc=proc, close=closer([]))
+    [(early, m1), (late, m2)] = _messages()
+    assert m1['coach']['key'] == 'stop:120:45' and 'save point' not in early
+    assert m2['coach']['key'] == 'stop:120:15' and 'save point' in late
