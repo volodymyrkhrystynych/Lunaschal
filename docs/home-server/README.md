@@ -194,7 +194,7 @@ Skip a Pi 1 or Zero, or anything without security updates. Then the Surface runs
 ## Build order
 
 1. Tighten the local-request rule. Proposed branch: `fix/auth-local-requests`.
-2. Add the unreachable state. Proposed branch: `feat/inference-unreachable`.
+2. Add the unreachable state (`feat/inference-unreachable`, built: see [docs/llm-service.md](../llm-service.md#an-unreachable-server)).
 3. Test Wake-on-LAN on the real desktop.
 4. Add waking and auto-suspend, with status in the iOS app first.
 5. Move Luna to the Surface and split out transcription, still on Tailscale.

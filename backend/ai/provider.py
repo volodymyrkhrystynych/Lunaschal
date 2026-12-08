@@ -9,7 +9,20 @@ the section names in `llama/presets.ini`, which llama-server matches against the
 `model` field of each request and loads on demand.
 """
 import os
+
+import httpx
 import openai
+
+# How long to wait for llama-server to accept a connection, separate from how
+# long a generation may take. A single total timeout covered both, so a call to
+# a machine that is asleep could hang for the full generation budget — up to
+# half an hour — before anything noticed it was not there.
+CONNECT_TIMEOUT = 10.0
+
+
+def request_timeout(seconds: float) -> httpx.Timeout:
+    """A per-request timeout: `seconds` to read, `CONNECT_TIMEOUT` to connect."""
+    return httpx.Timeout(seconds, connect=CONNECT_TIMEOUT)
 
 # Router aliases from llama/presets.ini. `DEFAULT_MODEL` is the conversational
 # model; `EMBED_MODEL` is a separate small entry the router keeps resident
@@ -50,9 +63,16 @@ def get_provider_config() -> dict:
 
 def get_llama_client(config: dict | None = None) -> openai.OpenAI:
     """OpenAI client bound to llama-server. `api_key` is required by the SDK but
-    ignored by the server."""
+    ignored by the server.
+
+    `max_retries=0`: the SDK's own retries (two by default, on connection errors
+    and 503s) would multiply `CONNECT_TIMEOUT` — a desktop asleep behind
+    Tailscale hangs rather than refuses, so a chat message waited 30 s and more
+    before saying the server was gone. `backend/ai/service.py` already owns
+    retrying an absent server, with a backoff, so the SDK's is only delay."""
     c = config or get_provider_config()
-    return openai.OpenAI(base_url=f"{c['llama_url'].rstrip('/')}/v1", api_key='llama')
+    return openai.OpenAI(base_url=f"{c['llama_url'].rstrip('/')}/v1", api_key='llama',
+                         max_retries=0)
 
 
 def get_model(config: dict | None = None) -> str:

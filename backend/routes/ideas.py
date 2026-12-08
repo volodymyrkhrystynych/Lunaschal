@@ -13,7 +13,7 @@ from flask import Blueprint, Response, jsonify, request, stream_with_context
 from ulid import ULID
 
 from backend.ai import jobs
-from backend.ai.service import InferencePaused, PAUSED_MESSAGE
+from backend.ai.service import InferencePaused, refusal
 from backend.ai.provider import is_ai_configured
 from backend.delegate import limits
 from backend import authorship
@@ -729,11 +729,12 @@ def discuss(idea_id):
             get_db().commit()
             yield f'data: {json.dumps({"done": True, "messageId": message_id, "sources": sources})}\n\n'
             yield 'data: [DONE]\n\n'
-        except InferencePaused:
+        except InferencePaused as e:
             # The SSE response is already 200 by the time this can happen, so a
             # 503 is not available — the flag on the frame is what lets the
             # client show the Resume banner instead of a red error.
-            yield f'data: {json.dumps({"error": PAUSED_MESSAGE, "inferencePaused": True})}\n\n'
+            message, flags = refusal(e)
+            yield f'data: {json.dumps({"error": message, **flags})}\n\n'
         except Exception as e:
             yield f'data: {json.dumps({"error": str(e)})}\n\n'
 

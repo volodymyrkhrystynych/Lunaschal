@@ -69,7 +69,7 @@ def create_app():
     from backend.db.connection import init_db
     init_db()
 
-    from backend.ai.service import InferencePaused, PAUSED_MESSAGE
+    from backend.ai.service import InferencePaused, refusal
 
     @app.errorhandler(InferencePaused)
     def _inference_paused(e):
@@ -80,11 +80,13 @@ def create_app():
         what lets the UI offer Resume instead of showing a stack trace. Nothing
         the user typed is lost on this path — the entry, transcript, idea or
         message is written before the model is ever consulted.
+
+        `InferenceUnreachable` (llama-server asleep, restarting or loading) is
+        a subclass and lands here too, with its own wording and flag: nothing
+        in Settings fixes it, so it must not offer Resume.
         """
-        return jsonify({
-            'error': PAUSED_MESSAGE,
-            'inferencePaused': True,
-        }), 503
+        message, flags = refusal(e)
+        return jsonify({'error': message, **flags}), 503
 
     from backend.auth import NETWORK_MODE, COOKIE_NAME, is_localhost, decode_token
     from backend.routes import journal, calendar, learning, settings, chat, files, writing, stt, tasks, curated_tags, shortcuts, transcriptions, cookbook, food, spending, fanfic, newspapers, meetings, notebook, paper, lifestyle, ideas, practice, memory, email, notes, weather, jobs, backup, logs, repos, life_wiki, piano, torrent, knowledge, study, apple_health, location
