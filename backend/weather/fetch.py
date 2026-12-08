@@ -125,3 +125,87 @@ def fetch_sun_times(lat: float, lon: float) -> dict:
         }
         for i in range(len(times))
     }
+
+
+# The wall dashboard's forecast (backend/wall/weather.py): conditions now, the
+# next day of hours with their chance of precipitation, and a few days ahead.
+# Its own request rather than fetch_hourly's, because it wants fields that
+# function's callers never store, and none of what it returns is written to
+# lifestyle_weather_hours — that table records where the user *was*, and the
+# wall always shows Home.
+FORECAST_DAYS = 6
+
+
+def fetch_forecast(lat: float, lon: float) -> dict:
+    """{current, hours, days} for (lat, lon), times as local unix seconds.
+
+    current: {temperature_c, apparent_c, humidity_pct, weather_code, is_day}
+    hours: [{hour_ts, temperature_c, precip_pct, weather_code, is_day}] from
+      the start of today, oldest first
+    days: [{day, weather_code, max_c, min_c, precip_pct}] from today
+
+    Raises on a non-200 response or a malformed payload, like fetch_hourly.
+    """
+    resp = requests.get(
+        OPEN_METEO_URL,
+        params={
+            'latitude': lat,
+            'longitude': lon,
+            'current': 'temperature_2m,apparent_temperature,relative_humidity_2m,'
+                       'weather_code,is_day',
+            'hourly': 'temperature_2m,precipitation_probability,weather_code,is_day',
+            'daily': 'weather_code,temperature_2m_max,temperature_2m_min,'
+                     'precipitation_probability_max',
+            'temperature_unit': 'celsius',
+            'timezone': 'auto',
+            'forecast_days': FORECAST_DAYS,
+        },
+        timeout=FETCH_TIMEOUT,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+
+    def ts(value: str) -> int:
+        return int(time.mktime(datetime.fromisoformat(value).timetuple()))
+
+    cur = data['current']
+    hourly = data['hourly']
+    daily = data['daily']
+
+    def column(block: dict, name: str, n: int) -> list:
+        return block.get(name) or [None] * n
+
+    nh = len(hourly['time'])
+    precip_h = column(hourly, 'precipitation_probability', nh)
+    is_day_h = column(hourly, 'is_day', nh)
+    nd = len(daily['time'])
+    precip_d = column(daily, 'precipitation_probability_max', nd)
+    return {
+        'current': {
+            'temperature_c': cur['temperature_2m'],
+            'apparent_c': cur.get('apparent_temperature'),
+            'humidity_pct': cur.get('relative_humidity_2m'),
+            'weather_code': cur.get('weather_code'),
+            'is_day': cur.get('is_day'),
+        },
+        'hours': [
+            {
+                'hour_ts': ts(t),
+                'temperature_c': hourly['temperature_2m'][i],
+                'precip_pct': precip_h[i],
+                'weather_code': hourly['weather_code'][i],
+                'is_day': is_day_h[i],
+            }
+            for i, t in enumerate(hourly['time'])
+        ],
+        'days': [
+            {
+                'day': d,
+                'weather_code': daily['weather_code'][i],
+                'max_c': daily['temperature_2m_max'][i],
+                'min_c': daily['temperature_2m_min'][i],
+                'precip_pct': precip_d[i],
+            }
+            for i, d in enumerate(daily['time'])
+        ],
+    }

@@ -1310,6 +1310,7 @@ private struct ConnectionSettings: View {
                 Text("Your Home and Works are watched as geofences while the trail is on, so the calendar's workday follows when you actually arrive and leave.")
             }
             if model.healthAvailable { HealthSettings(model: model) }
+            WallDisplaySettings(model: model)
             EmailNotificationSettings(email: email)
             CoachReminderSettings()
             IntelligenceAvailabilityView()

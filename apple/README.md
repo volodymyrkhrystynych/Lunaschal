@@ -416,6 +416,13 @@ push` are in `tools/push-fixtures/`.
   what is still open. Parsing and card labels are unit tested
   (`GamingLockTests`); the screen builds in the simulator, not verified on
   device.
+- Wall dashboard (Settings → Wall dashboard): "Company over: weather only"
+  switches the Surface's wall between the whole day and weather only. The
+  server stops sending the wall anything private at once; the wall picks it
+  up within about 30 seconds. It needs the server, so it is not queued
+  offline: a failed change is put back and says so. The request format is
+  unit tested (`WallDashboardTests`); the section builds in the simulator,
+  not verified on device.
 - Todo opens with Goals: the overarching goal (a block of text) and
   collapsible This week / month / quarter / year sections, each listing its
   open goals (a goal with a daily rule shows its streak and prize) or "Not

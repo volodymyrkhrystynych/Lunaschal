@@ -25,9 +25,9 @@ from backend.ai.workouts import parse_workout
 from backend.apple_health.lifestyle import KG_PER_LB, legacy_weight_kg
 from backend.capture_time import optional_capture_time
 from backend.db.connection import build_update, get_db, row_to_dict
-from backend.day_boundary import DAY_ROLLOVER_HOUR, day_bounds, day_key_for
+from backend.day_boundary import day_bounds, day_key_for
 from backend.imaging import HEIC_EXTS, transcode_to_jpeg
-from backend.lifestyle import pomodoro, storage
+from backend.lifestyle import pomodoro, storage, trend_counts
 from backend.lifestyle.activity import is_activity_type, summarize_day
 from backend.lifestyle.exercises import canonicalize, display_name
 from backend.lifestyle.quick_entry import parse_entry
@@ -550,26 +550,7 @@ def trends():
     # 4am local boundary of the first day in the window; the columns are unix ints.
     since = day_bounds(window_start.isoformat())[0]
 
-    db = get_db()
-    day_counts: dict[str, dict[str, int]] = {}
-    _rollover_seconds = DAY_ROLLOVER_HOUR * 3600
-
-    def _collect(name: str, sql: str) -> None:
-        for row in db.execute(sql, (since,)).fetchall():
-            day_counts.setdefault(row['day'], {})[name] = row['count']
-
-    # Bucketing shifts the epoch back by the day-rollover hour first, so a row
-    # just after local midnight still lands in the previous 4am-day.
-    _collect('journalEntries', f"""
-        SELECT date(created_at - {_rollover_seconds}, 'unixepoch', 'localtime') AS day, COUNT(*) AS count
-        FROM journal_entries WHERE created_at >= ? GROUP BY day
-    """)
-    _collect('applications', f"""
-        SELECT date(received_at - {_rollover_seconds}, 'unixepoch', 'localtime') AS day, COUNT(*) AS count
-        FROM emails
-        WHERE category='job_application' AND job_status='sent' AND received_at >= ?
-        GROUP BY day
-    """)
+    day_counts = trend_counts.day_counts(get_db(), since)
 
     # weekly_series only emits the series it saw, so name them here — a stretch
     # with no applications at all must still draw a zero line, not vanish.

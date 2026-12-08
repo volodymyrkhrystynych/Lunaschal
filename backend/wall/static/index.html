@@ -1,0 +1,983 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Wall</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #1e1e2e;
+        --line: #3b3c50;
+        --text: #cdd6f4;
+        --muted: #a6adc8;
+        --temp: #d95926;
+        --rain: #3987e5;
+        --done: #199e70;
+        --bad: #f38ba8;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+      }
+      /* Every size below is in rem, so this one number scales the whole screen. */
+      html {
+        font-size: 18px;
+      }
+      body {
+        height: 100vh;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family:
+          'Adwaita Sans',
+          -apple-system,
+          'Segoe UI',
+          'Noto Sans',
+          'Liberation Sans',
+          sans-serif;
+        line-height: 1.3;
+      }
+      #shift {
+        height: 100vh;
+        padding: 1.2rem 1.4rem 0.7rem;
+      }
+      #app {
+        height: 100%;
+        display: grid;
+        gap: 1rem 2rem;
+        grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr);
+      }
+      /* The pointer hides when the mouse is still and returns when it moves. */
+      body.still,
+      body.still * {
+        cursor: none !important;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      h2 {
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--muted);
+        margin-bottom: 0.35rem;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .small {
+        font-size: 0.8rem;
+      }
+      ul {
+        list-style: none;
+        padding: 0;
+      }
+
+      #weather {
+        width: 49vw;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      #top {
+        grid-column: 1 / -1;
+        display: flex;
+        align-items: center;
+        gap: 1.8rem;
+      }
+      #clock,
+      #temp {
+        font-size: 3.6rem;
+        font-weight: 250;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      #date {
+        font-size: 0.85rem;
+        margin-top: 0.2rem;
+        white-space: nowrap;
+      }
+      #temp {
+        padding-left: 1.8rem;
+        border-left: 1px solid var(--line);
+      }
+      #say {
+        font-size: 1.4rem;
+        line-height: 1.2;
+      }
+      #wear {
+        font-size: 1.05rem;
+        color: var(--muted);
+        margin-top: 0.15rem;
+      }
+      .nw {
+        white-space: nowrap;
+      }
+      #map {
+        flex: none;
+        width: 49vw;
+        height: 51vh;
+        position: relative;
+        overflow: hidden;
+        border-radius: 0.5rem;
+        background: #141420 center / auto no-repeat;
+      }
+      #map > * {
+        position: absolute;
+      }
+      #radar {
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      #rings {
+        inset: 0;
+      }
+      #stamp {
+        left: 0.6rem;
+        top: 0.5rem;
+        padding: 0.15rem 0.5rem;
+        border-radius: 0.3rem;
+        background: #1e1e2ecc;
+        font-variant-numeric: tabular-nums;
+      }
+      #credit {
+        right: 0.4rem;
+        bottom: 0.25rem;
+        font-size: 0.55rem;
+        color: #a6adc8aa;
+      }
+      #rain svg {
+        display: block;
+        width: 100%;
+      }
+      #rain {
+        flex: none;
+        margin-top: 0.3rem;
+      }
+
+      #side {
+        display: flex;
+        flex-direction: column;
+        gap: 0.9rem;
+        min-height: 0;
+        overflow: hidden;
+        border-left: 1px solid var(--line);
+        padding-left: 1.5rem;
+      }
+      #side section {
+        flex: none;
+      }
+      #side #todobox {
+        flex: none;
+      }
+      li {
+        display: flex;
+        gap: 0.6rem;
+        padding: 0.12rem 0;
+      }
+      li .n {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .tm {
+        font-variant-numeric: tabular-nums;
+        color: var(--muted);
+      }
+      .box {
+        flex: none;
+        align-self: center;
+        width: 0.8rem;
+        height: 0.8rem;
+        border: 2px solid var(--muted);
+        border-radius: 0.2rem;
+      }
+      .dot {
+        border-radius: 50%;
+      }
+      .dot.on {
+        background: var(--done);
+        border-color: var(--done);
+      }
+
+      #status {
+        grid-column: 1 / -1;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.2rem 1.6rem;
+        align-items: center;
+        border-top: 1px solid var(--line);
+        padding-top: 0.45rem;
+        color: var(--muted);
+        font-size: 0.8rem;
+      }
+      #size {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      button {
+        font: inherit;
+        color: var(--text);
+        background: none;
+        border: 1px solid var(--line);
+        border-radius: 0.3rem;
+        width: 1.8rem;
+      }
+      button:focus-visible {
+        outline: 2px solid var(--rain);
+      }
+      #night {
+        position: fixed;
+        inset: 0;
+        background: #000;
+        color: #55586b;
+        display: grid;
+        place-content: center;
+        text-align: center;
+      }
+      #night div:first-child {
+        font-size: 9rem;
+        font-weight: 200;
+        line-height: 1;
+      }
+      text {
+        fill: var(--muted);
+        font-size: 0.75rem;
+        font-family: inherit;
+      }
+      text.v {
+        fill: var(--text);
+      }
+      #map {
+        flex: 1 1 auto;
+        height: auto;
+        min-height: 12rem;
+      }
+      #ptype {
+        right: 0.6rem;
+        top: 0.5rem;
+        padding: 0.15rem 0.5rem;
+        border-radius: 0.3rem;
+        background: #1e1e2ecc;
+        display: flex;
+        align-items: center;
+        gap: 0.3rem;
+      }
+      #ptype i {
+        width: 0.6rem;
+        height: 0.6rem;
+        border-radius: 2px;
+        margin-left: 0.3rem;
+      }
+      /* Lists at 14px of the default 18, so they still follow + and -. */
+      #todos,
+      #habits,
+      #trends {
+        font-size: calc(14rem / 18);
+      }
+      #habits li,
+      #trends li {
+        align-items: center;
+      }
+      .strip {
+        flex: none;
+        display: flex;
+        gap: 2px;
+      }
+      .strip i {
+        width: 0.55rem;
+        height: 0.55rem;
+        border-radius: 2px;
+        background: var(--line);
+        opacity: 0.55;
+      }
+      .strip i.on {
+        background: var(--done);
+        opacity: 1;
+      }
+      .strip i.ex {
+        background: var(--muted);
+        opacity: 0.35;
+      }
+      .strip i.today {
+        outline: 1px solid var(--muted);
+        outline-offset: 1px;
+      }
+      .streak {
+        flex: none;
+        width: 2.2rem;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .spark {
+        flex: none;
+      }
+      .tv {
+        flex: none;
+        width: 4.4rem;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      #trendbox {
+        flex: none;
+        margin-top: 0.4rem;
+      }
+      #trends {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        column-gap: 1.6rem;
+      }
+      #trends li {
+        gap: 0.5rem;
+      }
+      #trends .n {
+        flex: 1;
+      }
+      #days {
+        flex: none;
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 0.8rem;
+        margin-top: 0.6rem;
+      }
+      #days div {
+        border-top: 1px solid var(--line);
+        padding-top: 0.35rem;
+      }
+      #days b {
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+      }
+      #code b {
+        color: var(--text);
+        font-weight: 500;
+        letter-spacing: 0.1em;
+        font-variant-numeric: tabular-nums;
+      }
+      .warn {
+        color: var(--bad);
+      }
+      /* Display mode: weather only, for when company is over. The private
+         sections are not in the payload at all; these rules only lay out
+         what is left. */
+      body.display #side,
+      body.display #trendbox,
+      body.display .private {
+        display: none !important;
+      }
+      body.display #weather,
+      body.display #map {
+        width: auto;
+      }
+      body.display #weather {
+        grid-column: 1 / -1;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="shift">
+      <main id="app">
+        <header id="top">
+          <div>
+            <div id="clock"></div>
+            <div id="date" class="muted"></div>
+          </div>
+          <div id="temp">–</div>
+          <div>
+            <div id="say"></div>
+            <div id="wear"></div>
+          </div>
+        </header>
+        <section id="weather">
+          <div id="map">
+            <img id="radar" alt="" />
+            <svg id="rings" aria-hidden="true"></svg>
+            <span id="stamp" class="small">Radar loading…</span>
+            <span id="ptype" class="small"
+              ><i style="background: #00d400"></i>Rain<i
+                style="background: #46a5f0"
+              ></i
+              >Snow<i style="background: #c066d4"></i>Mix<i
+                style="background: #ff2a1a"
+              ></i
+              >Ice</span
+            >
+            <span id="credit"
+              >© OpenStreetMap contributors · Environment Canada</span
+            >
+          </div>
+          <div id="rain" data-drop="6"></div>
+          <div id="days" data-drop="3" hidden></div>
+          <section id="trendbox" data-drop="5">
+            <h2>
+              Last 12 weeks
+              <span class="muted">· this week, ~12-week average</span>
+            </h2>
+            <ul id="trends"></ul>
+          </section>
+        </section>
+        <aside id="side">
+          <section id="brief" data-drop="1"></section>
+          <section>
+            <h2 id="evh"></h2>
+            <ul id="events"></ul>
+          </section>
+          <section id="todobox">
+            <h2>To do</h2>
+            <ul id="todos"></ul>
+          </section>
+          <section id="habitbox" data-drop="4">
+            <h2>Habits</h2>
+            <ul id="habits"></ul>
+          </section>
+        </aside>
+        <footer id="status">
+          <span id="luna">Connecting…</span>
+          <span id="jobs" class="private"></span>
+          <span id="backup" class="private"></span>
+          <span id="code"></span>
+          <span id="size"
+            >Text size <button id="minus" aria-label="Smaller text">−</button
+            ><output id="sz"></output
+            ><button id="plus" aria-label="Larger text">+</button></span
+          >
+        </footer>
+      </main>
+    </div>
+    <div id="night" hidden>
+      <div id="nclock"></div>
+      <div id="nsub"></div>
+    </div>
+    <script>
+      // ---- settings: ?text=24 wins, then the remembered size, then the default
+      const DEFAULT = 18,
+        MIN = 12,
+        MAX = 40,
+        KEY = 'dashboard-text-size',
+        LAST = 'wall-last-payload',
+        POLL = 30000;
+      const q = new URLSearchParams(location.search);
+      const $ = id => document.getElementById(id);
+      const clamp = n => Math.min(MAX, Math.max(MIN, Math.round(n)));
+      let saved = null;
+      try {
+        saved = localStorage.getItem(KEY);
+      } catch {}
+      const first = q.get('text') ?? saved;
+      let size = clamp(first && Number.isFinite(+first) ? +first : DEFAULT);
+      // Time of day (morning/day/evening/night), forced by ?phase= or `m`.
+      // Unrelated to the wall's mode, which Luna decides (standard/display).
+      let phase = q.get('phase') ?? q.get('mode');
+
+      // ---- data: the last good payload, kept so a Luna restart or an
+      // outage shows what we had and how old it is rather than a blank wall.
+      let data = null,
+        okAt = 0,
+        failing = false;
+      try {
+        const last = JSON.parse(localStorage.getItem(LAST) || 'null');
+        if (last && last.payload) {
+          data = last.payload;
+          okAt = last.at || 0;
+        }
+      } catch {}
+      async function poll() {
+        try {
+          const r = await fetch('/api/wall', {
+            cache: 'no-store',
+            credentials: 'same-origin',
+          });
+          if (!r.ok) throw new Error(r.status);
+          data = await r.json();
+          okAt = Date.now();
+          failing = false;
+          try {
+            localStorage.setItem(
+              LAST,
+              JSON.stringify({ at: okAt, payload: data })
+            );
+          } catch {}
+        } catch {
+          failing = true;
+        }
+        render();
+      }
+
+      const esc = s =>
+        String(s ?? '').replace(
+          /[&<>"]/g,
+          c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]
+        );
+      const deg = n =>
+        (n == null ? '–' : Math.round(n) + '°').replace('-', '−');
+      const rem = () =>
+        parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const svg = (w, h, body, label) =>
+        `<svg viewBox="0 0 ${w} ${h}" height="${h}" role="img" aria-label="${label}">${body}</svg>`;
+      // Labels are thinned to fit: every nth one, so they never collide.
+      const every = (n, w, lab) => Math.max(1, Math.ceil((n * lab) / w));
+      const ago = ms => {
+        const m = Math.round(ms / 60000);
+        return m < 60
+          ? `${m} min`
+          : m < 2880
+            ? `${Math.round(m / 60)} h`
+            : `${Math.round(m / 1440)} days`;
+      };
+
+      function drawRain() {
+        const el = $('rain'),
+          hours = (data?.weather?.hours || []).map(h => [
+            new Date(h.ts * 1000).getHours(),
+            h.temperature,
+            h.precip ?? 0,
+          ]);
+        if (!hours.length) {
+          el.innerHTML = '';
+          return;
+        }
+        const w = el.clientWidth,
+          r = rem(),
+          h = r * 3.4;
+        const step = w / hours.length,
+          base = h - r * 1.2,
+          bw = Math.min(step - 4, r * 1.2),
+          k = every(hours.length, w, r * 2.6);
+        let s = `<line x1="0" x2="${w}" y1="${base}" y2="${base}" stroke="var(--line)"/><text x="${w}" y="${r * 0.7}" text-anchor="end">Chance of precipitation</text>`;
+        hours.forEach(([hr, , p], i) => {
+          const cx = step * (i + 0.5),
+            bh = (p / 100) * (base - r * 1.1);
+          if (p)
+            s += `<rect x="${cx - bw / 2}" y="${base - bh}" width="${bw}" height="${bh}" rx="3" fill="var(--rain)"/>`;
+          if (p >= 40)
+            s += `<text class="v" x="${cx}" y="${base - bh - r * 0.15}" text-anchor="middle">${p}%</text>`;
+          if (i % k === 0)
+            s += `<text x="${cx}" y="${h - r * 0.15}" text-anchor="middle">${hr}:00</text>`;
+        });
+        el.innerHTML = svg(w, h, s, 'Chance of precipitation by hour');
+      }
+
+      // The next five days, shown only in display mode, where the sidebar's
+      // room goes to the weather.
+      function drawDays() {
+        const days = (data?.weather?.days || []).slice(0, 5);
+        $('days').innerHTML = days
+          .map(d => {
+            const wd = new Date(d.day + 'T12:00').toLocaleDateString('en', {
+              weekday: 'short',
+            });
+            const p = d.precip >= 30 ? ` · ${d.precip}%` : '';
+            return `<div><div class="muted small">${wd}</div><b>${deg(d.high)}</b> <span class="muted">${deg(d.low)}</span><div class="small">${esc(d.label)}${p}</div></div>`;
+          })
+          .join('');
+      }
+
+      // ---- radar: Environment Canada's 1 km radar over a pre-drawn base map.
+      // The base map is /wall/radar-base.jpg, zoom 7 web-mercator pixels
+      // centred on Home, shown one image pixel per CSS pixel, so the radar
+      // request just covers whatever part of it the box shows.
+      const Z = 7,
+        FRAMES = 10,
+        STEP = 6 * 60000;
+      const WORLD = 256 * 2 ** Z,
+        R = 6378137 * Math.PI;
+      const mx = x => (x / WORLD) * 2 * R - R,
+        my = y => R - (y / WORLD) * 2 * R;
+      // Toronto until Luna says where Home is.
+      let HOME = [43.6532, -79.3832];
+      const homePx = () => [
+        ((HOME[1] + 180) / 360) * WORLD,
+        ((1 - Math.asinh(Math.tan((HOME[0] * Math.PI) / 180)) / Math.PI) / 2) *
+          WORLD,
+      ];
+      let mapKey = '',
+        frames = [],
+        frameAt = 0,
+        radarAt = 0;
+      function frameUrls(w, h) {
+        const home = homePx(),
+          x0 = home[0] - w / 2,
+          y0 = home[1] - h / 2,
+          dpr = Math.min(2, devicePixelRatio || 1);
+        // Frames lag a few minutes behind the clock, so start a step back.
+        const latest = Math.floor((Date.now() - STEP) / STEP) * STEP;
+        return Array.from({ length: FRAMES }, (_, i) => {
+          const t = new Date(latest - (FRAMES - 1 - i) * STEP);
+          const q = new URLSearchParams({
+            service: 'WMS',
+            version: '1.3.0',
+            request: 'GetMap',
+            // Rain, snow, mixed and freezing in one layer, typed by dual-pol radar.
+            layers: 'Radar_1km_SfcPrecipType',
+            crs: 'EPSG:3857',
+            bbox: [mx(x0), my(y0 + h), mx(x0 + w), my(y0)].join(','),
+            width: Math.round(w * dpr),
+            height: Math.round(h * dpr),
+            format: 'image/png',
+            transparent: 'TRUE',
+            time: t.toISOString().slice(0, 19) + 'Z',
+          });
+          return { t, url: 'https://geo.weather.gc.ca/geomet?' + q };
+        });
+      }
+      function loadRadar(w, h) {
+        radarAt = Date.now();
+        const want = frameUrls(w, h),
+          got = [];
+        let left = want.length;
+        want.forEach((f, i) => {
+          const img = new Image();
+          img.onload = () => ((got[i] = f), --left || done());
+          img.onerror = () => --left || done();
+          img.src = f.url;
+        });
+        // A frame that is not published yet just drops out of the loop.
+        const done = () => {
+          frames = got.filter(Boolean);
+          frameAt = 0;
+          if (!frames.length) $('stamp').textContent = 'Radar unavailable';
+        };
+      }
+      function drawMap() {
+        const el = $('map'),
+          w = el.clientWidth,
+          h = el.clientHeight;
+        const loc = data?.weather?.location;
+        if (loc) HOME = [loc.latitude, loc.longitude];
+        const key = w + 'x' + h + '@' + HOME.join(',');
+        if (!w || !h) return;
+        if (key !== mapKey) {
+          mapKey = key;
+          el.style.backgroundImage = 'url(/wall/radar-base.jpg)';
+          // 25, 50 and 100 km rings around home.
+          const mPerPx =
+            ((2 * R) / WORLD) * Math.cos((HOME[0] * Math.PI) / 180);
+          $('rings').innerHTML =
+            [25, 50, 100]
+              .map(
+                k =>
+                  `<circle cx="${w / 2}" cy="${h / 2}" r="${(k * 1000) / mPerPx}" fill="none" stroke="#cdd6f4" stroke-opacity=".35" stroke-width="1.5"/>`
+              )
+              .join('') +
+            `<circle cx="${w / 2}" cy="${h / 2}" r="6" fill="#fff" stroke="#1e1e2e" stroke-width="3"/>`;
+          $('rings').setAttribute('viewBox', `0 0 ${w} ${h}`);
+          frames = [];
+          loadRadar(w, h);
+        } else if (Date.now() - radarAt > STEP) loadRadar(w, h);
+      }
+      // Loop the last hour, then hold on the newest frame for a moment.
+      setInterval(() => {
+        if (!frames.length) return;
+        const i = Math.min(frameAt, frames.length - 1),
+          f = frames[i];
+        $('radar').src = f.url;
+        const mins = Math.round((Date.now() - f.t) / 60000);
+        $('stamp').textContent =
+          f.t.toLocaleTimeString('en-GB', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }) + (i === frames.length - 1 ? ` · latest, ${mins} min ago` : '');
+        frameAt = (frameAt + 1) % (frames.length + 4);
+      }, 450);
+
+      // One row per measure, each line scaled to its own range so its shape
+      // shows; dashed from last week to this one, because the week isn't over.
+      // A week with no value (no night recorded) is a gap in the line.
+      function drawTrends() {
+        const r = rem(),
+          w = r * 4.2,
+          h = r * 1.1;
+        const fmt = n =>
+          n == null ? '–' : Number.isInteger(n) ? n : n.toFixed(1);
+        $('trends').innerHTML = (data?.trends || [])
+          .map(({ label, unit, values: v }) => {
+            const known = v.filter(n => n != null);
+            const lo = Math.min(...known),
+              span = Math.max(...known) - lo || 1,
+              x = i => (i / (v.length - 1)) * (w - 4) + 2,
+              y = n => h - 2 - ((n - lo) / span) * (h - 4);
+            const last = v.length - 1,
+              now = v[last];
+            let past = '',
+              pen = 'M';
+            v.slice(0, -1).forEach((n, i) => {
+              if (n == null) return void (pen = 'M');
+              past += `${pen}${x(i).toFixed(1)},${y(n).toFixed(1)}`;
+              pen = 'L';
+            });
+            const before = v.slice(0, -1).filter(n => n != null);
+            const avg = before.length
+              ? before.reduce((a, b) => a + b, 0) / before.length
+              : null;
+            const tail =
+              now != null && v[last - 1] != null
+                ? `<path d="M${x(last - 1).toFixed(1)},${y(v[last - 1]).toFixed(1)}L${x(last).toFixed(1)},${y(now).toFixed(1)}" stroke="var(--rain)" stroke-width="1.5" stroke-dasharray="2 2"/>`
+                : '';
+            const dot =
+              now != null
+                ? `<circle cx="${x(last)}" cy="${y(now)}" r="2.2" fill="currentColor"/>`
+                : '';
+            const line =
+              `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">` +
+              `<path d="${past}" fill="none" stroke="var(--rain)" stroke-width="1.5" stroke-linejoin="round"/>` +
+              tail +
+              dot +
+              '</svg>';
+            const round = avg == null ? null : Math.round(avg * 10) / 10;
+            return `<li><span class="n">${esc(label)}</span>${line}<span class="tv"><b>${fmt(now)}</b>${unit ? ' ' + esc(unit) : ''} <span class="muted small">~${fmt(round)}</span></span></li>`;
+          })
+          .join('');
+      }
+
+      const autoPhase = h =>
+        h < 6 ? 'night' : h < 11 ? 'morning' : h >= 17 ? 'evening' : 'day';
+      const row = (a, b, c = '') =>
+        `<li>${a}<span class="n">${esc(b)}</span>${c}</li>`;
+      let todoItems = [],
+        todoTotal = 0;
+      function fillTodos(n) {
+        const left = todoTotal - n;
+        $('todos').innerHTML =
+          todoItems
+            .slice(0, n)
+            .map(t => row('<span class="box"></span>', t))
+            .join('') +
+            (left > 0 ? `<li class="muted">+${left} more</li>` : '') ||
+          '<li class="muted">Nothing to do</li>';
+      }
+      const side = () => {
+        const s = $('side');
+        return s.scrollHeight > s.clientHeight + 1;
+      };
+      const crowded = () => {
+        const w = $('weather');
+        return (
+          side() ||
+          w.scrollHeight > w.clientHeight + 1 ||
+          $('app').scrollHeight > $('app').clientHeight + 1
+        );
+      };
+
+      function drawWeather(ph) {
+        const wx = data?.weather;
+        const ok = wx && wx.available;
+        $('temp').textContent = ok ? deg(wx.now.temperature) : '–';
+        const eve = ph === 'evening';
+        $('say').textContent = !wx
+          ? 'No Home set for weather'
+          : !ok
+            ? 'Weather unavailable'
+            : (eve && wx.tomorrow) || wx.summary || wx.now.label;
+        // Each item wraps as a unit, so a separator never ends a line.
+        $('wear').innerHTML = ok
+          ? [
+              wx.now.feelsLike != null && `Feels like ${deg(wx.now.feelsLike)}`,
+              wx.today.high != null && `High ${deg(wx.today.high)}`,
+              wx.today.low != null && `Low ${deg(wx.today.low)}`,
+              wx.now.humidityWord && `Humidity ${wx.now.humidityWord}`,
+              wx.stale && '<span class="warn">not updating</span>',
+            ]
+              .filter(Boolean)
+              .map((t, i) => `<span class="nw">${i ? '· ' : ''}${t}</span>`)
+              .join(' ')
+          : '';
+        $('nsub').textContent = ok
+          ? `${deg(wx.now.temperature)}, ${wx.now.label.toLowerCase()}`
+          : '';
+      }
+
+      function drawPrivate(ph) {
+        const eve = ph === 'evening';
+        $('evh').textContent = eve ? 'Tomorrow' : 'Today';
+        const ev = (data.events || {})[eve ? 'tomorrow' : 'today'] || [];
+        $('events').innerHTML =
+          ev
+            .map(e =>
+              row(
+                `<span class="tm">${e.allDay ? 'All day' : esc(e.time || '')}</span>`,
+                e.title
+              )
+            )
+            .join('') || '<li class="muted">Nothing planned</li>';
+        $('brief').innerHTML =
+          ph === 'morning' && data.briefing
+            ? `<h2>Briefing</h2><p class="small">${esc(data.briefing)}</p>`
+            : '';
+        // A name, the last two weeks as filled boxes (today outlined), the streak.
+        $('habits').innerHTML = (data.habits || [])
+          .filter(h => !eve || !h.doneToday)
+          .map(h => {
+            const cells = h.days
+              .map(
+                (v, i) =>
+                  `<i class="${v === 1 ? 'on' : v === 2 ? 'ex' : ''}${i === h.days.length - 1 ? ' today' : ''}"></i>`
+              )
+              .join('');
+            return row(
+              '',
+              h.name,
+              `<span class="strip" aria-label="last two weeks">${cells}</span><span class="streak muted">${h.streak}d</span>`
+            );
+          })
+          .join('');
+        document.querySelector('#habitbox h2').textContent = eve
+          ? 'Habits left today'
+          : 'Habits';
+        todoItems = data.todos?.items || [];
+        todoTotal = data.todos?.total ?? todoItems.length;
+        const st = data.status || {};
+        $('jobs').textContent = st.jobsQueued
+          ? `${st.jobsQueued} job${st.jobsQueued === 1 ? '' : 's'} queued`
+          : '';
+        $('backup').textContent =
+          st.backupAgeDays == null
+            ? ''
+            : st.backupAgeDays === 0
+              ? 'Backup today'
+              : `Backup ${st.backupAgeDays} d ago`;
+        $('backup').classList.toggle('warn', st.backupAgeDays > 2);
+      }
+
+      function render() {
+        document.documentElement.style.fontSize = size + 'px';
+        $('sz').textContent = size;
+        const d = new Date(),
+          ph = phase || autoPhase(d.getHours());
+        const display = !data || data.mode === 'display';
+        document.body.classList.toggle('display', display);
+        const time = d.toLocaleTimeString('en-GB', {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        $('clock').textContent = $('nclock').textContent = time;
+        $('date').textContent = d.toLocaleDateString('en-GB', {
+          weekday: 'long',
+          day: 'numeric',
+          month: 'long',
+        });
+        $('night').hidden = ph !== 'night';
+        drawWeather(ph);
+        $('luna').textContent = failing
+          ? okAt
+            ? `Luna unreachable · data ${ago(Date.now() - okAt)} old`
+            : 'Luna unreachable'
+          : data
+            ? 'Luna up'
+            : 'Connecting…';
+        $('luna').classList.toggle('warn', failing);
+        $('code').innerHTML = data?.displayCode
+          ? `Sign-in code <b>${esc(data.displayCode)}</b>`
+          : '';
+        if (!display) drawPrivate(ph);
+        // Switching to display mode empties what standard drew, so nothing
+        // private lingers in the page behind the CSS that hides its boxes.
+        else
+          for (const id of [
+            'brief',
+            'events',
+            'todos',
+            'habits',
+            'trends',
+            'jobs',
+            'backup',
+          ])
+            $(id).innerHTML = '';
+
+        // Nothing can scroll, so shrink the to-do list first, then drop the
+        // least important blocks. Display mode has no sidebar; its five-day
+        // row goes before the hourly chart.
+        $('days').hidden = !display;
+        const drops = [...document.querySelectorAll('[data-drop]')].sort(
+          (a, b) => a.dataset.drop - b.dataset.drop
+        );
+        drops.forEach(
+          e =>
+            (e.hidden =
+              (e.id === 'brief' && (ph !== 'morning' || display)) ||
+              (e.id === 'days' && !display))
+        );
+        drawRain();
+        drawDays();
+        if (!display) drawTrends();
+        let n = display ? 0 : Math.min(12, todoItems.length);
+        if (!display) fillTodos(n);
+        const trim = () => {
+          while (!display && n > 2 && side()) fillTodos(--n);
+        };
+        trim();
+        for (const e of drops) {
+          if (!crowded()) break;
+          if (!e.hidden) {
+            e.hidden = true;
+            trim();
+          }
+        }
+        if (!display) {
+          while (n > 0 && side()) fillTodos(--n);
+          // Give back room that dropping freed, one to-do at a time.
+          while (n < Math.min(12, todoItems.length) && !side()) fillTodos(++n);
+          if (side()) fillTodos(--n);
+        }
+        drawRain();
+        drawMap();
+      }
+      function setSize(n) {
+        size = clamp(n);
+        try {
+          localStorage.setItem(KEY, size);
+        } catch {}
+        render();
+      }
+      $('minus').onclick = () => setSize(size - 1);
+      $('plus').onclick = () => setSize(size + 1);
+      addEventListener('keydown', e => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.key === '+' || e.key === '=') setSize(size + 1);
+        else if (e.key === '-') setSize(size - 1);
+        else if (e.key === '0') setSize(DEFAULT);
+        else if (e.key === 'm') {
+          const a = ['morning', 'day', 'evening', 'night'];
+          phase =
+            a[(a.indexOf(phase || autoPhase(new Date().getHours())) + 1) % 4];
+          render();
+        } else if (e.key === 'r') poll();
+      });
+      addEventListener('resize', render);
+      let stillTimer;
+      const wake = () => {
+        document.body.classList.remove('still');
+        clearTimeout(stillTimer);
+        stillTimer = setTimeout(
+          () => document.body.classList.add('still'),
+          3000
+        );
+      };
+      addEventListener('mousemove', wake);
+      document.body.classList.add('still');
+      // Move everything a few pixels each minute so nothing burns in; refresh the clock too.
+      let tick = 0;
+      setInterval(() => {
+        render();
+        if (new Date().getSeconds() < 10) {
+          const p = [
+            [0, 0],
+            [3, 0],
+            [3, 3],
+            [0, 3],
+          ][++tick % 4];
+          $('shift').style.transform = `translate(${p[0]}px,${p[1]}px)`;
+        }
+      }, 10000);
+      setInterval(poll, POLL);
+      render();
+      poll();
+    </script>
+  </body>
+</html>

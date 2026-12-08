@@ -3162,6 +3162,9 @@ def seed_coach(db):
     # through the end-of-work review: a to-do finished to unlock, a stop time,
     # and one hour bought on top of the free two, nearly all of it played.
     db.execute("UPDATE settings SET gaming_lock_enabled=1, gaming_lock_days='[0,1,2,3,4]' WHERE id=1")
+    # The wall dashboard shows the whole day; /wall on the demo is the
+    # standard layout, and the phone's toggle flips it to weather only.
+    db.execute("UPDATE settings SET wall_mode='standard' WHERE id=1")
     db.execute("INSERT INTO gaming_unlocks (id,day,method,reason,rating_at_unlock,work_end,unlocked_at,"
                "stop_at,played_seconds,last_played_at,earned_by) "
                "VALUES (?,?,'review',NULL,4,'17:00',?,'23:00',?,?,?)",
