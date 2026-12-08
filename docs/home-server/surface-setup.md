@@ -29,7 +29,7 @@ Text-to-speech (Kokoro) still runs on the server, on the Surface's CPU.
 - **Meetings.** You can't record or transcribe; existing meetings stay readable.
 - **Code tab.** You can't start or continue a task.
 - **Settings → VRAM and the llama-server log.** They read the Surface, which has no GPU or llama-server.
-- **Torrents**, until the qBittorrent and VPN containers move to the Surface with the drive (see section 3a).
+- **Torrents**, until it is decided whether the stack runs on the Surface or on the desktop with Wake-on-LAN (see section 3a).
 Backups, the archive collections (piano scores, Study videos, journal videos) and the Knowledge ZIM files keep working: they are on the external drive, which moves to the Surface with the server (section 3a).
 
 ## 1. Desktop
@@ -173,7 +173,15 @@ A powered USB 3 hub and a gigabit RTL8153 adapter are the cheap fix, and Jellyfi
 - Listen only on the LAN and Tailscale (`interfaces = lo <lan-iface> tailscale0`, `bind interfaces only = yes`), with a Samba password for your user.
 - exFAT has no permissions to enforce, so set `force user = volodya` and leave access control to Samba's login.
 
-**Torrents** move with the drive. Install Docker on the Surface and the stack from `torrent/` (see [docs/torrent-tab.md](../torrent-tab.md)): `torrent/.env`, then `lunaschal-torrent.service`. qBittorrent is then on the server's own machine again at `127.0.0.1:8081`, so the Torrent tab needs no new settings. gluetun and qBittorrent together take roughly 200–300 MB of RAM. Stop the stack on the desktop before moving the drive.
+**Torrents: undecided.** Two ways, and neither needs a code change:
+
+- **On the Surface.** Install Docker and the stack from `torrent/` (see [docs/torrent-tab.md](../torrent-tab.md)): `torrent/.env`, then `lunaschal-torrent.service`. qBittorrent is on the server's machine again, so no settings change. Costs roughly 150–300 MB of RAM. It seeds around the clock.
+- **On the desktop, woken by Wake-on-LAN** (the desktop is wired, which is what WoL needs). The server reaches qBittorrent and gluetun through two settings that are already there, `torrent_client_url` and `torrent_vpn_url`. A desktop that is off reads as "stack not running", which the Torrent tab already treats as normal. Three things to do:
+  1. **Files on the Surface's drive.** The desktop mounts the Surface's share at `/media/expansion` over SMB. `docker-compose.yml` and the unit's `RequiresMountsFor` then need no edits, and the server finds each file under the same `TORRENT_ROOT`, which is how it serves and checks them. Kept on the desktop's own disk instead, the server could not serve them and Jellyfin could not see them. Use SMB rather than NFS, since the kernel's NFS server is not built to export exFAT.
+  2. **Publish the two ports on the desktop's LAN address.** They are loopback-only on purpose (see the comment in `docker-compose.yml`), so make the bind address a variable, and firewall 8081 and 8000 to the Surface only, as for llama-server.
+  3. **Waking.** Adding a torrent must wake the desktop. This is part of the deferred Wake-on-LAN work, and until then the desktop stays on. Seeding stops whenever the desktop sleeps.
+
+  Downloads cross the network to the drive. With the desktop wired, the Surface's adapter sets the speed: about 11 MB/s on the current 100 Mbps one, which is near what a VPN download reaches anyway.
 
 **Memory budget** on 3.7 GB plus 8 GB swap: server, kiosk (0.3–0.4 GB), Samba (tens of MB) and the torrent containers should fit. Measure with `free -h` before adding Jellyfin.
 
