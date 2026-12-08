@@ -350,8 +350,9 @@ def llama_models():
     s = _get_settings()
     llama_url = (s.get('llama_url') if s else None) or 'http://localhost:8080'
     try:
+        from backend.ai.provider import llama_headers
         req = urllib.request.Request(f'{llama_url}/models',
-                                     headers={'Accept': 'application/json'})
+                                     headers={'Accept': 'application/json', **llama_headers()})
         with urllib.request.urlopen(req, timeout=3) as r:
             data = json.loads(r.read())
         models = []
@@ -380,10 +381,11 @@ def _router_post(path: str, body: dict, timeout: float = 10.0) -> tuple[bool, st
     """
     s = _get_settings()
     llama_url = (s.get('llama_url') if s else None) or 'http://localhost:8080'
+    from backend.ai.provider import llama_headers
     try:
         req = urllib.request.Request(
             f'{llama_url}{path}', data=json.dumps(body).encode(),
-            headers={'Content-Type': 'application/json'}, method='POST')
+            headers={'Content-Type': 'application/json', **llama_headers()}, method='POST')
         with urllib.request.urlopen(req, timeout=timeout):
             return True, None
     except Exception as e:

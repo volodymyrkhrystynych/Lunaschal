@@ -161,6 +161,13 @@ def create_app():
     # than retried — so an unregistered registry fails quietly and for good.
     from backend.ai import job_handlers  # noqa: F401
 
+    if os.environ.get('LUNASCHAL_NO_SCHEDULERS') and os.environ.get('LUNASCHAL_JOB_WORKER'):
+        # A second server trialled beside the real one (docs/home-server/
+        # surface-setup.md): the queue its own captures add to must drain, but
+        # nothing nightly, no email, no forum fetches and no reminders, which
+        # the first server already does against the same accounts.
+        from backend.ai.jobs import start_job_worker
+        start_job_worker()
     if not os.environ.get('LUNASCHAL_NO_SCHEDULERS'):
         from backend.fanfic.collections import start_scans
         from backend.fanfic.pacing import start_scheduler
@@ -212,12 +219,17 @@ def create_app():
         # The Code tab's agent runs one task phase at a time in a container.
         # Idle (one indexed SELECT every 30s) until a task is queued, so it
         # costs nothing on a machine without Docker until someone uses it.
-        from backend.codeagent.worker import start as start_code_agent
-        start_code_agent(Path(__file__).resolve().parent.parent)
+        # Both act on the machine this process runs on, so neither starts on a
+        # server that is not the desktop (backend/host.py).
+        from backend.host import desktop_features
+        if desktop_features():
+            from backend.codeagent.worker import start as start_code_agent
+            start_code_agent(Path(__file__).resolve().parent.parent)
         from backend.coach.scheduler import start_scheduler as start_coach_scheduler
         start_coach_scheduler()
         # Closes game launchers while today is locked; one /proc scan every
         # few seconds, and a no-op until the lock is switched on.
-        from backend.gaming.enforcer import start as start_gaming_lock
-        start_gaming_lock()
+        if desktop_features():
+            from backend.gaming.enforcer import start as start_gaming_lock
+            start_gaming_lock()
     return app

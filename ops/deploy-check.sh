@@ -109,7 +109,7 @@ install_deps() {
   changed=$(git diff --name-only "$1" "$2")
   if echo "$changed" | grep -qE '^requirements\.txt$'; then
     echo "Python requirements changed — reinstalling"
-    .venv/bin/pip install -r requirements.txt
+    ops/pip-install.sh
   fi
   if echo "$changed" | grep -qE '^(package\.json|package-lock\.json)$'; then
     echo "Dependency manifest changed — running npm ci"
@@ -158,6 +158,15 @@ if ! "$REPO/.venv/bin/python" "$REPO/backend/ops/smoke.py" --checkout "$CANDIDAT
   exit 1
 fi
 
+# The desktop's transcription host (lunaschal-stt-host, when the server runs on
+# another machine) imports backend/routes/stt.py from this same checkout, so it
+# moves with every deploy too. Only if it is running: it is not on most hosts.
+restart_stt_host() {
+  if systemctl --user is-active --quiet lunaschal-stt-host.service; then
+    systemctl --user restart lunaschal-stt-host.service || true
+  fi
+}
+
 # 2. Move the live checkout and build.
 if [ "$LOCAL_SHA" != "$TARGET" ]; then
   git merge --ff-only --quiet "$TARGET"
@@ -168,6 +177,7 @@ build_dist
 # 3. Restart and wait for it to answer.
 echo "Restarting lunaschal.service..."
 systemctl --user restart lunaschal.service
+restart_stt_host
 if healthy; then
   echo "$TARGET" > "$STATE_DIR/deployed"
   rm -f "$STATE_DIR/failed"
@@ -186,6 +196,7 @@ git reset --hard --quiet "$PREV"
 install_deps "$TARGET" "$PREV"
 build_dist
 systemctl --user restart lunaschal.service
+restart_stt_host
 if healthy; then
   echo "$(date -Iseconds) deploy-check: rolled back to ${PREV:0:8}" >&2
 else

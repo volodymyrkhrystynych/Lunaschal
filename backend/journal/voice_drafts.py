@@ -29,6 +29,7 @@ from backend.db.connection import build_update, get_db, row_to_dict
 from backend.storage import IdScopedStorage
 from backend.journal import storage as attachment_storage
 from backend.ai.journal import merge_voice_draft, generate_journal_metadata, PolishUnavailable
+from backend.ai.service import InferencePaused
 from backend.tags import tags_json
 from backend.weather import entry as entry_weather
 
@@ -346,9 +347,36 @@ def _generate_metadata(entry_id: str, content: str) -> None:
     db.commit()
 
 
+# How long a draft waits before trying an unreachable transcription host again,
+# at least: `stt_remote`'s own backoff says when it will next try, and that
+# wins when it is longer.
+RETRY_DELAY_MIN = 30.0
+
+
+def _retry_later(draft_id: str) -> None:
+    """Run the draft again once the transcription host may be back.
+
+    The draft stays `processing`: nothing failed, the clip is saved, and the
+    desktop being asleep is the normal case when the server is the Surface. A
+    restart in the meantime turns it into "Interrupted by an app restart"
+    (`_reset_stale_voice_drafts`), which the drafts dropdown's Retry recovers.
+    """
+    from backend import stt_remote
+    state = stt_remote.state() or {}
+    delay = max(RETRY_DELAY_MIN, float(state.get('retryIn') or 0))
+    timer = threading.Timer(delay, lambda: _run_bg(lambda: _process_draft(draft_id)))
+    timer.daemon = True
+    timer.start()
+
+
 def _process_draft(draft_id: str) -> None:
     try:
         _process_draft_inner(draft_id)
+    except InferencePaused as e:
+        # The transcription host is not there (run_multi_backend_transcribe
+        # re-raises it rather than keeping a partial result). Later, not failed.
+        logger.info('Voice draft %s waits for the transcription service: %s', draft_id, e)
+        _retry_later(draft_id)
     except Exception as e:
         logger.exception('Voice draft processing crashed for %s', draft_id)
         try:

@@ -537,6 +537,7 @@ def _transcribe_recording_bg(recording_id: str, event_id: str, path: str,
                      {'event_id': event_id, 'path': path})
         return
 
+    from backend.ai.service import InferencePaused
     from backend.routes import stt as stt_routes
 
     try:
@@ -545,6 +546,11 @@ def _transcribe_recording_bg(recording_id: str, event_id: str, path: str,
             raise RuntimeError('The recording is missing')
         text = stt_routes.transcribe_file(p)
         status, error = 'done', None
+    except InferencePaused:
+        # Unreachable transcription service (a subclass): the llm_jobs row is
+        # what remembers, so 'error' here would mark a clip failed that only
+        # has to wait for the desktop.
+        raise
     except Exception as e:
         text, status, error = None, 'error', str(e) or 'Failed'
         print(f'Event clip transcription failed for {recording_id}: {e}')

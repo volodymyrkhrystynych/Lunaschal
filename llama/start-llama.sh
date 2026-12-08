@@ -9,7 +9,35 @@ set -euo pipefail
 
 LLAMA_BIN="${LLAMA_BIN:-$HOME/.local/opt/llama.cpp/build/bin/llama-server}"
 PRESETS="${LLAMA_PRESETS:-$(cd "$(dirname "$0")" && pwd)/presets.ini}"
+# Optional per-machine settings, kept out of git beside this script (see
+# llama/llama.env.example): where to listen and the key to demand.
+ENV_FILE="$(cd "$(dirname "$0")" && pwd)/llama.env"
+if [ -f "$ENV_FILE" ]; then
+  set -a; . "$ENV_FILE"; set +a
+fi
+
 PORT="${LLAMA_PORT:-8080}"
+# Loopback by default. Set LLAMA_HOST=0.0.0.0 (behind the firewall rule) once
+# the Lunaschal server runs on another machine (docs/home-server/surface-setup.md).
+# Not the LAN address alone: that stops answering on localhost, which is where
+# this machine's own Lunaschal, start.sh and the dev server look for it.
+HOST="${LLAMA_HOST:-127.0.0.1}"
+
+KEY_ARGS=()
+if [ -n "${LLAMA_API_KEY:-}" ]; then
+  KEY_ARGS=(--api-key "$LLAMA_API_KEY")
+fi
+case "$HOST" in
+  127.*|localhost|::1) ;;
+  *)
+    # Anything on the LAN could otherwise run the model, unload it, or read
+    # every prompt in flight. The firewall rule is the other half.
+    if [ -z "${LLAMA_API_KEY:-}" ]; then
+      echo "Refusing to listen on $HOST without LLAMA_API_KEY (set it in $ENV_FILE)" >&2
+      exit 1
+    fi
+    ;;
+esac
 
 if [ ! -x "$LLAMA_BIN" ]; then
   echo "llama-server not found at $LLAMA_BIN" >&2
@@ -29,6 +57,7 @@ fi
 exec "$LLAMA_BIN" \
   --models-preset "$PRESETS" \
   --models-max 3 \
-  --host 127.0.0.1 \
+  --host "$HOST" \
   --port "$PORT" \
+  ${KEY_ARGS[@]+"${KEY_ARGS[@]}"} \
   "$@"

@@ -182,6 +182,20 @@ def test_a_model_error_ends_the_loop_without_raising(monkeypatch):
     assert 'llama-server is down' in result['steps'][0]['error']
 
 
+@pytest.mark.parametrize('exc', [service.InferencePaused('paused'),
+                                 service.InferenceUnreachable('connect failed: timed out')],
+                         ids=['paused', 'unreachable'])
+def test_a_server_that_is_not_there_is_raised_not_answered_around(monkeypatch, exc):
+    """Swallowed, the caller goes on to the answer turn, which waits out the
+    same connect timeout again: a chat to a sleeping desktop took 20 s, not 10."""
+    def gone(messages, tools, max_tokens=None):
+        raise exc
+
+    monkeypatch.setattr(agent, 'chat_tool_turn', gone)
+    with pytest.raises(type(exc)):
+        agent.gather('sys', 'q')
+
+
 def test_fetch_budget_is_enforced(client, monkeypatch):
     monkeypatch.setattr(
         agent.web, 'run_tool',

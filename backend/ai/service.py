@@ -437,6 +437,17 @@ def _mark_deferred(reason: str) -> None:
     _local.deferred = reason
 
 
+def mark_deferred(reason: str) -> None:
+    """Mark this thread's work as deferred from outside `slot()`.
+
+    For a "try later" that is not a llama-server call: the remote transcription
+    service (backend/stt_remote.py) is the one caller. The job worker reads the
+    mark after the handler returns, so a handler that swallows the exception
+    still has its row requeued rather than finished.
+    """
+    _mark_deferred(reason)
+
+
 def deferred_reason() -> str | None:
     """Why this thread's last model call did not run, or None if it did.
 
