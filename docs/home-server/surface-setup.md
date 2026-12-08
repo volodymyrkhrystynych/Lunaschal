@@ -30,9 +30,7 @@ Text-to-speech (Kokoro) still runs on the server, on the Surface's CPU.
 - **Code tab.** You can't start or continue a task.
 - **Settings → VRAM and the llama-server log.** They read the Surface, which has no GPU or llama-server.
 - **Torrents**, until the qBittorrent and VPN containers move to the Surface with the drive (see section 3a).
-- **Knowledge ZIM files**, unless they are on the external drive. Like everything else here, this reports "unavailable" rather than failing.
-
-Backups and the archive collections (piano scores, Study videos, journal videos) keep working: the external drive moves to the Surface with the server (section 3a).
+Backups, the archive collections (piano scores, Study videos, journal videos) and the Knowledge ZIM files keep working: they are on the external drive, which moves to the Surface with the server (section 3a).
 
 ## 1. Desktop
 
@@ -143,7 +141,7 @@ The Expansion drive moves to the Surface. It holds the nightly backup, the archi
 UUID=<the drive's UUID>  /media/expansion  exfat  uid=1000,gid=1000,nofail,x-systemd.device-timeout=10s  0 0
 ```
 
-Check that Settings → Backup's path is under `/media/expansion`. If it uses the old udisks path (`/run/media/volodya/Expansion/...`), change it in Settings after the move. Keep the drive exFAT: reformatting to ext4 means copying everything on it somewhere else first, and backups, the archive and torrents already work around exFAT's limits.
+Check that Settings → Backup's path and Settings → Knowledge's folder are both under `/media/expansion`. If either uses the old udisks path (`/run/media/volodya/Expansion/...`), change it in Settings after the move. While the folder is missing, Knowledge keeps its list of archives rather than emptying it, and an archive found under a new path is matched to its old entry by its ZIM UUID. Keep the drive exFAT: reformatting to ext4 means copying everything on it somewhere else first, and backups, the archive and torrents already work around exFAT's limits.
 
 An unmounted `/media/expansion` is an empty folder on the Surface's SSD. The archive and backup code already treat a missing root as unavailable rather than creating it. The torrent unit's `RequiresMountsFor=/media/expansion` does the same for qBittorrent.
 
@@ -196,10 +194,10 @@ A powered USB 3 hub and a gigabit RTL8153 adapter are the cheap fix, and Jellyfi
 - [ ] The morning briefing arrives the next day.
 - [ ] Settings → Backup shows a fresh snapshot the morning after, on the drive at its new home.
 - [ ] A journal video or Study video plays, so the archive root resolved.
+- [ ] Settings → Knowledge lists the archives as available, and a chat question that needs Wikipedia finds it.
 - [ ] Unplug the drive: the archive reports unavailable and nothing is written under `/media/expansion` on the SSD. Plug it back in.
 
 ## Open decisions
 
-- **Knowledge files.** Where do the ZIM archives live? If not on the Expansion drive, copy them there and point Settings → Knowledge at the new path.
 - **Hub and adapter.** A powered USB 3 hub and a gigabit RTL8153 adapter, or accept ~11 MB/s for the file share.
 - **What the share exposes.** Suggested above: a `share/` folder writable, backups read-only or hidden, torrents hidden.
