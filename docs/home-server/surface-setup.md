@@ -29,8 +29,10 @@ Text-to-speech (Kokoro) still runs on the server, on the Surface's CPU.
 - **Meetings.** You can't record or transcribe; existing meetings stay readable.
 - **Code tab.** You can't start or continue a task.
 - **Settings → VRAM and the llama-server log.** They read the Surface, which has no GPU or llama-server.
-- **Backup.** The configured destination is the desktop's drive. Decide this before the move (see Open decisions).
-- **The archive drive** (piano scores, Study videos, journal videos), **Knowledge ZIM files** and **torrents** live on the desktop's drives and are unavailable on the Surface. Every one of these already reports "unavailable" rather than failing.
+- **Torrents**, until the qBittorrent and VPN containers move to the Surface with the drive (see section 3a).
+- **Knowledge ZIM files**, unless they are on the external drive. Like everything else here, this reports "unavailable" rather than failing.
+
+Backups and the archive collections (piano scores, Study videos, journal videos) keep working: the external drive moves to the Surface with the server (section 3a).
 
 ## 1. Desktop
 
@@ -131,6 +133,52 @@ sudo tailscale cert <surface>.<tailnet>.ts.net && sudo chown "$USER" ./*
 5. **On the desktop**, keep the old server off for good:
    `systemctl --user disable lunaschal lunaschal-deploy.timer`.
 
+## 3a. The external drive, and the Surface as a NAS
+
+The Expansion drive moves to the Surface. It holds the nightly backup, the archive collections and torrent downloads, and becomes the household file share.
+
+**Mount it at the same path, with the same options.** The desktop mounts it at `/media/expansion` as exFAT with `uid=1000,gid=1000`. The Surface's user is also uid 1000, and its kernel has the exFAT driver. A matching mount means the backup destination in Settings → Backup, the archive root beside it and `TORRENT_ROOT` all stay valid with no edits. Copy the desktop's fstab line, adding `nofail` so a boot without the drive does not hang:
+
+```
+UUID=<the drive's UUID>  /media/expansion  exfat  uid=1000,gid=1000,nofail,x-systemd.device-timeout=10s  0 0
+```
+
+Check that Settings → Backup's path is under `/media/expansion`. If it uses the old udisks path (`/run/media/volodya/Expansion/...`), change it in Settings after the move. Keep the drive exFAT: reformatting to ext4 means copying everything on it somewhere else first, and backups, the archive and torrents already work around exFAT's limits.
+
+An unmounted `/media/expansion` is an empty folder on the Surface's SSD. The archive and backup code already treat a missing root as unavailable rather than creating it. The torrent unit's `RequiresMountsFor=/media/expansion` does the same for qBittorrent.
+
+**Install the backup job on the Surface,** the same way as the server units:
+
+```bash
+for u in ops/lunaschal-backup.service ops/lunaschal-backup.timer; do ln -sf "$PWD/$u" ~/.config/systemd/user/; done
+# copy ops/backup.env over from the desktop: it holds the tablet destination
+systemctl --user daemon-reload && systemctl --user enable --now lunaschal-backup.timer
+```
+
+Then disable the timer on the desktop: `systemctl --user disable --now lunaschal-backup.timer`.
+
+**USB and network bandwidth.** The Surface Pro 3 has one USB 3 port, and the hub and RTL8152 adapter checked on 2026-12-04 are USB 2.0 and 100 Mbps:
+
+| Setup | Drive ↔ Surface | Surface ↔ network (NAS speed) |
+| --- | --- | --- |
+| Current USB 2.0 hub + RTL8152 | ~35 MB/s, shared with the adapter | ~11 MB/s |
+| Powered USB 3 hub + RTL8153 (gigabit) | ~150+ MB/s (the disk's own limit) | ~100 MB/s |
+| Wi-Fi (Marvell `mwifiex`) | | Varies; this driver is known to drop on Linux |
+
+A powered USB 3 hub and a gigabit RTL8153 adapter are the cheap fix, and Jellyfin needs them too. The hub must be powered: the port cannot run a hard drive and an adapter together.
+
+**The file share: Samba.** It works from the Mac, the iPad's Files app and the Linux desktop. Suggested setup:
+
+- Share a dedicated folder such as `/media/expansion/share`, not the whole drive.
+- Expose `lunaschal/` (the backups) read-only, or not at all. A share that can delete the backup is one mistake or one piece of ransomware away from losing it.
+- Leave `torrents/` out, so a client cannot rename files under qBittorrent.
+- Listen only on the LAN and Tailscale (`interfaces = lo <lan-iface> tailscale0`, `bind interfaces only = yes`), with a Samba password for your user.
+- exFAT has no permissions to enforce, so set `force user = volodya` and leave access control to Samba's login.
+
+**Torrents** move with the drive. Install Docker on the Surface and the stack from `torrent/` (see [docs/torrent-tab.md](../torrent-tab.md)): `torrent/.env`, then `lunaschal-torrent.service`. qBittorrent is then on the server's own machine again at `127.0.0.1:8081`, so the Torrent tab needs no new settings. gluetun and qBittorrent together take roughly 200–300 MB of RAM. Stop the stack on the desktop before moving the drive.
+
+**Memory budget** on 3.7 GB plus 8 GB swap: server, kiosk (0.3–0.4 GB), Samba (tens of MB) and the torrent containers should fit. Measure with `free -h` before adding Jellyfin.
+
 ## 4. Point the clients at the Surface
 
 - iPhone, iPad and Watch: change the server address to `https://<surface>.<tailnet>.ts.net:5000` and sign in again.
@@ -146,9 +194,12 @@ sudo tailscale cert <surface>.<tailnet>.ts.net && sudo chown "$USER" ./*
 - [ ] With `lunaschal-stt-host` stopped on the desktop, a new clip stays pending, and it is transcribed within about five minutes of starting the host again.
 - [ ] `free -h` on the Surface with the kiosk running: the server should fit with room to spare.
 - [ ] The morning briefing arrives the next day.
+- [ ] Settings → Backup shows a fresh snapshot the morning after, on the drive at its new home.
+- [ ] A journal video or Study video plays, so the archive root resolved.
+- [ ] Unplug the drive: the archive reports unavailable and nothing is written under `/media/expansion` on the SSD. Plug it back in.
 
 ## Open decisions
 
-- **Backups.** Either plug a drive into the Surface (through the powered hub, ext4) and point Settings → Backup at it, or keep the drive on the desktop and back up over the network. Until then, Settings → Backup will report it as unavailable.
-- **Archive drive and Knowledge files.** Move them to a drive on the Surface, or leave them unavailable until the desktop helper exists.
-- **Wi-Fi or Ethernet.** The RTL8152 adapter had no link when checked. Wi-Fi works, but every model call and every clip now crosses it.
+- **Knowledge files.** Where do the ZIM archives live? If not on the Expansion drive, copy them there and point Settings → Knowledge at the new path.
+- **Hub and adapter.** A powered USB 3 hub and a gigabit RTL8153 adapter, or accept ~11 MB/s for the file share.
+- **What the share exposes.** Suggested above: a `share/` folder writable, backups read-only or hidden, torrents hidden.
