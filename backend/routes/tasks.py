@@ -98,7 +98,7 @@ def list_tasks():
     db = get_db()
     rows = db.execute(
         '''
-        SELECT t.id, t.title, t.position, t.cue, t.created_at, t.updated_at,
+        SELECT t.id, t.title, t.position, t.cue, t.gaming_required, t.created_at, t.updated_at,
                CASE WHEN c.id IS NOT NULL THEN 1 ELSE 0 END AS done
         FROM daily_tasks t
         LEFT JOIN daily_task_completions c ON c.task_id = t.id AND c.date = ?
@@ -113,7 +113,7 @@ def list_tasks():
         done.setdefault(c['task_id'], []).append(c['date'])
     excused = excused_habit_days(db)
     return jsonify([
-        {**row_to_dict(r), **mapping_to_dict(streak_summary(
+        {**row_to_dict(r), 'gamingRequired': bool(r['gaming_required']), **mapping_to_dict(streak_summary(
             done.get(r['id'], []), today, excused.get(r['id'], set()) | excused.get(None, set())))}
         for r in rows
     ])
@@ -174,13 +174,19 @@ def insert_daily_task(db, title: str, *, task_id: str | None = None, cue: str | 
 
 @bp.patch('/<task_id>')
 def update_task(task_id):
-    """Rename a habit and/or set its cue — the "after coffee" of "weigh in
-    after coffee". Either field may come alone; an empty cue clears it."""
+    """Rename a habit, set its cue — the "after coffee" of "weigh in after
+    coffee" — and/or mark it as needed before games unlock. Any field may
+    come alone; an empty cue clears it."""
     body = request.json or {}
-    if 'title' not in body and 'cue' not in body:
+    if 'title' not in body and 'cue' not in body and 'gamingRequired' not in body:
         return jsonify({'error': 'title required'}), 400
+    if 'gamingRequired' in body and not isinstance(body['gamingRequired'], bool):
+        return jsonify({'error': 'gamingRequired must be true or false'}), 400
     db = get_db()
     now = int(time.time())
+    if 'gamingRequired' in body:
+        db.execute('UPDATE daily_tasks SET gaming_required=?, updated_at=? WHERE id=?',
+                   (int(body['gamingRequired']), now, task_id))
     if 'title' in body:
         title = (body.get('title') or '').strip()
         if not title:

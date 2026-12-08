@@ -15,6 +15,8 @@ public enum TodoChange: Codable, Equatable {
     case renameTask(id: String, title: String)
     /// "After coffee": when the habit is done. Nil clears it.
     case setTaskCue(id: String, cue: String?)
+    /// Whether games stay locked until this habit is ticked today.
+    case setTaskGamingRequired(id: String, required: Bool)
     case reorderTasks([String])
     case deleteTask(id: String)
     /// `day` is the 4am day it was ticked on, so a tick sent after the
@@ -99,6 +101,8 @@ public struct TodoLists: Codable, Equatable {
             updateTask(id) { $0.title = title }
         case let .setTaskCue(id, cue):
             updateTask(id) { $0.cue = cue }
+        case let .setTaskGamingRequired(id, required):
+            updateTask(id) { $0.gamingRequired = required }
         case let .reorderTasks(order):
             let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
             tasks = tasks.enumerated().sorted {

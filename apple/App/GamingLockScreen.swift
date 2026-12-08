@@ -39,7 +39,7 @@ struct GamingLockScreen: View {
                         }
                     }
                 } footer: {
-                    Text("Your server closes Steam, Battle.net, Lutris and Heroic until a session is open. On workdays you open one by telling the chat you're done with work, and finishing a to-do; on other days by asking to play. A session is two hours of play, then an hour per finished to-do — up to five hours on a workday, ten on a day off — and ends at the stop time you pick.")
+                    Text("Your server closes Steam, Battle.net, Lutris and Heroic until a session is open. On workdays you open one by telling the chat you're done with work, and finishing a to-do; on other days by asking to play. A session is two hours of play, then an hour per finished to-do — up to five hours on a workday, ten on a day off — and ends at the stop time you pick. Habits marked “Required before gaming” (hold one in the habit list) have to be ticked first, every day.")
                 }
                 Section("Today") {
                     Text(status.summary()).accessibilityIdentifier("gaming-lock-status")

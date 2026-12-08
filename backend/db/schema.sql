@@ -964,7 +964,11 @@ CREATE TABLE IF NOT EXISTS daily_tasks (
     -- (backend/ai/todo_assessment.py), and the words it judged.
     est_minutes INTEGER,
     assessed_text TEXT,
-    assessed_at INTEGER
+    assessed_at INTEGER,
+    -- Ticked before games can be unlocked on any day (backend/gaming/lock.py):
+    -- an unlock or start card is refused while one of these is open and not
+    -- excused. The override still goes round it, at its usual cost.
+    gaming_required INTEGER NOT NULL DEFAULT 0
 );
 
 -- The review of one 4am day (backend/coach/CLAUDE.md). The rating is computed

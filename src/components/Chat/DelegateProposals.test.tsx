@@ -562,6 +562,26 @@ describe('unlock_gaming', () => {
     });
   });
 
+  it('lists the habits required before gaming and ticks one off', async () => {
+    vi.mocked(api.tasks.complete).mockResolvedValue({ success: true });
+    renderProposals([
+      {
+        id: 's1',
+        kind: 'start_gaming',
+        status: 'pending',
+        data: {
+          day: '2026-11-14',
+          stopAt: null,
+          required: [{ kind: 'habit', id: 'h1', title: 'Stretch' }],
+        },
+      },
+    ]);
+    expect(screen.getByText('Do these habits before gaming:')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Stretch/ }));
+    await waitFor(() => expect(api.tasks.complete).toHaveBeenCalledWith('h1'));
+    await waitFor(() => expect(screen.getByText('☑')).toBeTruthy());
+  });
+
   it('lists each choice with its time and ticks a habit off', async () => {
     vi.mocked(api.tasks.complete).mockResolvedValue({ success: true });
     renderProposals([

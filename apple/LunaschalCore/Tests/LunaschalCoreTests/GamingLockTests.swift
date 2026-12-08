@@ -96,4 +96,14 @@ final class GamingLockTests: XCTestCase {
         XCTAssertEqual(card.gamingChoices.map(\.label), ["Stretch · ~5 m", "Taxes"])
         XCTAssertEqual(card.gamingChoices[0].kind, "habit")
     }
+
+    func testRequiredHabitsGateTheStatusAndTheCard() throws {
+        let s = try status(#"{"day": "2026-11-11", "applies": true, "workday": true, "locked": true, "requiredHabits": [{"kind": "habit", "id": "h1", "title": "Stretch"}, {"kind": "habit", "id": "h2", "title": "Read"}], "# + settings + "}")
+        XCTAssertEqual(s.requiredHabits?.map(\.title), ["Stretch", "Read"])
+        XCTAssertEqual(s.summary(), "Locked until you tick Stretch, Read")
+        let card = ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "start_gaming", "data": {"required": [{"kind": "habit", "id": "h1", "title": "Stretch"}]}}"#)!)!
+        XCTAssertEqual(card.gamingRequired, [GamingChoice(kind: "habit", id: "h1", title: "Stretch")])
+        let none = ChatProposal(JSONValue.parse(#"{"id": "2", "kind": "start_gaming", "data": {}}"#)!)!
+        XCTAssertEqual(none.gamingRequired, [])
+    }
 }

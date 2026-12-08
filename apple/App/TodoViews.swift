@@ -188,6 +188,11 @@ struct TodoView: View {
                         Button(task.cue == nil ? "Add a cue" : "Change cue", systemImage: "arrow.turn.down.right") {
                             cueText = task.cue ?? ""; cueing = task
                         }
+                        Toggle(isOn: Binding(get: { task.gamingRequired },
+                                             set: { todo.setGamingRequired(task, $0) })) {
+                            Label("Required before gaming", systemImage: "gamecontroller")
+                        }
+                        .accessibilityIdentifier("todo-daily-gaming-required")
                         Button("Delete", systemImage: "trash", role: .destructive) { todo.delete(task) }
                     }
             }
@@ -476,9 +481,18 @@ private struct DailyTaskRow: View {
         HStack(spacing: 12) {
             CheckButton(done: task.done, id: "todo-daily-check", action: toggle)
             VStack(alignment: .leading, spacing: 1) {
-                Text(task.title)
-                    .strikethrough(task.done)
-                    .foregroundStyle(task.done ? .secondary : .primary)
+                HStack(spacing: 4) {
+                    Text(task.title)
+                        .strikethrough(task.done)
+                        .foregroundStyle(task.done ? .secondary : .primary)
+                    if task.gamingRequired {
+                        // Games stay locked until this one is ticked.
+                        Image(systemName: "gamecontroller")
+                            .font(.caption2).foregroundStyle(task.done ? Color.secondary : Color.orange)
+                            .accessibilityLabel("Required before gaming")
+                            .accessibilityIdentifier("todo-daily-gaming-badge")
+                    }
+                }
                 if let cue = task.cue {
                     Text(cue).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }

@@ -126,6 +126,18 @@ def choices(db, day: str, limit: int = CHOICES) -> list[dict]:
     return picked[:limit]
 
 
+def required_open(db, day: str) -> list[dict]:
+    """Habits marked as needed before games unlock (`daily_tasks.gaming_required`)
+    that are neither ticked nor excused on `day`, as habit choices in list order.
+    An unlock or start card is refused while any is left; the override is not."""
+    excused = _excused_habits(db, day)
+    rows = db.execute(
+        'SELECT t.id, t.title, t.est_minutes FROM daily_tasks t'
+        ' LEFT JOIN daily_task_completions c ON c.task_id = t.id AND c.date = ?'
+        ' WHERE t.gaming_required = 1 AND c.id IS NULL ORDER BY t.position', (day,)).fetchall()
+    return [_choice('habit', r, r['est_minutes']) for r in rows if r['id'] not in excused]
+
+
 def label(choice: dict) -> str:
     """A choice as the chat says it: "Stretch (~5 m)", so how small the step
     is comes across."""

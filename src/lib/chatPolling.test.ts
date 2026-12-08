@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { shouldPollConversation } from './chatPolling';
+import {
+  conversationPollInterval,
+  IDLE_POLL_INTERVAL_MS,
+  POLL_INTERVAL_MS,
+  shouldPollConversation,
+} from './chatPolling';
 import type { ChatAttachment, Message } from '../hooks/api';
 
 const clip = (over: Partial<ChatAttachment> = {}): ChatAttachment => ({
@@ -118,5 +123,30 @@ describe('shouldPollConversation', () => {
         }),
       ])
     ).toBe(false);
+  });
+});
+
+describe('conversationPollInterval', () => {
+  const msg = (over: Partial<Message> = {}): Message =>
+    ({
+      id: 'm1',
+      conversationId: 'c1',
+      role: 'assistant',
+      content: 'hi',
+      status: 'done',
+      createdAt: '2026-12-08T10:00:00Z',
+      ...over,
+    }) as Message;
+
+  it('keeps polling slowly when nothing is in flight, so server-posted messages arrive', () => {
+    expect(conversationPollInterval([msg()])).toBe(IDLE_POLL_INTERVAL_MS);
+    expect(conversationPollInterval([])).toBe(IDLE_POLL_INTERVAL_MS);
+    expect(conversationPollInterval(undefined)).toBe(IDLE_POLL_INTERVAL_MS);
+  });
+
+  it('polls fast while a reply is being written', () => {
+    expect(conversationPollInterval([msg({ status: 'streaming' })])).toBe(
+      POLL_INTERVAL_MS
+    );
   });
 });

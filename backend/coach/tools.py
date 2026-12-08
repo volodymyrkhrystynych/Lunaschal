@@ -315,19 +315,31 @@ def end_workday(event: dict, now: int | None = None):
         event['title'] = 'Another hour'
         event['proposal'] = {'kind': 'extend_gaming', 'data': {'day': day, 'choices': choices, 'stagedAt': now}}
         return json.dumps(result), event
+    required = state.get('requiredHabits') or []
+    if required:
+        result['requiredHabits'] = [c['title'] for c in required]
     if state['workday']:
         result['gaming'] = 'An Unlock gaming card is now in front of the user. Nothing is unlocked until they accept it.'
         event['title'] = 'Unlock gaming'
         event['proposal'] = {'kind': 'unlock_gaming', 'data': {
             'day': day, 'rating': today['rating'], 'done': today['done'], 'missed': today['missed'],
             'open': result['openItems'][:10], 'workEnd': state['workEnd'], 'pauseInference': True,
-            'choices': lock.card_choices(db, day), 'stagedAt': now, 'stopAt': None}}
+            'choices': lock.card_choices(db, day), 'required': required, 'stagedAt': now, 'stopAt': None}}
+        if required:
+            result['gaming'] += _required_note(required)
         return json.dumps(result), event
     result['gaming'] = 'A Start gaming card is now in front of the user. Nothing is unlocked until they accept it.'
+    if required:
+        result['gaming'] += _required_note(required)
     event['title'] = 'Start gaming'
     event['proposal'] = {'kind': 'start_gaming', 'data': {
-        'day': day, 'pauseInference': True, 'stagedAt': now, 'stopAt': None}}
+        'day': day, 'pauseInference': True, 'required': required, 'stagedAt': now, 'stopAt': None}}
     return json.dumps(result), event
+
+
+def _required_note(required: list[dict]) -> str:
+    return (' The card will not unlock until these habits, which the user marked as required before gaming,'
+            ' are ticked: ' + ', '.join(c['title'] for c in required) + '. Tell them which are left.')
 
 
 def set_cue(task_id: str, cue: str | None) -> None:

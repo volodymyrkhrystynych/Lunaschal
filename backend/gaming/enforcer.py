@@ -131,20 +131,32 @@ def warn(db, day: str, state: dict, now: int) -> str | None:
     return sent['messageId']
 
 
+def end_key(state: dict) -> str:
+    """What one session end is announced under: the stop time once a day, but
+    running out of budget once per budget. Keyed by reason alone, an hour bought
+    after the first time-up ended silently — games closed with no message and no
+    card to buy the next hour, which read as the lock simply stopping."""
+    if state['overReason'] == 'stop':
+        return 'stop'
+    return f"time:{state['budgetMinutes']}"
+
+
 def announce_end(db, day: str, state: dict, what: list[str], now: int) -> str | None:
-    """The session is over and games were closed: say why, once per reason."""
+    """The session is over and games were closed: say why, once per budget."""
     from backend.coach.deliver import deliver
-    key = state['overReason']
+    key = end_key(state)
     if _announced(db, day, 'gaming_session_end', key):
         return None
     meta = {'coach': {'kind': 'gaming_session_end', 'day': day, 'key': key}}
     listed = _listed(what)
-    if key == 'stop':
+    if state['overReason'] == 'stop':
         content = f"It's {state['stopAt']}, the time you said you'd stop — I closed {listed}."
     elif state['canExtend']:
-        card = extend_card(db, day, now)
+        card, granted = _offer_more(db, day, now)
         content = f"Game time's up — I closed {listed}."
-        if card is not None:
+        if granted:
+            content += f' No to-dos are open, so I added an hour — start it back up{_until(state)}.'
+        else:
             meta['proposals'] = [card]
             content += ' ' + _cost_line(card)
     else:

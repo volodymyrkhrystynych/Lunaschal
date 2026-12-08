@@ -258,6 +258,9 @@ public struct ChatProposal: Equatable, Identifiable {
     /// The to-dos a gaming card offers, one of which must be finished first.
     public var gamingChoices: [GamingChoice] { GamingChoice.list(data["choices"]) }
 
+    /// The habits an unlock or start card waits on: every one ticked first.
+    public var gamingRequired: [GamingChoice] { GamingChoice.list(data["required"]) }
+
     /// Whether this is one of the three gaming cards.
     public var isGamingCard: Bool { ["unlock_gaming", "start_gaming", "extend_gaming"].contains(kind) }
 
