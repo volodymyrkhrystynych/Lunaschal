@@ -16,8 +16,17 @@ Environment (also read from `stt/stt-host.env`, gitignored, by the launcher):
 - `STT_HOST_ADDR`, `STT_HOST_PORT`: where to listen (default 127.0.0.1:8766).
   Anything but loopback requires `STT_HOST_TOKEN`.
 - `STT_HOST_TOKEN`: the bearer token the server sends as `STT_REMOTE_TOKEN`.
-- `PARAKEET_MODEL`, `WHISPER_MODEL`, `WHISPER_DEVICE`: defaults for a request
-  that names none, as in `backend/routes/stt.py`.
+- `PARAKEET_MODEL`, `WHISPER_MODEL`: defaults for a request that names none,
+  as in `backend/routes/stt.py`.
+- `STT_HOST_DEVICE`: the device Whisper runs on here, `cpu` unless set. The
+  device a request names (the server's Settings) is ignored: this is the
+  desktop whose card llama-server fills, and a CUDA Whisper beside it is an
+  OOM for whichever loads second — which the inference pause, acting on the
+  model server only, would not release either.
+
+A configuration error exits with status 2, which the unit does not restart
+(`RestartPreventExitStatus=2`): retrying a missing token every five seconds
+only fills the journal.
 
 Recognition is serial. The models are not thread-safe, the clips are queued on
 the server anyway, and two at once would only share the same CPU cores.
@@ -42,13 +51,21 @@ _handles: dict[tuple, dict] = {}
 _lock = threading.Lock()
 
 
+EXIT_CONFIG = 2
+
+
+def host_device() -> str:
+    """Where Whisper runs on this host; see the module docstring."""
+    return (os.environ.get('STT_HOST_DEVICE') or 'cpu').strip() or 'cpu'
+
+
 def _handle(backend: str, model: str | None, device: str | None) -> dict:
     from backend.routes import stt
 
     if backend == 'parakeet':
         key = ('parakeet', stt.PARAKEET_MODEL, 'cpu')
     else:
-        key = ('local', model or stt.MODEL_NAME, device or stt.DEVICE)
+        key = ('local', model or stt.MODEL_NAME, host_device())
     handle = _handles.get(key)
     if handle is None:
         handle = stt._build_stt_backend(key[0], key[1], key[2])
@@ -121,13 +138,13 @@ def main() -> int:
         # This process would forward every clip to another host instead of
         # recognizing it — to itself, if the URL points here.
         print('STT_REMOTE_URL is set: unset it for the transcription host', file=sys.stderr)
-        return 1
+        return EXIT_CONFIG
     addr = os.environ.get('STT_HOST_ADDR') or DEFAULT_ADDR
     port = int(os.environ.get('STT_HOST_PORT') or DEFAULT_PORT)
     token = os.environ.get('STT_HOST_TOKEN') or None
     if not _is_loopback(addr) and not token:
         print(f'Refusing to listen on {addr} without STT_HOST_TOKEN', file=sys.stderr)
-        return 1
+        return EXIT_CONFIG
     app = create_app(token)
     logger.info('Transcription host on %s:%d', addr, port)
     app.run(host=addr, port=port, threaded=True)

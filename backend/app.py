@@ -161,6 +161,13 @@ def create_app():
     # than retried — so an unregistered registry fails quietly and for good.
     from backend.ai import job_handlers  # noqa: F401
 
+    if os.environ.get('LUNASCHAL_NO_SCHEDULERS') and os.environ.get('LUNASCHAL_JOB_WORKER'):
+        # A second server trialled beside the real one (docs/home-server/
+        # surface-setup.md): the queue its own captures add to must drain, but
+        # nothing nightly, no email, no forum fetches and no reminders, which
+        # the first server already does against the same accounts.
+        from backend.ai.jobs import start_job_worker
+        start_job_worker()
     if not os.environ.get('LUNASCHAL_NO_SCHEDULERS'):
         from backend.fanfic.collections import start_scans
         from backend.fanfic.pacing import start_scheduler

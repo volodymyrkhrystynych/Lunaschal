@@ -75,6 +75,12 @@ def _polish(on: bool):
 
 # ------------------------------------------------------------ llama key
 
+@pytest.fixture(autouse=True)
+def _no_llama_env_file(monkeypatch, tmp_path):
+    """A developer's real llama/llama.env must not leak a key into these."""
+    monkeypatch.setattr(provider, 'LLAMA_ENV_FILE', str(tmp_path / 'absent.env'))
+
+
 def test_no_key_sends_nothing(monkeypatch):
     monkeypatch.delenv('LLAMA_API_KEY', raising=False)
     assert provider.llama_headers() == {}
@@ -85,6 +91,29 @@ def test_the_key_goes_to_the_sdk_and_to_direct_calls(monkeypatch):
     monkeypatch.setenv('LLAMA_API_KEY', 'k3y')
     assert _real_llama_client({'llama_url': 'http://x:8080'}).api_key == 'k3y'
     assert provider.llama_headers() == {'Authorization': 'Bearer k3y'}
+
+
+def test_the_desktop_reads_the_key_llama_server_was_started_with(monkeypatch, tmp_path):
+    """The desktop's own server shares a checkout with llama-server: once
+    llama.env sets a key, it must send it without a second copy in .env, or
+    every call is a 401 recorded as a failed job."""
+    env = tmp_path / 'llama.env'
+    env.write_text('# comment\nLLAMA_HOST=0.0.0.0\nLLAMA_API_KEY="f1le-k3y"\n')
+    monkeypatch.setattr(provider, 'LLAMA_ENV_FILE', str(env))
+    monkeypatch.delenv('LLAMA_API_KEY', raising=False)
+    assert provider.llama_api_key() == 'f1le-k3y'
+    assert provider.llama_headers() == {'Authorization': 'Bearer f1le-k3y'}
+    # The environment still wins: that is the Surface's .env.
+    monkeypatch.setenv('LLAMA_API_KEY', 'env-k3y')
+    assert provider.llama_api_key() == 'env-k3y'
+
+
+def test_an_empty_key_in_the_file_is_no_key(monkeypatch, tmp_path):
+    env = tmp_path / 'llama.env'
+    env.write_text('LLAMA_HOST=127.0.0.1\nLLAMA_API_KEY=\n')
+    monkeypatch.setattr(provider, 'LLAMA_ENV_FILE', str(env))
+    monkeypatch.delenv('LLAMA_API_KEY', raising=False)
+    assert provider.llama_api_key() is None
 
 
 def test_the_router_unload_carries_the_key(client, monkeypatch):
@@ -341,6 +370,19 @@ def test_the_host_reports_bad_audio_as_422_and_drops_a_broken_model(host):
     assert len(built) == 2   # rebuilt after the failure, not after the bad audio
 
 
+def test_the_host_runs_whisper_on_its_own_device_not_the_servers(host, monkeypatch):
+    """The Surface's Settings may say cuda; on the desktop the card is
+    llama-server's, so the host decides."""
+    c, built, _ = host
+    monkeypatch.delenv('STT_HOST_DEVICE', raising=False)
+    _send(c, backend='local', model='small', device='cuda')
+    assert built[-1] == ('local', 'small', 'cpu')
+    stt_host._handles.clear()
+    monkeypatch.setenv('STT_HOST_DEVICE', 'cuda')
+    _send(c, backend='local', model='small', device='cpu')
+    assert built[-1] == ('local', 'small', 'cuda')
+
+
 def test_the_host_refuses_an_unknown_backend(host):
     c, _, _ = host
     assert _send(c, backend='openai').status_code == 400
@@ -350,12 +392,12 @@ def test_the_host_will_not_listen_on_the_lan_without_a_token(monkeypatch):
     monkeypatch.delenv('STT_REMOTE_URL', raising=False)
     monkeypatch.setenv('STT_HOST_ADDR', '192.168.1.20')
     monkeypatch.delenv('STT_HOST_TOKEN', raising=False)
-    assert stt_host.main() == 1
+    assert stt_host.main() == stt_host.EXIT_CONFIG
 
 
 def test_the_host_will_not_forward_to_another_host(monkeypatch):
     monkeypatch.setenv('STT_REMOTE_URL', REMOTE)
-    assert stt_host.main() == 1
+    assert stt_host.main() == stt_host.EXIT_CONFIG
 
 
 # -------------------------------------------------- desktop-only features
@@ -378,3 +420,26 @@ def test_desktop_only_routes_answer_409_on_the_surface(client, monkeypatch, path
     resp = client.post(path, json={})
     assert resp.status_code == 409
     assert resp.get_json()['desktopOnly'] is True
+
+
+# ----------------------------------------------------- trial beside the desktop
+
+def _started(monkeypatch, **env):
+    from backend import app as app_module
+    from backend.ai import jobs
+    started = []
+    monkeypatch.setattr(jobs, 'start_job_worker', lambda: started.append('jobs'))
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    app_module.create_app()
+    return started
+
+
+def test_a_trial_server_drains_its_own_queue_and_nothing_else(monkeypatch):
+    # NO_SCHEDULERS is already set for the suite; only the worker starts.
+    assert _started(monkeypatch, LUNASCHAL_JOB_WORKER='1') == ['jobs']
+
+
+def test_without_the_switch_no_schedulers_still_means_none(monkeypatch):
+    monkeypatch.delenv('LUNASCHAL_JOB_WORKER', raising=False)
+    assert _started(monkeypatch) == []

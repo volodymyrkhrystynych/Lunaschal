@@ -2,6 +2,8 @@
 
 Step 5 of the [home-server plan](README.md), done before the gateway work and while still on Tailscale. Lunaschal moves to the Surface. llama-server and speech recognition stay on the desktop, reached over the LAN. The desktop stays on for now; Wake-on-LAN is deferred.
 
+**Trying it first, with the desktop's server still in charge?** Do section 1 on the desktop, then follow [Trial alongside the desktop](#trial-alongside-the-desktop) instead of sections 3–4. Section 1 leaves the desktop's own server working.
+
 ```
 iPhone, iPad, Watch, laptop ──Tailscale──▶ Surface: Lunaschal (Flask, SQLite, media, schedulers)
                                              │  LAN, each with its own key
@@ -11,15 +13,15 @@ iPhone, iPad, Watch, laptop ──Tailscale──▶ Surface: Lunaschal (Flask, 
 
 ## What changes in the code
 
-| Piece | How it is configured |
-| --- | --- |
-| llama-server listens on the LAN and demands a key | `llama/llama.env` on the desktop (`LLAMA_HOST`, `LLAMA_API_KEY`); `start-llama.sh` refuses a LAN address without a key |
-| The server sends the key | `LLAMA_API_KEY` in the Surface's `.env`: the SDK, the router calls in Settings and the Code agent proxy all send it |
-| Speech recognition on the desktop | `backend/stt_host.py` there, configured by `stt/stt-host.env`; the Surface sets `STT_REMOTE_URL` and `STT_REMOTE_TOKEN` |
-| The transcript merge stays on the Surface | It is a model call, so it goes through the model service as before |
-| Desktop down means later, not failed | A transcription job stays pending and the clip is not marked failed; dictation answers 503 "can't reach the transcription service" |
-| Desktop-only features off | `LUNASCHAL_DESKTOP_FEATURES=0`: no gaming lock, no meeting recording or meeting transcription, no Code agent. Their routes answer 409 |
-| Smaller install | `ops/pip-install.sh` leaves out Whisper (PyTorch), Parakeet and the desktop window when `STT_REMOTE_URL` is set; the deploy watcher uses it |
+| Piece                                             | How it is configured                                                                                                                        |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| llama-server listens on the LAN and demands a key | `llama/llama.env` on the desktop (`LLAMA_HOST`, `LLAMA_API_KEY`); `start-llama.sh` refuses a LAN address without a key                      |
+| The server sends the key                          | `LLAMA_API_KEY` in the Surface's `.env`: the SDK, the router calls in Settings and the Code agent proxy all send it                         |
+| Speech recognition on the desktop                 | `backend/stt_host.py` there, configured by `stt/stt-host.env`; the Surface sets `STT_REMOTE_URL` and `STT_REMOTE_TOKEN`                     |
+| The transcript merge stays on the Surface         | It is a model call, so it goes through the model service as before                                                                          |
+| Desktop down means later, not failed              | A transcription job stays pending and the clip is not marked failed; dictation answers 503 "can't reach the transcription service"          |
+| Desktop-only features off                         | `LUNASCHAL_DESKTOP_FEATURES=0`: no gaming lock, no meeting recording or meeting transcription, no Code agent. Their routes answer 409       |
+| Smaller install                                   | `ops/pip-install.sh` leaves out Whisper (PyTorch), Parakeet and the desktop window when `STT_REMOTE_URL` is set; the deploy watcher uses it |
 
 Text-to-speech (Kokoro) still runs on the server, on the Surface's CPU.
 
@@ -30,7 +32,7 @@ Text-to-speech (Kokoro) still runs on the server, on the Surface's CPU.
 - **Code tab.** You can't start or continue a task.
 - **Settings → VRAM and the llama-server log.** They read the Surface, which has no GPU or llama-server.
 - **Torrents**, until it is decided whether the stack runs on the Surface or on the desktop with Wake-on-LAN (see section 3a).
-Backups, the archive collections (piano scores, Study videos, journal videos) and the Knowledge ZIM files keep working: they are on the external drive, which moves to the Surface with the server (section 3a).
+  Backups, the archive collections (piano scores, Study videos, journal videos) and the Knowledge ZIM files keep working: they are on the external drive, which moves to the Surface with the server (section 3a).
 
 ## 1. Desktop
 
@@ -38,10 +40,16 @@ Backups, the archive collections (piano scores, Study videos, journal videos) an
 2. **llama-server on the LAN:**
    ```bash
    python3 -c 'import secrets; print(secrets.token_urlsafe(32))'   # the llama key
-   cp llama/llama.env.example llama/llama.env    # set LLAMA_HOST and LLAMA_API_KEY
-   systemctl --user restart lunaschal-llama
-   curl -s -H "Authorization: Bearer $KEY" http://<desktop-ip>:8080/models | head
+   cp llama/llama.env.example llama/llama.env    # LLAMA_HOST=0.0.0.0, and the key
+   systemctl --user restart lunaschal-llama lunaschal
+   # With the key: a model list. Without it: 401. (/models and /health answer
+   # without a key, so they prove nothing about it.)
+   curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $KEY" \
+     -H 'Content-Type: application/json' -d '{"model":"embed","input":"x"}' http://<desktop-ip>:8080/v1/embeddings
+   curl -s -o /dev/null -w '%{http_code}\n' \
+     -H 'Content-Type: application/json' -d '{"model":"embed","input":"x"}' http://<desktop-ip>:8080/v1/embeddings
    ```
+   `LLAMA_HOST` is `0.0.0.0`, not the LAN address: llama-server listens on one address, and the desktop's own server, `start.sh` and the dev server reach it at `localhost`. The desktop's Lunaschal reads the key from `llama/llama.env` (`backend/ai/provider.py`), so its `.env` needs no copy; check Settings → Logs that a chat message still gets an answer on the desktop.
 3. **Transcription host:**
    ```bash
    python3 -c 'import secrets; print(secrets.token_urlsafe(32))'   # the STT token
@@ -50,7 +58,8 @@ Backups, the archive collections (piano scores, Study videos, journal videos) an
    systemctl --user daemon-reload && systemctl --user enable --now lunaschal-stt-host
    curl -s http://<desktop-ip>:8766/health
    ```
-4. **Firewall:** let only the Surface reach 8080 and 8766. With ufw:
+   It loads its own Parakeet and Whisper (about 2 GB each of RAM) beside the desktop server's in-process copies, so while both servers run the desktop holds two of each. Whisper runs on the CPU here whatever the Surface's Settings say (`STT_HOST_DEVICE` overrides that), because llama-server holds the card. The deploy watcher restarts it with the server, so it runs the same code.
+4. **Firewall:** let only the Surface reach 8080 and 8766. Both keys travel as plain HTTP, so the desktop's Tailscale address (`100.x`) in `llama_url` and `STT_REMOTE_URL` is worth using over its LAN one: WireGuard encrypts it at no cost. With ufw:
    ```bash
    sudo ufw allow from <surface-ip> to any port 8080,8766 proto tcp
    sudo ufw deny 8080,8766/tcp
@@ -131,6 +140,34 @@ sudo tailscale cert <surface>.<tailnet>.ts.net && sudo chown "$USER" ./*
 5. **On the desktop**, keep the old server off for good:
    `systemctl --user disable lunaschal lunaschal-deploy.timer`.
 
+## Trial alongside the desktop
+
+Sections 3–4 move everything at once. To try the Surface first, with the desktop's server still the one the phone, the Watch and every schedule use, run the Surface on a **copy** of the data that writes nothing outside itself. Two servers on copies of one database share every outside account, so anything that acts on its own would happen twice:
+
+| Shared thing             | What doubles                                                                                                           | So, on the Surface                                                                     |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| APNs device tokens       | every reminder, email alert and Code notification                                                                      | leave `APNS_KEY_PATH` and `APNS_KEY_ID` out of its `.env`, and don't copy the key file |
+| Email and forum accounts | syncs, alerts, scrapes                                                                                                 | schedulers off                                                                         |
+| llama-server             | the nightly passes, from two model services that cannot preempt each other: P1 before P2 holds inside one process only | schedulers off                                                                         |
+| The backup destination   | two jobs rotating snapshots in one folder                                                                              | don't install the backup timer                                                         |
+| The loaded model         | the **GPU pause** switch, on either server, unloads it from under both                                                 | don't use it on the Surface                                                            |
+
+The `.env` additions for the trial, on top of section 2's:
+
+```bash
+LUNASCHAL_NO_SCHEDULERS=1   # no nightly passes, email sync, forum scraping or reminders
+LUNASCHAL_JOB_WORKER=1      # but do drain the Surface's own queue: transcripts, polish, captions
+```
+
+Then:
+
+1. Copy `data/` as in section 3 step 2, but from the latest backup snapshot (or `sqlite3 data/lunaschal.db ".backup /tmp/luna.db"` on the desktop and copy that) rather than stopping the desktop's server.
+2. Set the Surface's `llama_url` as in section 3 step 3, and install only `lunaschal.service` (and the deploy timer if you want it to follow `main`). Not the backup units.
+3. Leave the phone, the Watch, the STT listener and the wall dashboard on the desktop. Use the Surface from a browser at `https://<surface>.<tailnet>.ts.net:5000`, or a second sign-in on the iPad. A client and the wall must point at the same server, or a mode switched on one never reaches the other.
+4. Run the section 5 checks that need no schedulers: a chat answer, a journal clip transcribed, the stopped-host check, `free -h`.
+
+Everything written on the Surface during the trial stays there. When it is time to move for real, copy `data/` again from the desktop as in section 3, which replaces the trial copy, then drop the two trial lines from `.env` and add the APNs settings back.
+
 ## 3a. The external drive, and the Surface as a NAS
 
 The Expansion drive moves to the Surface. It holds the nightly backup, the archive collections and torrent downloads, and becomes the household file share.
@@ -157,11 +194,11 @@ Then disable the timer on the desktop: `systemctl --user disable --now lunaschal
 
 **USB and network bandwidth.** The Surface Pro 3 has one USB 3 port, and the hub and RTL8152 adapter checked on 2026-12-04 are USB 2.0 and 100 Mbps:
 
-| Setup | Drive ↔ Surface | Surface ↔ network (NAS speed) |
-| --- | --- | --- |
-| Current USB 2.0 hub + RTL8152 | ~35 MB/s, shared with the adapter | ~11 MB/s |
-| Powered USB 3 hub + RTL8153 (gigabit) | ~150+ MB/s (the disk's own limit) | ~100 MB/s |
-| Wi-Fi (Marvell `mwifiex`) | | Varies; this driver is known to drop on Linux |
+| Setup                                 | Drive ↔ Surface                   | Surface ↔ network (NAS speed)                 |
+| ------------------------------------- | --------------------------------- | --------------------------------------------- |
+| Current USB 2.0 hub + RTL8152         | ~35 MB/s, shared with the adapter | ~11 MB/s                                      |
+| Powered USB 3 hub + RTL8153 (gigabit) | ~150+ MB/s (the disk's own limit) | ~100 MB/s                                     |
+| Wi-Fi (Marvell `mwifiex`)             |                                   | Varies; this driver is known to drop on Linux |
 
 A powered USB 3 hub and a gigabit RTL8153 adapter are the cheap fix, and Jellyfin needs them too. The hub must be powered: the port cannot run a hard drive and an adapter together.
 

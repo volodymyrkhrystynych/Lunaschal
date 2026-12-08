@@ -24,7 +24,7 @@ cannot be written to SQLite, which is the whole reason for the registry.
 - `Preempted` — an interactive call took the lane. Also not an error: the row
   stays `pending` with `cancels` incremented, and after `MAX_CANCELS` it runs
   non-preemptibly so a busy day cannot starve it forever.
-- `InferenceUnreachable` — llama-server refused the connection, dropped it, or
+- `InferenceUnreachable` — llama-server refused the connection, or
   answered 503 while loading a model. Treated like a pause: the row stays
   `pending`, and the service backs off before the next background attempt.
   Without this, one night with the model's machine asleep would record every

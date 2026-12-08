@@ -17,8 +17,10 @@ if [ -f "$ENV_FILE" ]; then
 fi
 
 PORT="${LLAMA_PORT:-8080}"
-# Loopback by default. Set LLAMA_HOST to the desktop's LAN address once the
-# Lunaschal server runs on another machine (docs/home-server/surface-setup.md).
+# Loopback by default. Set LLAMA_HOST=0.0.0.0 (behind the firewall rule) once
+# the Lunaschal server runs on another machine (docs/home-server/surface-setup.md).
+# Not the LAN address alone: that stops answering on localhost, which is where
+# this machine's own Lunaschal, start.sh and the dev server look for it.
 HOST="${LLAMA_HOST:-127.0.0.1}"
 
 KEY_ARGS=()

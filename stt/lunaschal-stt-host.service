@@ -16,6 +16,8 @@ Type=exec
 ExecStart=%h/workspace/Lunaschal/stt/stt-host.sh
 Restart=on-failure
 RestartSec=5
+# A configuration error (no token, STT_REMOTE_URL set): fix it, then restart.
+RestartPreventExitStatus=2
 
 [Install]
 WantedBy=default.target
