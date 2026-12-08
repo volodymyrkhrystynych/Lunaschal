@@ -1,4 +1,6 @@
 """The Answer Kit: resolution order, per-question schema bounds, rendering."""
+import pytest
+
 from backend.jobs import answers, render
 
 LOADED = {
@@ -53,8 +55,10 @@ def test_contact_fields_come_from_the_profile_not_the_model(monkeypatch):
          {'label': 'Full name'}, {'label': 'City'}],
         LOADED, JOB,
     )
+    # A City field gets the city, not the one-line "Toronto, ON" location —
+    # read from `location` here because this profile predates the address.
     assert [r['answer'] for r in result] == [
-        'ada@example.com', '+1 416 555 0100', 'Ada Lovelace', 'Toronto, ON',
+        'ada@example.com', '+1 416 555 0100', 'Ada Lovelace', 'Toronto',
     ]
     assert {r['source'] for r in result} == {'profile'}
 
@@ -141,6 +145,121 @@ def test_screening_defaults_come_directly_from_the_profile(monkeypatch):
     assert [r['source'] for r in result] == ['profile'] * 7
     assert result[0]['answer'].startswith('Canadian citizen')
     assert result[-1]['answer'] == 'Prefer not to answer.'
+
+
+# --- what the profile may answer, and what it may not ----------------------
+
+ADDRESSED = {**LOADED, 'profile': {
+    **LOADED['profile'], 'streetAddress': '100 Example Street', 'city': 'Toronto',
+    'region': 'Ontario', 'postalCode': 'M5V 0A1', 'country': 'Canada',
+}}
+
+
+def _boom(*a, **k):
+    raise AssertionError('the model must not be called')
+
+
+def test_address_fields_come_from_the_profile(monkeypatch):
+    no_model(monkeypatch)
+    result = answers.answer_questions(
+        [{'label': 'Street address'}, {'label': 'City'}, {'label': 'Province'},
+         {'label': 'Postal code'}, {'label': 'Country'}],
+        ADDRESSED, JOB,
+    )
+    assert [r['answer'] for r in result] == [
+        '100 Example Street', 'Toronto', 'Ontario', 'M5V 0A1', 'Canada',
+    ]
+
+
+def test_the_fields_own_autocomplete_hint_beats_its_label(monkeypatch):
+    """An author who wrote `postal-code` meant it; the label may say anything."""
+    no_model(monkeypatch)
+    result = answers.answer_questions(
+        [{'label': 'Line 3', 'autocomplete': 'shipping postal-code'},
+         {'label': 'Your details', 'autocomplete': 'given-name'}],
+        ADDRESSED, JOB,
+    )
+    assert [r['answer'] for r in result] == ['M5V 0A1', 'Ada']
+
+
+def test_labels_that_only_mention_a_profile_word_are_not_profile_fields(monkeypatch):
+    """The four false matches a probe of real labels turned up."""
+    no_model(monkeypatch)
+    labels = [
+        'Are you willing to work at this location?',
+        'How did you hear about us? (Company website)',
+        'Start date of your most recent role',
+        'Do you have a salary history you can share?',
+    ]
+    result = answers.answer_questions([{'label': l} for l in labels], ADDRESSED, JOB)
+    assert [r['source'] for r in result] == ['unanswered'] * 4
+
+
+def test_a_dropdown_only_gets_one_of_its_own_options(monkeypatch):
+    no_model(monkeypatch)
+    result = answers.answer_questions([
+        {'label': 'Province', 'type': 'select', 'options': ['Select…', 'Ontario', 'Quebec']},
+        {'label': 'Country', 'type': 'select', 'options': ['United States', 'Mexico']},
+    ], ADDRESSED, JOB)
+    assert result[0]['answer'] == 'Ontario'
+    # Canada is not offered: no answer, rather than a value the select can't take.
+    assert result[1]['source'] == 'unanswered'
+
+
+def test_a_yes_no_dropdown_takes_the_option_a_saved_answer_names(monkeypatch):
+    no_model(monkeypatch)
+    result = answers.answer_questions([
+        {'label': 'Are you legally authorized to work?', 'type': 'boolean', 'options': ['Yes', 'No']},
+    ], LOADED, JOB)
+    assert result[0]['answer'] == 'Yes'
+
+
+def test_option_matching_is_by_whole_words():
+    """'now' contains 'no': a character match flipped an authorized answer."""
+    match = answers._matching_option
+    assert match('Yes, I am now authorized to work', ['No', 'Yes']) == 'Yes'
+    assert match('I do not know yet', ['Yes', 'No']) is None
+    assert match('No, I will not need sponsorship. Yes to relocation', ['Yes', 'No']) == 'No'
+    assert match('Ontario', ['Select…', 'Ontario (ON)', 'Quebec']) == 'Ontario (ON)'
+    assert match('Nottingham', ['Yes', 'No']) is None
+
+
+def test_a_sensitive_question_is_never_drafted(monkeypatch):
+    """Demographics and legal screening are the candidate's to answer: even
+    with the model available, they come back blank and flagged."""
+    monkeypatch.setattr(answers, 'is_ai_configured', lambda: True)
+    monkeypatch.setattr(answers, 'chat_json', _boom)
+    labels = ['What is your gender?', 'Race / Ethnicity', 'Veteran status',
+              'Do you have a disability?', 'Will you now or in the future require visa sponsorship?',
+              'Have you ever been convicted of a criminal offence?']
+    result = answers.answer_questions(
+        [{'label': l, 'type': 'select', 'options': ['Yes', 'No', 'Decline']} for l in labels],
+        LOADED, JOB,
+    )
+    assert [r['source'] for r in result] == ['unanswered'] * len(labels)
+    assert all(r['sensitive'] for r in result)
+
+
+def test_a_sensitive_question_can_still_take_the_candidates_own_saved_answer(monkeypatch):
+    no_model(monkeypatch)
+    loaded = {**LOADED, 'answers': LOADED['answers'] + [
+        {'question': 'Will you require visa sponsorship?', 'answer': 'No'},
+    ]}
+    result = answers.answer_questions(
+        [{'label': 'Will you now or in the future require visa sponsorship?'}], loaded, JOB,
+    )
+    assert result[0] == {**result[0], 'answer': 'No', 'source': 'bank', 'sensitive': False}
+
+
+def test_facts_only_never_calls_the_model(monkeypatch):
+    monkeypatch.setattr(answers, 'is_ai_configured', lambda: True)
+    monkeypatch.setattr(answers, 'chat_json', _boom)
+    result = answers.answer_questions(
+        [{'label': 'Email'}, {'label': 'Why do you want to work here?'}],
+        LOADED, JOB, facts_only=True,
+    )
+    assert [r['source'] for r in result] == ['profile', 'unanswered']
+    assert result[1]['sensitive'] is False
 
 
 # --- per-question schema bounds -------------------------------------------
@@ -279,3 +398,213 @@ def test_missing_renderer_degrades_instead_of_raising(tmp_path, monkeypatch):
     monkeypatch.setattr(builtins, '__import__', fake_import)
     assert render.is_pdf_available() is False
     assert render.render_pdf('<p>x</p>', tmp_path / 'r.pdf') is False
+
+
+# --- what a recorded answer may become --------------------------------------
+
+def test_only_answers_a_person_gave_are_reused(client):
+    """A model draft that went into a form unedited is a guess. Reusing it on
+    the next form would turn it into a "saved answer" nobody gave."""
+    from backend.db.connection import get_db
+    db = get_db()
+    db.execute("INSERT INTO jobs (id, source, source_id, url, company, title, created_at, updated_at)"
+               " VALUES ('J', 'manual', 'J', 'https://x.test', 'Globex', 'Engineer', 1, 1)")
+    db.execute("INSERT INTO applications (id, job_id, status, created_at, updated_at)"
+               " VALUES ('A', 'J', 'ready', 1, 1)")
+    for i, (question, answer, source) in enumerate([
+        ('Why us?', 'A drafted paragraph.', 'generated'),
+        ('Notice period?', 'Two weeks', 'edited'),
+        ('Pronouns?', 'they/them', 'typed'),
+        ('Referral?', '', 'unanswered'),
+    ]):
+        db.execute("INSERT INTO application_answers (id, application_id, question, answer, source,"
+                   " created_at, updated_at) VALUES (?, 'A', ?, ?, ?, 1, 1)",
+                   (f'R{i}', question, answer, source))
+    db.commit()
+    assert {row['question'] for row in answers.recorded_answer_bank(db)} == {'Notice period?', 'Pronouns?'}
+
+
+def test_the_route_passes_the_hint_and_the_facts_mode_through(client, monkeypatch):
+    from backend.db.connection import get_db
+    monkeypatch.setattr(answers, 'is_ai_configured', lambda: True)
+    monkeypatch.setattr(answers, 'chat_json', _boom)
+    client.patch('/api/jobs/profile', json={'postalCode': 'M5V 0A1', 'fullName': 'Ada Lovelace'})
+    db = get_db()
+    db.execute("INSERT INTO jobs (id, source, source_id, url, company, title, created_at, updated_at)"
+               " VALUES ('J', 'manual', 'J', 'https://x.test', 'Globex', 'Engineer', 1, 1)")
+    db.execute("INSERT INTO applications (id, job_id, status, created_at, updated_at)"
+               " VALUES ('A', 'J', 'ready', 1, 1)")
+    db.commit()
+    body = client.post('/api/jobs/applications/A/answers', json={'mode': 'facts', 'questions': [
+        {'label': 'Line 3', 'autocomplete': 'postal-code'},
+        {'label': 'Why do you want to work here?'},
+    ]}).get_json()
+    assert [a['answer'] for a in body['answers']] == ['M5V 0A1', '']
+
+
+# ---- second review: each of these filled something false in the candidate's name
+
+PERSON = {
+    'full_name': 'Ada Lovelace', 'location': 'Toronto, ON', 'city': 'Toronto',
+    'region': 'Ontario', 'country': 'Canada', 'salary_expectation': '$150k',
+    'work_authorization': 'Canadian citizen; authorized to work in Canada.',
+    'relocation_willingness': 'Yes, for Toronto.',
+    'links': [{'label': 'LinkedIn', 'url': 'https://linkedin.com/in/ada'},
+              {'label': 'Website', 'url': 'https://ada.dev'}],
+}
+
+
+def test_state_the_verb_is_not_a_province():
+    assert answers.profile_answer('Please state your expected salary', PERSON) == '$150k'
+    assert answers.profile_answer('Please state your gender', PERSON) is None
+    for label in ('State', 'State/Province', 'State of residence', 'Province'):
+        assert answers.profile_answer(label, PERSON) == 'Ontario', label
+
+
+def test_a_place_named_in_a_screening_question_does_not_answer_it():
+    for label in ('Are you legally authorized to work in this country?',
+                  'Legally authorized to work in this country'):
+        assert answers.profile_answer(label, PERSON) == PERSON['work_authorization'], label
+    assert answers.profile_answer('Are you willing to relocate to another city?', PERSON) == 'Yes, for Toronto.'
+    assert answers.profile_answer('Country', PERSON) == 'Canada'
+    assert answers.profile_answer('Are you willing to work at this location?', PERSON) is None
+
+
+def test_citizenship_never_gets_the_country_of_residence():
+    assert answers.profile_answer('Country of citizenship', PERSON) is None
+    assert answers.profile_answer('Citizenship', PERSON, autocomplete='country') is None
+    result = answers.answer_questions([{'label': 'Country of citizenship'}],
+                                      {'profile': PERSON, 'answers': []}, JOB, facts_only=True)
+    assert result[0]['source'] == 'unanswered' and result[0]['sensitive'] is True
+
+
+def test_an_option_must_say_yes_or_no_the_way_the_answer_does():
+    match = answers._matching_option
+    assert match('Not currently authorized', ['Authorized', 'Not authorized']) == 'Not authorized'
+    assert match('Authorized to work in Canada', ['Authorized', 'Not authorized']) == 'Authorized'
+    assert match("I don't need sponsorship", ['Yes', 'No']) is None
+    assert match('Prefer not to answer', ['Yes', 'No', 'Decline']) is None
+
+
+def test_a_sensitive_question_only_reuses_an_answer_about_the_same_thing():
+    bank = [{'question': 'Do you have a criminal record?', 'answer': 'No'}]
+    assert answers.bank_answer('Do you have a disability?', bank) is None
+    assert answers.bank_answer('Have you ever had a criminal record?', bank) == 'No'
+    assert answers.bank_answer('What is your disability status?',
+                               [{'question': 'Disability status', 'answer': 'No'}]) == 'No'
+
+
+def test_a_multi_part_eeo_answer_gives_the_part_asked_about():
+    eeo = dict(PERSON, eeo_answers='Gender: Male; Veteran: No; Disability: Yes')
+    loaded = {'profile': eeo, 'answers': []}
+    result = answers.answer_questions([
+        {'label': 'Self-identify: disability status', 'type': 'select', 'options': ['Yes', 'No']},
+        {'label': 'Self-identify: veteran status', 'type': 'select', 'options': ['Yes', 'No']},
+        {'label': 'Self-identify: race', 'type': 'select', 'options': ['Yes', 'No']},
+    ], loaded, JOB, facts_only=True)
+    assert [r['answer'] for r in result] == ['Yes', 'No', '']
+    plain = dict(PERSON, eeo_answers='Prefer not to answer.')
+    assert answers.profile_answer('Voluntary self-identification', plain) == 'Prefer not to answer.'
+
+
+def test_autocomplete_url_takes_the_link_the_label_names():
+    assert answers.profile_answer('LinkedIn profile', PERSON, autocomplete='url') == 'https://linkedin.com/in/ada'
+    assert answers.profile_answer('Website', PERSON, autocomplete='url') == 'https://ada.dev'
+
+
+# ---- the label table: what each real form label gets from one profile
+#
+# Three reviews each found new labels that filled something false in the
+# candidate's name. Every one of them is here, beside the ordinary fields
+# those fixes must not break, so a change to the patterns is checked against
+# all of them at once. None means "leave the field to the candidate".
+
+TABLE_PROFILE = {
+    'full_name': 'Ada Lovelace', 'email': 'ada@example.com', 'phone': '+1 416 555 0100',
+    'location': 'Toronto, ON', 'street_address': '1 Main St', 'city': 'Toronto',
+    'region': 'Ontario', 'postal_code': 'M5V 0A1', 'country': 'Canada',
+    'work_authorization': 'Canadian citizen; authorized to work in Canada.',
+    'salary_expectation': '$150k', 'notice_period': 'Two weeks', 'availability_date': 'January 5',
+    'relocation_willingness': 'Yes, for Toronto.', 'security_clearance': 'Reliability',
+    'eeo_answers': 'Gender: Female; Veteran: No; Disability: No',
+    'links': [{'label': 'LinkedIn', 'url': 'https://linkedin.com/in/ada'},
+              {'label': 'GitHub', 'url': 'https://github.com/ada'},
+              {'label': 'Website', 'url': 'https://ada.dev'}],
+}
+AUTH = TABLE_PROFILE['work_authorization']
+
+LABEL_TABLE = [
+    # contact block
+    ('Full name', {}, 'Ada Lovelace'),
+    ('First name', {}, 'Ada'),
+    ('Last name', {}, 'Lovelace'),
+    ('Email address', {}, 'ada@example.com'),
+    ('Phone', {}, '+1 416 555 0100'),
+    ('Street address', {}, '1 Main St'),
+    ('City', {}, 'Toronto'),
+    ('What city do you live in?', {}, 'Toronto'),
+    ('State', {}, 'Ontario'),
+    ('State/Province', {}, 'Ontario'),
+    ('State of residence', {}, 'Ontario'),
+    ('Province', {'type': 'select', 'options': ['Select…', 'Ontario', 'Quebec']}, 'Ontario'),
+    ('Postal code', {}, 'M5V 0A1'),
+    ('Country', {}, 'Canada'),
+    ('Address', {'autocomplete': 'postal-code'}, 'M5V 0A1'),
+    ('LinkedIn profile', {}, 'https://linkedin.com/in/ada'),
+    ('LinkedIn profile', {'autocomplete': 'url'}, 'https://linkedin.com/in/ada'),
+    ('GitHub', {}, 'https://github.com/ada'),
+    ('Website', {'autocomplete': 'url'}, 'https://ada.dev'),
+    # screening answers the candidate wrote
+    ('Are you legally authorized to work in this country?', {}, AUTH),
+    ('Legally authorized to work in this country', {}, AUTH),
+    ('Are you legally authorized to work in Canada?',
+     {'type': 'boolean', 'options': ['Yes', 'No']}, None),
+    ('Salary', {}, '$150k'),
+    ('Compensation', {}, '$150k'),
+    ('What is your expected annual salary?', {}, '$150k'),
+    ('Please state your expected salary', {}, '$150k'),
+    ('Notice period', {}, 'Two weeks'),
+    ('What is your notice period at your current job?', {}, 'Two weeks'),
+    ('Earliest start date', {}, 'January 5'),
+    ('Are you willing to relocate to another city?', {}, 'Yes, for Toronto.'),
+    ('Security clearance', {}, 'Reliability'),
+    # mentions a profile word, asks something else
+    ('Are you willing to work at this location?', {}, None),
+    ('If hired, are you willing to work at this location?', {}, None),
+    ('Q3. Are you willing to work at this location?', {}, None),
+    ('How did you hear about us? (Company website)', {}, None),
+    ('Start date of your most recent role', {}, None),
+    ('Do you have a salary history you can share?', {}, None),
+    ('What is your current salary?', {}, None),
+    # sensitive: only the candidate's own words, about the same subject
+    ('Please state your gender', {}, None),
+    ('Country of citizenship', {}, None),
+    ('Citizenship', {'autocomplete': 'country'}, None),
+    ('Self-identify: disability status', {'type': 'select', 'options': ['Yes', 'No']}, 'No'),
+    ('Self-identify: veteran status', {'type': 'select', 'options': ['Yes', 'No']}, 'No'),
+    ('Self-identify: race', {'type': 'select', 'options': ['Yes', 'No']}, None),
+]
+
+
+@pytest.mark.parametrize('label,field,expected', LABEL_TABLE,
+                         ids=[f'{l} {f}' if f else l for l, f, _ in LABEL_TABLE])
+def test_label_table(label, field, expected):
+    got = answers.profile_answer(label, TABLE_PROFILE, autocomplete=field.get('autocomplete', ''),
+                                 kind=field.get('type', 'text'), options=field.get('options'))
+    assert got == expected
+
+
+BANK_TABLE = [
+    # (asked, saved question, saved answer, expected)
+    ('Do you have a disability?', 'Do you have a criminal record?', 'No', None),
+    ("Do you have a driver's license?", 'Do you have a disability?', 'No', None),
+    ('Have you ever had a criminal record?', 'Do you have a criminal record?', 'No', 'No'),
+    ('What is your disability status?', 'Disability status', 'No', 'No'),
+    ('Why do you want to work here?', 'Why do you want to work here?', 'Because.', 'Because.'),
+]
+
+
+@pytest.mark.parametrize('asked,saved_q,saved_a,expected', BANK_TABLE,
+                         ids=[row[0] for row in BANK_TABLE])
+def test_saved_answer_table(asked, saved_q, saved_a, expected):
+    assert answers.bank_answer(asked, [{'question': saved_q, 'answer': saved_a}]) == expected

@@ -24,7 +24,12 @@
   "options_page": "options.html",
   "web_accessible_resources": [
     {
-      "resources": ["lib/fields.js", "lib/filename.js"],
+      "resources": [
+        "lib/fields.js",
+        "lib/filename.js",
+        "lib/fill.js",
+        "lib/overlay.js"
+      ],
       "matches": ["http://*/*", "https://*/*"],
       "use_dynamic_url": true
     }

@@ -94,6 +94,8 @@ def update_profile():
     field_map = {
         'fullName': 'full_name', 'email': 'email', 'phone': 'phone',
         'location': 'location', 'headline': 'headline', 'summary': 'summary',
+        'streetAddress': 'street_address', 'city': 'city', 'region': 'region',
+        'postalCode': 'postal_code', 'country': 'country',
         'workAuthorization': 'work_authorization',
         'salaryExpectation': 'salary_expectation',
         'noticePeriod': 'notice_period',
@@ -1095,6 +1097,8 @@ def answer_kit(application_id):
                 'label': str(q['label'])[:500],
                 'type': kind if kind in answers_mod.QUESTION_TYPES else 'text',
                 'options': [str(o) for o in (q.get('options') or []) if o][:30],
+                # The field's own HTML hint (`postal-code`), read before the label.
+                'autocomplete': str(q.get('autocomplete') or '')[:64],
             })
     if not cleaned:
         return jsonify({'error': 'questions required'}), 400
@@ -1117,8 +1121,13 @@ def answer_kit(application_id):
         'title': row['title'], 'company': row['company'],
         'description': row['description'],
     }
+    # 'facts' answers from the profile and saved answers only, with no model
+    # call: the overlay's "Fill visible", which has to be instant and must
+    # only ever say things the candidate already said.
+    facts_only = body.get('mode') == 'facts'
     return jsonify({
-        'answers': answers_mod.answer_questions(cleaned, loaded, job, steer),
+        'answers': answers_mod.answer_questions(cleaned, loaded, job, steer,
+                                                facts_only=facts_only),
     })
 
 
@@ -1135,7 +1144,10 @@ def answer_kit(application_id):
 _MAX_ANSWER_QUESTION = 500
 _MAX_ANSWER_TEXT = 10_000
 _MAX_ANSWER_BATCH = 200
-_ANSWER_SOURCES = ('profile', 'bank', 'generated', 'unanswered', 'edited')
+# 'edited': filled by the extension, then changed by hand. 'typed': nothing
+# filled it; the candidate wrote it. Both are the candidate's own words, so
+# both are reused on later forms; an unedited 'generated' answer is not.
+_ANSWER_SOURCES = ('profile', 'bank', 'generated', 'unanswered', 'edited', 'typed')
 
 
 def _recorded_answers(db, application_id: str) -> list[dict]:

@@ -2208,6 +2208,12 @@ export interface JobProfileContact {
   email: string;
   phone: string;
   location: string;
+  /** The postal address in the parts forms ask for; `location` stays one line. */
+  streetAddress?: string;
+  city?: string;
+  region?: string;
+  postalCode?: string;
+  country?: string;
   links: ProfileLink[];
   headline: string;
   summary: string;

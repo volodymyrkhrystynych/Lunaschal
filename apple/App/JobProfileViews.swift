@@ -236,6 +236,11 @@ struct JobProfileView: View {
             field("Email", $draft.email).keyboardType(.emailAddress).textInputAutocapitalization(.never)
             field("Phone", $draft.phone).keyboardType(.phonePad)
             field("Location", $draft.location)
+            field("Street address", $draft.streetAddress)
+            field("City", $draft.city)
+            field("Province or state", $draft.region)
+            field("Postal code", $draft.postalCode)
+            field("Country", $draft.country)
             field("Headline", $draft.headline)
             TextField("Default summary", text: $draft.summary, axis: .vertical).lineLimit(2...6)
         }
