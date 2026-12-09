@@ -10,7 +10,7 @@ from backend.day_boundary import day_key_for
 from backend.db.connection import get_db
 from backend.food import location as meal_location
 from backend.journal import location as entry_location
-from backend.location import days, ingest, patterns, work_calendar
+from backend.location import days, drawing, ingest, patterns, work_calendar
 
 log = logging.getLogger(__name__)
 
@@ -75,3 +75,38 @@ def day_map(day: str):
     resp.headers['Cache-Control'] = ('private, max-age=31536000, immutable'
                                      if request.args.get('v') == ver else 'no-cache')
     return resp
+
+
+@bp.get('/days/<day>/geo')
+def day_geo(day: str):
+    """The day for the phone's native map (DayMapView.swift)."""
+    if not _DAY.match(day):
+        return jsonify({'error': 'day must be YYYY-MM-DD'}), 400
+    data = days.geo(day)
+    if data is None:
+        return jsonify({'error': 'no trail recorded that day'}), 404
+    return jsonify(data)
+
+
+@bp.put('/days/<day>/drawing')
+def save_drawing(day: str):
+    """Compare-and-set on `revision`: 409 with the current drawing when another
+    device saved first, so the phone can merge by stroke id and retry."""
+    if not _DAY.match(day):
+        return jsonify({'error': 'day must be YYYY-MM-DD'}), 400
+    if request.content_length and request.content_length > 8 * 1024 * 1024:
+        return jsonify({'error': 'drawing is too large'}), 413
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or type(body.get('revision')) is not int:
+        return jsonify({'error': 'a drawing revision is required'}), 400
+    try:
+        strokes = drawing.validate(body.get('strokes'))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    db = get_db()
+    revision = drawing.save(db, day, body['revision'], strokes)
+    if revision is None:
+        return jsonify({'error': 'the drawing changed on another device', 'current': drawing.read(db, day)}), 409
+    ver = days.version(day)
+    # The card's picture now has the drawing in it, under a new URL.
+    return jsonify({'revision': revision, 'imageUrl': days.image_url(day, ver) if ver else None})

@@ -2095,6 +2095,18 @@ def seed_location(db):
         ' speed_mps, kind, departed_ts, received_at, activity) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
         rows,
     )
+    # Yesterday's map has something drawn on it: a ring around downtown and a
+    # highlighted stretch of the walk (backend/location/drawing.py).
+    import json
+    ring = [[round(43.6532 + 0.0018 * math.sin(a / 12 * 2 * math.pi), 6),
+             round(-79.3832 + 0.0025 * math.cos(a / 12 * 2 * math.pi), 6), 0.6] for a in range(13)]
+    strokes = [
+        {'id': 'seed-stroke-ring', 'tool': 'pen', 'color': '#dc2626', 'width': 4, 'points': ring},
+        {'id': 'seed-stroke-walk', 'tool': 'highlight', 'color': '#facc15', 'width': 18,
+         'points': [[43.6640, -79.3925], [43.6600, -79.3880]]},
+    ]
+    db.execute('INSERT INTO location_drawings (day_key, strokes, revision, updated_at) VALUES (?,?,?,?)',
+               (today_key(1), json.dumps(strokes), 1, received))
 
 
 def seed_work_attendance(db):
