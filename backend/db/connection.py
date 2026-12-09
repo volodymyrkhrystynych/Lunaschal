@@ -324,6 +324,7 @@ def init_db() -> None:
     _migrate_flashcards_to_learning(db)
     _ensure_prevent_sleep(db)
     _ensure_briefing_settings(db)
+    _ensure_wall_settings(db)
     # After it: the old briefing_goals text becomes the overarching goal.
     _ensure_goal_horizons(db)
     _ensure_coach_columns(db)
@@ -1637,6 +1638,14 @@ def _ensure_prevent_sleep(db: sqlite3.Connection) -> None:
     if 'prevent_sleep' not in cols:
         db.execute('ALTER TABLE settings ADD COLUMN prevent_sleep INTEGER DEFAULT 0')
         db.commit()
+
+
+def _ensure_wall_settings(db: sqlite3.Connection) -> None:
+    cols = {r[1] for r in db.execute('PRAGMA table_info(settings)')}
+    if 'wall_mode' not in cols:
+        # The Surface wall dashboard: 'standard' shows the whole day, 'display'
+        # is weather only, for when company is over (backend/wall/).
+        db.execute("ALTER TABLE settings ADD COLUMN wall_mode TEXT DEFAULT 'standard'")
 
 
 def _ensure_briefing_settings(db: sqlite3.Connection) -> None:

@@ -150,7 +150,16 @@ Today a job is deferred only when inference is paused or preempted. Any other ex
 
 ## 5. Wall dashboard
 
-Mockup: [dashboard-mockup.html](dashboard-mockup.html), sample data only. Open it in a browser; `+`/`-` change the text size, `m` cycles the modes. It is running on the Surface as a Chromium kiosk.
+**Live page: `http://<luna>/wall`**, served by Flask from [`backend/wall/static/index.html`](../../backend/wall/static/index.html) and fed by one read, `GET /api/wall`, every 30 s. Launch the kiosk with `chromium --kiosk http://<luna>/wall`. `+`/`-` change the text size, `m` cycles morning/day/evening/night and `r` refetches. The radar's base map is `radar-base.jpg` in `WALL_ROOT` (default `./data/wall/`), copied there from the Surface; without it the radar draws on a plain background. If Luna stops answering, the page keeps the last data and says how old it is.
+
+**Two modes, switched from the iPhone** (Settings → Wall dashboard → "Company over: weather only"), stored in `settings.wall_mode`:
+
+- **Standard** is everything below: weather, 12-week trends, briefing, events, to-dos, habits, server status.
+- **Display** is a weather app for when company is over: clock, conditions, radar, hourly chance of precipitation and the next five days, plus the login display code. **The server leaves everything else out of `/api/wall`**, rather than the page hiding it, so nothing private is in the browser's memory or its cached copy. It stays on until switched off.
+
+`/api/wall` has no token of its own yet: it is behind the ordinary auth, so it works with network mode off, or on localhost once Luna runs on the Surface.
+
+Mockup: [dashboard-mockup.html](dashboard-mockup.html), sample data only, kept as the design reference.
 
 **You decided:** a Surface-only web app, separate from the regular one and exempt from iOS-first. Weather gets the most space, with some to-dos and past performance. Landscape (the Surface is taped to the wall), manually adjustable text size, default 18. Touch stays off because of phantom touch. A Weather Network-style radar map takes the most space; current temperature with feels-like, high, low and humidity (low/medium/high) sits beside the clock. Rain, snow and ice are shown in one radar map. Past performance is a row of 12-week trend lines; habits show their last two weeks. Night mode (clock only) runs from midnight to 06:00. The pointer hides when the mouse is still. Brightness follows the room's light and never goes above 50%, because the Surface runs warm.
 
@@ -158,7 +167,7 @@ Mockup: [dashboard-mockup.html](dashboard-mockup.html), sample data only. Open i
 
 - Phantom touch can be a sign of a swelling battery. Inspect it, and check that the mount does not trap heat.
 - Disable touch with a udev rule, since an X11 setting will not apply under `cage`.
-- New backend work: multi-day forecast and one combined read-only endpoint.
+- Built: the multi-day forecast and the combined read-only endpoint (`backend/wall/`). The weather is fetched for the saved Home every 15 minutes, including chance of precipitation, separately from the Lifestyle card's once-a-day sync.
 - Budget 0.5–1 GB RAM for the browser. Measure before adding Jellyfin.
 - Update Arch deliberately, after a backup.
 
