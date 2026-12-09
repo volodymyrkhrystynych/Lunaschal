@@ -1367,7 +1367,7 @@ describe("a day's location map in the feed", () => {
   it('shows the map with what is on it, and blows it up on click', async () => {
     vi.mocked(api.location.journal).mockResolvedValue([day]);
     renderJournal();
-    expect(await screen.findByText('2 places · 1 entry pinned')).toBeTruthy();
+    expect(await screen.findByText('2 places · 1 entry')).toBeTruthy();
     const map = screen.getByAltText(/Map of where you went/);
     expect(map.getAttribute('src')).toBe(day.imageUrl);
     fireEvent.click(map);
@@ -1381,12 +1381,12 @@ describe("a day's location map in the feed", () => {
   it('keeps the card out of a search', async () => {
     vi.mocked(api.location.journal).mockResolvedValue([day]);
     renderJournal();
-    await screen.findByText('2 places · 1 entry pinned');
+    await screen.findByText('2 places · 1 entry');
     fireEvent.change(screen.getByPlaceholderText(/Search/i), {
       target: { value: 'first' },
     });
     await waitFor(() =>
-      expect(screen.queryByText('2 places · 1 entry pinned')).toBeNull()
+      expect(screen.queryByText('2 places · 1 entry')).toBeNull()
     );
   });
 });

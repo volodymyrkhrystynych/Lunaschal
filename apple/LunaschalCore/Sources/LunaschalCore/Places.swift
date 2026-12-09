@@ -213,6 +213,19 @@ public struct Commute: Codable, Equatable, Sendable {
     public let modeSource: String // "motion" | "speed"
 }
 
+/// What a day map pins, by kind (backend/location/pins.py): every journal
+/// entry, meal, purchase and calendar event, placed where the phone was.
+public struct PinCounts: Codable, Equatable, Sendable {
+    public let journal: Int
+    public let food: Int
+    public let spending: Int
+    public let calendar: Int
+
+    public init(journal: Int = 0, food: Int = 0, spending: Int = 0, calendar: Int = 0) {
+        self.journal = journal; self.food = food; self.spending = spending; self.calendar = calendar
+    }
+}
+
 /// `/api/location/journal`: one card per day the phone recorded a trail.
 public struct LocationDay: Codable, Equatable, Identifiable, Sendable {
     public let date: String
@@ -220,15 +233,29 @@ public struct LocationDay: Codable, Equatable, Identifiable, Sendable {
     public let pointCount: Int
     public let placeCount: Int
     public let entryCount: Int
+    /// Absent from servers older than the four-kind pins; `entryCount` is then all there is.
+    public let pinCounts: PinCounts?
     public let imageUrl: String
     public let whereabouts: DayWhereabouts?
     public let commutes: [Commute]?
     public var id: String { date }
 
     public init(date: String, archivedAt: String, pointCount: Int, placeCount: Int, entryCount: Int,
-                imageUrl: String, whereabouts: DayWhereabouts? = nil, commutes: [Commute]? = nil) {
+                pinCounts: PinCounts? = nil, imageUrl: String, whereabouts: DayWhereabouts? = nil,
+                commutes: [Commute]? = nil) {
         self.date = date; self.archivedAt = archivedAt; self.pointCount = pointCount; self.placeCount = placeCount
-        self.entryCount = entryCount; self.imageUrl = imageUrl; self.whereabouts = whereabouts; self.commutes = commutes
+        self.entryCount = entryCount; self.pinCounts = pinCounts; self.imageUrl = imageUrl
+        self.whereabouts = whereabouts; self.commutes = commutes
+    }
+
+    /// The card's caption: "2 places · 3 entries · 1 meal · 1 purchase · 1 event".
+    public var summary: String {
+        func part(_ n: Int, _ one: String, _ many: String) -> String? { n > 0 ? "\(n) \(n == 1 ? one : many)" : nil }
+        let pins = pinCounts ?? PinCounts(journal: entryCount)
+        return [part(placeCount, "place", "places"), part(pins.journal, "entry", "entries"),
+                part(pins.food, "meal", "meals"), part(pins.spending, "purchase", "purchases"),
+                part(pins.calendar, "event", "events")]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 }
 

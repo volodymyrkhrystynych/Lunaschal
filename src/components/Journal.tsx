@@ -18,7 +18,7 @@ import {
 } from '@tanstack/react-query';
 import { api } from '../hooks/api';
 import { ulid } from '../lib/ulid';
-import { commuteLine, whereaboutsLine } from '../lib/whereabouts';
+import { commuteLine, daySummary, whereaboutsLine } from '../lib/whereabouts';
 import {
   enqueueJournalLink,
   useJournalCreate,
@@ -2025,16 +2025,7 @@ const JournalLocationItem = memo(function JournalLocationItem({
   const lightbox = useLightbox();
   const dayLabel = formatDay(day.date + 'T00:00:00');
   const spent = whereaboutsLine(day.whereabouts);
-  const summary = [
-    day.placeCount
-      ? `${day.placeCount} place${day.placeCount === 1 ? '' : 's'}`
-      : null,
-    day.entryCount
-      ? `${day.entryCount} ${day.entryCount === 1 ? 'entry' : 'entries'} pinned`
-      : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const summary = daySummary(day);
   return (
     <ItemCard
       title={
