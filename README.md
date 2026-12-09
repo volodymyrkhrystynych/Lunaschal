@@ -233,17 +233,18 @@ SQLite stored at `./data/lunaschal.db` (override with `DATABASE_URL`). Schema mi
 
 **Flask backend:**
 
-| Variable             | Default                 | Description                                   |
-| -------------------- | ----------------------- | --------------------------------------------- |
-| `DATABASE_URL`       | `./data/lunaschal.db`   | SQLite file path                              |
-| `JWT_SECRET`         | dev default             | Set in production to a random string          |
-| `NETWORK_MODE`       | —                       | Set to `1` to bind `0.0.0.0` and enforce auth |
-| `LUNASCHAL_PASSWORD` | —                       | Required when `NETWORK_MODE=1`                |
-| `STT_SERVICE_URL`    | `http://127.0.0.1:8765` | STT sidecar base URL                          |
-| `STT_AUTH_TOKEN`     | —                       | Bearer token forwarded to the STT sidecar     |
-| `FILES_ROOT`         | `~/notes`               | Root directory for the file editor            |
-| `OPENAI_API_KEY`     | —                       | Fallback if not set in Settings               |
-| `GOOGLE_API_KEY`     | —                       | Fallback if not set in Settings               |
+| Variable                 | Default                 | Description                                         |
+| ------------------------ | ----------------------- | --------------------------------------------------- |
+| `DATABASE_URL`           | `./data/lunaschal.db`   | SQLite file path                                    |
+| `JWT_SECRET`             | dev default             | Set in production to a random string                |
+| `NETWORK_MODE`           | —                       | Set to `1` to bind `0.0.0.0` and enforce auth       |
+| `LUNASCHAL_PASSWORD`     | —                       | Required when `NETWORK_MODE=1`                      |
+| `LUNASCHAL_LOCAL_BYPASS` | `1`                     | Set to `0` so requests from this machine log in too |
+| `STT_SERVICE_URL`        | `http://127.0.0.1:8765` | STT sidecar base URL                                |
+| `STT_AUTH_TOKEN`         | —                       | Bearer token forwarded to the STT sidecar           |
+| `FILES_ROOT`             | `~/notes`               | Root directory for the file editor                  |
+| `OPENAI_API_KEY`         | —                       | Fallback if not set in Settings                     |
+| `GOOGLE_API_KEY`         | —                       | Fallback if not set in Settings                     |
 
 **STT/TTS sidecar:**
 
