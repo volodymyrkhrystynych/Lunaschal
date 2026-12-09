@@ -37,6 +37,12 @@ MAX_LOOKUPS = 200
 MAX_WEB = 20
 MAX_RESULT_CHARS = 16_000
 MAX_ARG_CHARS = 500
+# The one tool here that writes somewhere other than the agent's clone. Capped
+# per task and counted from agent_task_issues, so a resumed session or a
+# restarted server cannot earn a fresh allowance.
+MAX_ISSUES = 3
+MAX_ISSUE_TITLE = 256
+MAX_ISSUE_BODY = 60_000  # GitHub's limit is 65,536; the footer needs room
 
 EventFn = Callable[[str, dict], None]
 
@@ -101,6 +107,25 @@ TOOLS: dict[str, dict] = {
         'parameters': {'type': 'object', 'properties': {'slug': {'type': 'string'}},
                        'required': ['slug']},
     },
+    'github_issue_create': {
+        'description': (
+            "File a GitHub issue on this repository, as Lunaschal's machine account. "
+            'Use it only when the user has asked for an issue, and only once the '
+            'research is done: an issue is public and cannot be taken back from here. '
+            'Write it to stand on its own for someone who never saw this conversation: '
+            'the problem, the evidence (files and line numbers, what you looked up), '
+            'and a proposed direction. Markdown is fine. Returns the issue URL; give '
+            'it to the user. Filing the same title twice returns the first issue.'
+        ),
+        'parameters': {
+            'type': 'object',
+            'properties': {
+                'title': {'type': 'string', 'description': 'A short, specific issue title.'},
+                'body': {'type': 'string', 'description': 'The issue body, in Markdown.'},
+            },
+            'required': ['title', 'body'],
+        },
+    },
     'code_map': {
         'description': (
             "Look a concept up in this repository's code graph and get back the "
@@ -131,7 +156,8 @@ def _code_agent_settings() -> dict:
     from backend.ai.provider import get_settings
     s = get_settings() or {}
     return {'web': bool(s.get('code_agent_web', 1)),
-            'tavily_key': (s.get('code_agent_tavily_key') or '').strip()}
+            'tavily_key': (s.get('code_agent_tavily_key') or '').strip(),
+            'github_token': (s.get('github_agent_token') or '').strip()}
 
 
 class Lookups:
@@ -140,11 +166,12 @@ class Lookups:
     search unlock the web for the next."""
 
     def __init__(self, repo_id: str | None, on_event: EventFn | None = None,
-                 settings: dict | None = None):
+                 settings: dict | None = None, task_id: str | None = None):
         from backend.delegate.research_tools import ResearchTools
         from backend.research.agent import make_checkpoint
 
         self.repo_id = repo_id
+        self.task_id = task_id
         self.on_event = on_event or (lambda kind, payload: None)
         self.settings = settings if settings is not None else _code_agent_settings()
         # Set when the task's proxy stops, so a web run still going when the
@@ -176,12 +203,24 @@ class Lookups:
             from backend.research import wiki
             if wiki.list_articles(1, repo_id=self.repo_id, kind=wiki.WORK_KINDS):
                 names += ['repo_wiki_search', 'repo_wiki_read']
+        if self._github() is not None:
+            names.append('github_issue_create')
         root = self._repo_root()
         if root is not None:
             from backend.repos import graph
             if graph.has_graph(root) and graph.graphify_bin():
                 names.append('code_map')
         return names
+
+    def _github(self) -> tuple[str, str] | None:
+        """(owner, repo) when this task could file an issue: it has a task row
+        to count against, a machine-account token, and a GitHub remote."""
+        if not (self.task_id and self.repo_id and self.settings.get('github_token')):
+            return None
+        from backend.codeagent import mirror
+        from backend.repos import registry
+        repo = registry.get_repo(self.repo_id)
+        return mirror.github_repo(repo.get('remoteUrl') or '') if repo else None
 
     def offered(self) -> list[dict]:
         return [{'name': n, **TOOLS[n]} for n in self.names]
@@ -215,6 +254,8 @@ class Lookups:
         }
         if event.get('blocked'):
             payload['blocked'] = True
+        if event.get('issue'):
+            payload['issue'] = event['issue']
         if event.get('sources'):
             payload['sources'] = [
                 {'title': s.get('title'), 'url': s.get('url')}
@@ -239,6 +280,8 @@ class Lookups:
             return text, {**event, 'arg': _clip(args.get('path'), 200)}
         if name == 'web_research':
             return self._web(args)
+        if name == 'github_issue_create':
+            return self._issue(args)
         if name in _WIKI_NAMES:
             from backend.research.wiki import WikiTools
             key = 'query' if name == 'repo_wiki_search' else 'slug'
@@ -275,3 +318,43 @@ class Lookups:
                     + ', then call web_research again if it did not answer. For a question that '
                     'is inherently about now, call web_research with current: true.')
         return text or 'The web research came back empty.', {**event, 'arg': question[:200]}
+
+    def _issue(self, args: dict) -> tuple[str, dict]:
+        from backend.codeagent import github, tasks
+        title = ' '.join(str(args.get('title') or '').split())[:MAX_ISSUE_TITLE]
+        body = str(args.get('body') or '').strip()[:MAX_ISSUE_BODY]
+        if not title:
+            return 'github_issue_create needs a title.', {'ok': False}
+        if not body:
+            return 'github_issue_create needs a body.', {'ok': False, 'arg': title}
+        target = self._github()
+        if target is None:
+            return 'Filing issues is not available for this repository.', {'ok': False, 'arg': title}
+        # Under the lock from check to insert: two concurrent calls must not both
+        # pass the cap, or both file the same title.
+        with self._lock:
+            filed = tasks.issues_for(self.task_id)
+            for issue in filed:
+                if issue['title'].casefold() == title.casefold():
+                    return (f"Already filed as #{issue['number']}: {issue['url']}",
+                            {'ok': True, 'arg': title, 'issue': issue})
+            if len(filed) >= MAX_ISSUES:
+                return (f'This task has already filed {MAX_ISSUES} issues, the most it may. '
+                        'Tell the user what else you would file instead.',
+                        {'ok': False, 'arg': title})
+            number, url = github.open_issue(
+                self.settings['github_token'], *target, title=title,
+                body=body + github.issue_footer(self.task_id))
+            issue = tasks.record_issue(self.task_id, number, url, title)
+        _announce(self.task_id, issue)
+        return f'Filed issue #{number}: {url}', {'ok': True, 'arg': title, 'issue': issue}
+
+
+def _announce(task_id: str, issue: dict) -> None:
+    """A push, since the user may be away when the agent files — never a
+    reason for the filing to look failed."""
+    try:
+        from backend.push import notify
+        notify.issue_filed(task_id, issue)
+    except Exception:
+        logger.exception('code task %s: could not announce issue #%s', task_id, issue['number'])

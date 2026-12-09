@@ -29,7 +29,9 @@ struct CodeFixture {
 
     var tasks: [CodeTask] = [
         task(answered, "Where do Code-tab notifications come from?", status: "answered", phase: "ask",
-             summary: "From `backend/push/notify.py`: `task_changed` listens to `tasks.set_status`."),
+             summary: "From `backend/push/notify.py`: `task_changed` listens to `tasks.set_status`.",
+             issues: [CodeIssue(number: 31, url: "https://github.com/example/demo-app/issues/31",
+                                title: "Push a notification when the code agent files an issue")]),
         task(planned, "Parse \"1h30m\" durations", status: "awaiting_plan", phase: "plan",
              plan: """
              ## Plan
@@ -104,13 +106,14 @@ struct CodeFixture {
     private static func task(_ id: String, _ title: String, status: String, phase: String,
                              plan: String? = nil, summary: String? = nil, diff: [CodeFileStat]? = nil,
                              head: String? = nil, testExit: Int? = nil, testOutput: String? = nil,
-                             prURL: String? = nil, pending: CodeApproval? = nil) -> CodeTask {
+                             prURL: String? = nil, pending: CodeApproval? = nil,
+                             issues: [CodeIssue]? = nil) -> CodeTask {
         CodeTask(id: id, repoId: "01K9CODEFIXTUREREPO0000001", title: title, prompt: title, harness: "pi",
                  status: status, phase: phase, plan: plan, summary: summary, diffStat: diff,
                  baseSha: "4f1c2a9e0b7d3c6f5a8e1d2b9c0a7f6e5d4c3b2a", headSha: head,
                  testExit: testExit, testOutput: testOutput, prUrl: prURL, error: nil,
                  createdAt: "2026-11-02T10:00:00+00:00", updatedAt: "2026-11-02T10:30:00+00:00",
-                 pending: pending, running: false)
+                 pending: pending, running: false, issues: issues)
     }
 
     private func event(_ seq: Int, _ kind: String, _ payload: [String: JSONValue]) -> CodeTaskEvent {
@@ -139,7 +142,8 @@ struct CodeFixture {
                                status: status, phase: phase, plan: t.plan, summary: t.summary, diffStat: t.diffStat,
                                baseSha: t.baseSha, headSha: t.headSha, testExit: t.testExit, testOutput: t.testOutput,
                                prUrl: action == "push" ? "https://github.com/example/demo-app/pull/13" : t.prUrl,
-                               error: nil, createdAt: t.createdAt, updatedAt: t.updatedAt, pending: nil, running: false)
+                               error: nil, createdAt: t.createdAt, updatedAt: t.updatedAt, pending: nil, running: false,
+                               issues: t.issues)
         tasks[index] = updated
         return updated
     }

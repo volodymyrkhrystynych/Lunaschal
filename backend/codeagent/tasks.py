@@ -284,6 +284,28 @@ def answer_approval(approval_id: str, status: str, response: str = '') -> None:
         raise BadTransition('That request has already been answered')
 
 
+# ----------------------------------------------------------------- issues
+
+def record_issue(task_id: str, number: int, url: str, title: str) -> dict:
+    issue_id = str(ULID())
+    db = get_db()
+    db.execute(
+        'INSERT INTO agent_task_issues (id, task_id, number, url, title, created_at) '
+        'VALUES (?,?,?,?,?,?)', (issue_id, task_id, int(number), url, title, _now()),
+    )
+    db.commit()
+    return {'number': int(number), 'url': url, 'title': title}
+
+
+def issues_for(task_id: str) -> list[dict]:
+    """The issues a task filed, oldest first — what the clients link to."""
+    rows = get_db().execute(
+        'SELECT number, url, title FROM agent_task_issues WHERE task_id=? '
+        'ORDER BY created_at, id', (task_id,),
+    ).fetchall()
+    return [{'number': r['number'], 'url': r['url'], 'title': r['title']} for r in rows]
+
+
 def waiting_count() -> int:
     return get_db().execute(
         "SELECT COUNT(*) FROM agent_approvals WHERE status='pending'").fetchone()[0]

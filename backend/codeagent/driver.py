@@ -473,7 +473,7 @@ class Driver:
         cannot be built costs the agent its lookups, never the task."""
         try:
             from backend.codeagent.lookups import Lookups
-            return Lookups(task.get('repoId'), on_event)
+            return Lookups(task.get('repoId'), on_event, task_id=task['id'])
         except Exception:
             logger.exception('code task %s: lookups unavailable', task['id'])
             return None

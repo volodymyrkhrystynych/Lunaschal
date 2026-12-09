@@ -410,6 +410,18 @@ function CodeTaskDetail({ id, onBack }: { id: string; onBack: () => void }) {
               Pull request
             </a>
           )}
+          {(task.issues ?? []).map(issue => (
+            <a
+              key={issue.number}
+              className="text-sm text-[var(--color-primary)] hover:underline"
+              href={issue.url}
+              target="_blank"
+              rel="noreferrer"
+              title={issue.title}
+            >
+              Issue #{issue.number}
+            </a>
+          ))}
         </div>
         {diffOpen && (
           <div className="max-h-80 overflow-y-auto">

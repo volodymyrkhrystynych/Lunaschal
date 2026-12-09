@@ -21,7 +21,10 @@ ACP, with its model calls routed through the app's model service. Design record 
   agent owns `$HOME`, so it can rewrite the pi extension or curl the socket directly. So only offered
   names are served, arguments and results are clipped, and each task has a budget. The web goes
   through the shared `ResearchTools` gate (library first) and through Tavily on the code agent's own
-  key (`web.search_override`), at P2. Nothing in the container gains network.
+  key (`web.search_override`), at P2. Nothing in the container gains network. The one lookup that
+  writes, `github_issue_create`, files as the machine account from the host, capped per task by
+  counting `agent_task_issues` rows (never an in-memory counter a new session would reset), and a
+  title already filed by the task returns that issue rather than a second one.
 - **Agent configs track the server**: pi's and omp's `contextWindow` (and Qwen Code's
   `contextWindowSize`) equal `[qwen36]`'s `ctx-size`, and all three compact at `llm.COMPACT_AT` of it,
   which must leave `proxy.MIN_MAX_TOKENS` free. `test_codeagent_container.py` holds all of it.
