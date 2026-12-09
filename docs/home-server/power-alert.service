@@ -1,0 +1,11 @@
+[Unit]
+Description=Push to the phone when this machine's charger stops delivering
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/bin/power-alert
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
