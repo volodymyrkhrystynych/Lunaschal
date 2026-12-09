@@ -89,7 +89,7 @@ Chat, transcription, captions, polish, tags, embeddings, AI grading and the over
 - **Transcription** runs inside Flask. Move it to a service on the desktop under the same queue rules. **Built on `feat/surface-server`:** `backend/stt_host.py` on the desktop, `backend/stt_remote.py` on the server.
 - **Desktop-only features** need a small helper there: gaming lock, VRAM view, llama logs, meeting recording, and probably the Code agent. Otherwise the gaming lock would watch the Surface. For the first move they are switched off instead (`LUNASCHAL_DESKTOP_FEATURES=0`, `backend/host.py`).
 - **Storage:** database on the Surface's internal disk, never a network share. **Decided:** the Expansion drive moves to the Surface, mounted at the same path (exFAT, kept as is), and the Surface also serves it as a NAS. Backups, archive collections and torrents go with it. See [surface-setup.md](surface-setup.md#3a-the-external-drive-and-the-surface-as-a-nas).
-- **Backups** move too. Secrets (`.env`, APNs key) must be copied over safely.
+- **Backups** move too. Secrets (`.env`, APNs key) must be copied over safely. The wider plan, with encrypted cloud copies and every device holding a copy, is [storage-redundancy.md](storage-redundancy.md).
 
 ### Hardware notes
 
