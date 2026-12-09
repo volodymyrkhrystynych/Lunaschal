@@ -542,8 +542,8 @@ push` are in `tools/push-fixtures/`.
   "Discuss rewrite" (in the edit menu and on the keyboard bar): it opens a
   discussion about that passage in a sheet, with the passage kept in view, and
   the rewrite arrives as a card that replaces exactly those words. Chapters,
-  notes and discussions have Rename and Delete in their swipe menus (a book's
-  Rename opens its details); renaming a chapter or note works offline, while
+  notes and discussions have Rename and Delete in their swipe menus (a book has
+  Settings and Delete); renaming a chapter or note works offline, while
   discussions need the server. The book's Canon section links imported Fandom
   wikis to it, searches them and reads a page with its attribution, and can
   start an import from a wiki's address — online only, since a dump is far too

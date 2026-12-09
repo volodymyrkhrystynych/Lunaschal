@@ -1795,7 +1795,7 @@ final class OfflineCaptureTests: XCTestCase {
     }
 
     // A book with the systems off shows no roll sections until they are
-    // switched on in its details.
+    // switched on in its settings.
     func testWritingRollSectionsFollowTheBooksSettings() {
         let app = XCUIApplication()
         app.launchArguments.append("-writingFixture")
