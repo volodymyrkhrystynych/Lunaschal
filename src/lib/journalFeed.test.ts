@@ -151,6 +151,7 @@ function purchase(id: string, createdAt: string): SpendingEntry {
 
 function idOf(i: FeedItem): string {
   if (i.kind === 'location') return `map-${i.location.date}`;
+  if (i.kind === 'timelapse') return `video-${i.timelapse.month}`;
   if (i.kind === 'spending') return i.spending.id;
   if (i.kind === 'entry') return i.entry.id;
   if (i.kind === 'study') return i.study.id;
@@ -461,5 +462,35 @@ describe('buildFeed', () => {
     expect(feed[1]).toEqual({ kind: 'spending', spending: spent[0] });
     // Only entries carry an index for keyboard selection.
     expect(feed.filter(i => i.kind === 'entry')).toHaveLength(2);
+  });
+
+  it("files a month's timelapse at its last day's close, under that day's map", () => {
+    const month = {
+      month: '2026-06',
+      archivedAt: '2026-07-01T03:59:59',
+      videoUrl: '/api/location/timelapses/2026-06.mp4?v=abc',
+      posterUrl: '/api/location/timelapses/2026-06.jpg?v=abc',
+    };
+    const map = locationDay('2026-06-30', '2026-07-01T03:59:59');
+    const feed = buildFeed(
+      [entry('e1', '2026-07-01T09:00:00'), entry('e2', '2026-06-30T20:00:00')],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [map],
+      [],
+      [month]
+    );
+    expect(feed.map(i => i.kind)).toEqual([
+      'entry',
+      'location',
+      'timelapse',
+      'entry',
+    ]);
+    expect(feed[2]).toEqual({ kind: 'timelapse', timelapse: month });
   });
 });

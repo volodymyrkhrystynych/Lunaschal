@@ -2038,6 +2038,15 @@ export interface JournalLocationDay {
   commutes?: Commute[];
 }
 
+/** A month of movement as a video (backend/location/timelapse.py), filed at
+ *  the last second of the month's last day. Both URLs carry a version. */
+export interface JournalTimelapse {
+  month: string;
+  archivedAt: string;
+  videoUrl: string;
+  posterUrl: string;
+}
+
 export interface PinCounts {
   journal: number;
   food: number;
@@ -5823,6 +5832,7 @@ export const api = {
 
   location: {
     journal: () => get<JournalLocationDay[]>('/api/location/journal'),
+    timelapses: () => get<JournalTimelapse[]>('/api/location/timelapses'),
     patterns: (days = 56) =>
       get<LocationPatterns>(`/api/location/patterns?days=${days}`),
   },

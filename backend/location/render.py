@@ -116,6 +116,41 @@ def _font(size: int):
         return ImageFont.load_default()
 
 
+def frame(coords: list[tuple[float, float]], size=SIZE, pad=PAD) -> tuple[int, float, float]:
+    """(zoom, left, top): the zoom that fits `coords` and the world pixel of
+    the picture's top-left corner, centred on their bounding box."""
+    z = fit_zoom(coords, size, pad)
+    xs, ys = zip(*(world_px(lat, lon, z) for lat, lon in coords))
+    return z, (min(xs) + max(xs)) / 2 - size[0] / 2, (min(ys) + max(ys)) / 2 - size[1] / 2
+
+
+def tile_base(z: int, left: float, top: float, size, fetch_tile: TileFetcher) -> Image.Image:
+    """The washed-out map under everything, as an RGB image of `size`."""
+    base = Image.new('RGB', size, BACKGROUND)
+    tiles = 2 ** z
+    wash = Image.new('RGB', (TILE, TILE), WHITE)
+    for ty in range(math.floor(top / TILE), math.floor((top + size[1]) / TILE) + 1):
+        if not 0 <= ty < tiles:
+            continue
+        for tx in range(math.floor(left / TILE), math.floor((left + size[0]) / TILE) + 1):
+            tile = fetch_tile(z, tx % tiles, ty)
+            if tile is not None:
+                tile = Image.blend(tile.convert('RGB').resize((TILE, TILE)), wash, TILE_WASH)
+                base.paste(tile, (round(tx * TILE - left), round(ty * TILE - top)))
+    return base
+
+
+def attribution(image: Image.Image) -> None:
+    """The tile licence's credit, bottom right. Draws on an RGBA image."""
+    label = ImageDraw.Draw(image)
+    font = _font(14)
+    box = label.textbbox((0, 0), ATTRIBUTION, font=font)
+    tw, th = box[2] - box[0], box[3] - box[1]
+    x, y = image.size[0] - tw - 10, image.size[1] - th - 10
+    label.rectangle([x - 5, y - 4, x + tw + 5, y + th + 6], fill=(255, 255, 255, 210))
+    label.text((x, y - box[1]), ATTRIBUTION, fill=(60, 60, 60), font=font)
+
+
 def render(fixes: list[Fix], segments: list[Segment], places: list[Fix],
            pins: list[Pin], fetch_tile: TileFetcher, size=SIZE,
            place_roles: list[str | None] | None = None,
@@ -128,22 +163,8 @@ def render(fixes: list[Fix], segments: list[Segment], places: list[Fix],
               + [(pt[0], pt[1]) for s in strokes for pt in s['points']])
     if not coords:
         raise ValueError('nothing to draw')
-    z = fit_zoom(coords, size)
-    xs, ys = zip(*(world_px(lat, lon, z) for lat, lon in coords))
-    left = (min(xs) + max(xs)) / 2 - size[0] / 2
-    top = (min(ys) + max(ys)) / 2 - size[1] / 2
-
-    base = Image.new('RGB', size, BACKGROUND)
-    tiles = 2 ** z
-    wash = Image.new('RGB', (TILE, TILE), WHITE)
-    for ty in range(math.floor(top / TILE), math.floor((top + size[1]) / TILE) + 1):
-        if not 0 <= ty < tiles:
-            continue
-        for tx in range(math.floor(left / TILE), math.floor((left + size[0]) / TILE) + 1):
-            tile = fetch_tile(z, tx % tiles, ty)
-            if tile is not None:
-                tile = Image.blend(tile.convert('RGB').resize((TILE, TILE)), wash, TILE_WASH)
-                base.paste(tile, (round(tx * TILE - left), round(ty * TILE - top)))
+    z, left, top = frame(coords, size)
+    base = tile_base(z, left, top, size, fetch_tile)
 
     overlay = Image.new('RGBA', (size[0] * SS, size[1] * SS), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
@@ -179,13 +200,7 @@ def render(fixes: list[Fix], segments: list[Segment], places: list[Fix],
 
     base = base.convert('RGBA')
     base.alpha_composite(overlay.resize(size, Image.LANCZOS))
-    label = ImageDraw.Draw(base)
-    font = _font(14)
-    box = label.textbbox((0, 0), ATTRIBUTION, font=font)
-    tw, th = box[2] - box[0], box[3] - box[1]
-    x, y = size[0] - tw - 10, size[1] - th - 10
-    label.rectangle([x - 5, y - 4, x + tw + 5, y + th + 6], fill=(255, 255, 255, 210))
-    label.text((x, y - box[1]), ATTRIBUTION, fill=(60, 60, 60), font=font)
+    attribution(base)
 
     out = io.BytesIO()
     base.convert('RGB').save(out, 'PNG', optimize=True)

@@ -206,6 +206,10 @@ def create_app():
         # stack isn't running, which is a normal state.
         from backend.torrent.scheduler import start_torrent_scheduler
         start_torrent_scheduler()
+        # Last month's movement as a video, 09:00–10:00 (after the torrent
+        # purge). Pillow + ffmpeg, no model (backend/location/timelapse.py).
+        from backend.location.timelapse_scheduler import start_timelapse_scheduler
+        start_timelapse_scheduler()
         # Weather onto new journal and food entries: a network call per entry,
         # no model, woken by each save (backend/weather/entry.py).
         from backend.weather.entry import start_entry_weather_scheduler

@@ -13,10 +13,13 @@ extension CaptureModel {
     private var locationDaysURL: URL { store.root.appendingPathComponent("location-days.cache") }
     private var patternsURL: URL { store.root.appendingPathComponent("location-patterns.cache") }
     private var dayMapsRoot: URL { store.root.appendingPathComponent("day-maps", isDirectory: true) }
+    private var timelapsesURL: URL { store.root.appendingPathComponent("timelapses.cache") }
+    private var postersRoot: URL { store.root.appendingPathComponent("timelapse-posters", isDirectory: true) }
 
     func loadPlaceCaches() {
         places = placesCache.load()
         locationDays = (try? JSONDecoder().decode([LocationDay].self, from: Data(contentsOf: locationDaysURL))) ?? []
+        timelapses = (try? JSONDecoder().decode([MonthTimelapse].self, from: Data(contentsOf: timelapsesURL))) ?? []
         locationPatterns = try? JSONDecoder().decode(LocationPatterns.self, from: Data(contentsOf: patternsURL))
         // The geofences follow what was last known, so a launch with no
         // server still watches the right places.
@@ -40,9 +43,29 @@ extension CaptureModel {
     }
 
     func refreshLocationDays(using api: JournalAPI) async {
-        guard let days = try? await api.locationDays() else { return }
-        locationDays = days
-        try? JSONEncoder().encode(days).write(to: locationDaysURL, options: .atomic)
+        if let days = try? await api.locationDays() {
+            locationDays = days
+            try? JSONEncoder().encode(days).write(to: locationDaysURL, options: .atomic)
+        }
+        if let months = try? await api.timelapses() {
+            timelapses = months
+            try? JSONEncoder().encode(months).write(to: timelapsesURL, options: .atomic)
+        }
+    }
+
+    /// A timelapse's poster, from disk when this version was fetched before.
+    func timelapsePoster(_ timelapse: MonthTimelapse) async -> Data? {
+        let file = postersRoot.appendingPathComponent(timelapse.posterCacheName)
+        if let data = try? Data(contentsOf: file) { return data }
+        guard let api = chatAPI(), let data = try? await api.timelapsePoster(timelapse) else { return nil }
+        let manager = FileManager.default
+        try? manager.createDirectory(at: postersRoot, withIntermediateDirectories: true)
+        for old in (try? manager.contentsOfDirectory(atPath: postersRoot.path)) ?? []
+        where old.hasPrefix(timelapse.month + "-") {
+            try? manager.removeItem(at: postersRoot.appendingPathComponent(old))
+        }
+        try? data.write(to: file, options: .atomic)
+        return data
     }
 
     func refreshPatterns() async {

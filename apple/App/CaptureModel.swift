@@ -80,6 +80,8 @@ final class CaptureModel: ObservableObject {
     /// on disk so they show offline.
     @Published var places = PlacesSnapshot()
     @Published var locationDays: [LocationDay] = []
+    /// Each finished month's movement as a video (backend/location/timelapse.py).
+    @Published var timelapses: [MonthTimelapse] = []
     @Published var locationPatterns: LocationPatterns?
     let location = LocationProvider()
     /// The Workout page: queued sets, and the server's recent exercises and workouts.
@@ -1022,6 +1024,18 @@ final class CaptureModel: ObservableObject {
                                                    .domain: server.host ?? "", .path: "/"]) else { return nil }
         return player(url, mime: item.playerMIME,
                       options: [AVURLAssetHTTPCookiesKey: [cookie]])
+    }
+
+    /// A month's timelapse, streamed from the server with the session cookie,
+    /// as an archived YouTube video is.
+    func timelapsePlayer(_ timelapse: MonthTimelapse) -> AVPlayer? {
+        guard signedIn, let server, let token, let api = chatAPI(),
+              let url = try? api.timelapseVideoURL(timelapse),
+              let cookie = HTTPCookie(properties: [.name: "lunaschal_token", .value: token,
+                                                   .domain: server.host ?? "", .path: "/"]) else { return nil }
+        let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: [cookie],
+                                                   AVURLAssetOverrideMIMETypeKey: "video/mp4"])
+        return AVPlayer(playerItem: AVPlayerItem(asset: asset))
     }
 
     /// Asks the server to try a shared page (or video) again, then syncs so

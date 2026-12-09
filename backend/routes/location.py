@@ -2,15 +2,16 @@
 Journal's list of mapped days, and each day's picture."""
 import logging
 import re
+import threading
 from datetime import date, timedelta
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, jsonify, request, send_file
 
 from backend.day_boundary import day_key_for
 from backend.db.connection import get_db
 from backend.food import location as meal_location
 from backend.journal import location as entry_location
-from backend.location import days, drawing, ingest, patterns, work_calendar
+from backend.location import days, drawing, ingest, patterns, timelapse, work_calendar
 
 log = logging.getLogger(__name__)
 
@@ -110,3 +111,57 @@ def save_drawing(day: str):
     ver = days.version(day)
     # The card's picture now has the drawing in it, under a new URL.
     return jsonify({'revision': revision, 'imageUrl': days.image_url(day, ver) if ver else None})
+
+
+@bp.get('/timelapses')
+def timelapses():
+    """Every month with a rendered video, as the Journal feed's cards."""
+    return jsonify(timelapse.journal_months())
+
+
+def _timelapse_file(month: str, suffix: str, mimetype: str):
+    path = timelapse.current_file(month)
+    if path is None:
+        return jsonify({'error': 'no video for that month'}), 404
+    path = timelapse.poster_path(path) if suffix == 'jpg' else path
+    if not path.is_file():
+        return jsonify({'error': 'no video for that month'}), 404
+    # Ranged and conditional: AVPlayer and <video> both seek by Range.
+    resp = send_file(path, mimetype=mimetype, conditional=True)
+    ver = path.stem[len(month) + 1:]
+    resp.headers['Cache-Control'] = ('private, max-age=31536000, immutable'
+                                     if request.args.get('v') == ver else 'no-cache')
+    return resp
+
+
+@bp.get('/timelapses/<month>.mp4')
+def timelapse_video(month: str):
+    return _timelapse_file(month, 'mp4', 'video/mp4')
+
+
+@bp.get('/timelapses/<month>.jpg')
+def timelapse_poster(month: str):
+    return _timelapse_file(month, 'jpg', 'image/jpeg')
+
+
+@bp.post('/timelapses/<month>')
+def render_timelapse(month: str):
+    """Render a month now, in the background: for months before the
+    scheduler's three, or to redo one without waiting for the morning."""
+    try:
+        timelapse.month_days(month)
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    if timelapse.version(month) is None:
+        return jsonify({'error': 'no trail recorded that month'}), 404
+    if timelapse.is_current(month):
+        return jsonify({'status': 'current'})
+
+    def work():
+        try:
+            timelapse.render_month(month)
+        except Exception:
+            log.exception('timelapse %s failed', month)
+
+    threading.Thread(target=work, daemon=True, name=f'timelapse-{month}').start()
+    return jsonify({'status': 'rendering'}), 202

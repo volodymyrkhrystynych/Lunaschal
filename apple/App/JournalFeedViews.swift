@@ -46,7 +46,11 @@ struct JournalFeedView: View {
         let days = searching ? [] : model.locationDays.map {
             FeedItem.day($0, JournalTimestamp.parse($0.archivedAt) ?? .distantPast)
         }
-        return (records + meals + purchases + days + localCaptures.map { FeedItem.capture($0) })
+        // A month's timelapse closes its month, just under that last day's map.
+        let months = searching ? [] : model.timelapses.map {
+            FeedItem.month($0, (JournalTimestamp.parse($0.archivedAt) ?? .distantPast).addingTimeInterval(-0.5))
+        }
+        return (records + meals + purchases + days + months + localCaptures.map { FeedItem.capture($0) })
             .sorted { $0.time > $1.time }
     }
 
@@ -115,6 +119,7 @@ struct JournalFeedView: View {
         case .meal(let record, _): FoodEntryCard(model: model, record: record)
         case .purchase(let record, _): SpendingEntryCard(model: model, record: record)
         case .day(let day, _): LocationDayCard(model: model, day: day)
+        case .month(let timelapse, _): TimelapseCard(model: model, timelapse: timelapse)
         case .capture(let capture):
             NavigationLink { CaptureDetail(model: model, id: capture.id) } label: {
                 LocalCaptureCard(model: model, capture: capture)
@@ -127,6 +132,7 @@ struct JournalFeedView: View {
         case meal(SyncChange, Date)
         case purchase(SyncChange, Date)
         case day(LocationDay, Date)
+        case month(MonthTimelapse, Date)
         case capture(Capture)
         var id: String {
             switch self {
@@ -134,6 +140,7 @@ struct JournalFeedView: View {
             case .meal(let record, _): return "meal:" + record.id
             case .purchase(let record, _): return "purchase:" + record.id
             case .day(let day, _): return "day:" + day.date
+            case .month(let timelapse, _): return "timelapse:" + timelapse.month
             // The entry's own id: the same card before and after it syncs.
             case .capture(let capture):
                 let id = capture.snapshot?.id ?? capture.id
@@ -146,7 +153,8 @@ struct JournalFeedView: View {
         }
         var time: Date {
             switch self {
-            case .entry(_, let time), .meal(_, let time), .purchase(_, let time), .day(_, let time): return time
+            case .entry(_, let time), .meal(_, let time), .purchase(_, let time), .day(_, let time),
+                 .month(_, let time): return time
             case .capture(let capture): return capture.createdAt
             }
         }
@@ -719,6 +727,62 @@ private struct LocationDayCard: View {
     private var dayTitle: String {
         guard let date = DayKey.date(day.date) else { return day.date }
         return date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
+    }
+}
+
+// MARK: A month in motion
+
+/// A finished month's movement as a video, streamed from the server.
+private struct TimelapseCard: View {
+    @ObservedObject var model: CaptureModel
+    let timelapse: MonthTimelapse
+    @State private var poster: UIImage?
+    @State private var player: AVPlayer?
+    @State private var failed = false
+
+    var body: some View {
+        FeedCard {
+            Label("Where you went — \(timelapse.title())", systemImage: "film")
+                .font(.subheadline.weight(.semibold))
+            Button(action: open) {
+                ZStack {
+                    if let poster {
+                        Image(uiImage: poster).resizable().scaledToFit()
+                    } else {
+                        Color.secondary.opacity(0.15).aspectRatio(16 / 9, contentMode: .fit)
+                    }
+                    Image(systemName: "play.fill").font(.title2).foregroundStyle(.white)
+                        .padding(14).background(.black.opacity(0.6), in: Circle())
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Play timelapse of \(timelapse.title())")
+            .accessibilityIdentifier("journal-timelapse")
+            if failed {
+                Text("This video needs the server.").font(.caption).foregroundStyle(.orange)
+            }
+        }
+        .task(id: timelapse.posterUrl) {
+            if let data = await model.timelapsePoster(timelapse) { poster = UIImage(data: data) }
+        }
+        .fullScreenCover(isPresented: Binding(get: { player != nil }, set: { if !$0 { player?.pause(); player = nil } })) {
+            if let player {
+                VideoPlayer(player: player)
+                    .ignoresSafeArea()
+                    .overlay(alignment: .topLeading) {
+                        Button("Done") { self.player?.pause(); self.player = nil }
+                            .buttonStyle(.borderedProminent).padding()
+                    }
+                    .onAppear { player.play() }
+            }
+        }
+    }
+
+    private func open() {
+        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        player = model.timelapsePlayer(timelapse)
+        failed = player == nil
     }
 }
 
