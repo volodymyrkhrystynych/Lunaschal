@@ -51,6 +51,35 @@ def open_pull_request(token: str, owner: str, repo: str, *, head: str, base: str
     raise GitHubError(f'GitHub refused the pull request ({resp.status_code}): {message[:300]}')
 
 
+def open_issue(token: str, owner: str, repo: str, *, title: str, body: str) -> tuple[int, str]:
+    """File an issue and return (number, html_url). Unlike a PR there is no
+    "already exists" to fall back to: GitHub accepts the same title twice, so
+    the caller (lookups.Lookups) is what refuses a repeat."""
+    try:
+        resp = requests.post(f'{API}/repos/{owner}/{repo}/issues', headers=headers(token),
+                             timeout=TIMEOUT, json={'title': title, 'body': body})
+    except requests.RequestException as e:
+        raise GitHubError(f'GitHub is unreachable: {e}') from e
+    if resp.status_code == 201:
+        data = resp.json()
+        return int(data['number']), data['html_url']
+    try:
+        message = resp.json().get('message') or resp.text
+    except ValueError:
+        message = resp.text
+    hint = (" — the machine account's token cannot open issues here: it needs `public_repo` "
+            '(`repo` for a private repository), and issues must be enabled on the repository'
+            if resp.status_code in (401, 403, 404) else '')
+    raise GitHubError(f'GitHub refused the issue ({resp.status_code}): {message[:300]}{hint}')
+
+
+def issue_footer(task_id: str) -> str:
+    """Appended to every issue the agent files, so one is always recognisable
+    as the agent's rather than the owner's."""
+    return (f"\n\n---\n🤖 Filed by Lunaschal's local code agent from task `{task_id}`, "
+            'after a research conversation in the Code tab.')
+
+
 def pr_body(task: dict, thread: dict | None = None) -> str:
     """`thread` is tasks.question_thread: a task that began as a question keeps
     the question as its prompt, so the change asked for is stated separately."""

@@ -2860,7 +2860,19 @@ def seed_code_agent(db):
            ('tool_call', {'id': 't1', 'title': 'rg "def task_changed" backend', 'kind': 'search',
                           'status': 'completed'}),
            ('message', {'text': answer}),
+           ('user', {'text': 'File an issue to add a push when the agent files one.',
+                     'action': 'message'}),
+           ('proxy', {'action': 'lookup', 'tool': 'github_issue_create',
+                      'arg': 'Push a notification when the code agent files an issue',
+                      'ok': True, 'seconds': 1.2,
+                      'issue': {'number': 31, 'title': 'Push a notification when the code '
+                                'agent files an issue',
+                                'url': 'https://github.com/example/demo-app/issues/31'}}),
            ('status', {'status': 'answered'}))
+    db.execute('INSERT INTO agent_task_issues (id, task_id, number, url, title, created_at) '
+               'VALUES (?,?,?,?,?,?)',
+               (new_id(), answered, 31, 'https://github.com/example/demo-app/issues/31',
+                'Push a notification when the code agent files an issue', ts(0, 1)))
 
     task('pushed', 'Add a docstring to the backup status classifier',
          'Document the four backup states.', days=5, phase='build', base_sha='6' * 40,

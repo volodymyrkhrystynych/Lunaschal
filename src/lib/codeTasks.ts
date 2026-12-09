@@ -247,6 +247,13 @@ function lookupLabel(p: Record<string, unknown>): string {
       return ok ? `Read wiki note ${rawArg ?? ''}` : 'No such wiki note';
     case 'code_map':
       return `Code map: ${arg}`;
+    case 'github_issue_create': {
+      const issue = p.issue as Record<string, unknown> | undefined;
+      const number = num(issue?.number);
+      return ok && number !== undefined
+        ? `Filed issue #${Math.trunc(number)}: ${arg}`
+        : `Couldn't file the issue ${arg}`.trimEnd();
+    }
     default:
       return 'Looked something up';
   }

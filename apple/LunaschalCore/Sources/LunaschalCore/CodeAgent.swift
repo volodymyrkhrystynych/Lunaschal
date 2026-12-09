@@ -33,6 +33,17 @@ public struct CodeApproval: Codable, Equatable, Sendable {
     }
 }
 
+/// An issue the agent filed on GitHub through the host (backend/codeagent/lookups.py).
+public struct CodeIssue: Codable, Equatable, Hashable, Sendable {
+    public let number: Int
+    public let url: String
+    public let title: String
+
+    public init(number: Int, url: String, title: String) {
+        self.number = number; self.url = url; self.title = title
+    }
+}
+
 public struct CodeTask: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let repoId: String
@@ -55,18 +66,23 @@ public struct CodeTask: Codable, Equatable, Identifiable, Sendable {
     public let updatedAt: String?
     public let pending: CodeApproval?
     public let running: Bool?
+    /// GitHub issues the agent filed from this task, oldest first. Optional so a
+    /// server that predates it still decodes; read `filedIssues`.
+    public let issues: [CodeIssue]?
 
     public init(id: String, repoId: String, title: String, prompt: String, harness: String, status: String,
                 phase: String, plan: String? = nil, summary: String? = nil, diffStat: [CodeFileStat]? = nil,
                 baseSha: String? = nil, headSha: String? = nil, testExit: Int? = nil, testOutput: String? = nil, prUrl: String? = nil,
                 error: String? = nil, createdAt: String? = nil, updatedAt: String? = nil,
-                pending: CodeApproval? = nil, running: Bool? = nil) {
+                pending: CodeApproval? = nil, running: Bool? = nil, issues: [CodeIssue]? = nil) {
         self.id = id; self.repoId = repoId; self.title = title; self.prompt = prompt; self.harness = harness
         self.status = status; self.phase = phase; self.plan = plan; self.summary = summary
         self.diffStat = diffStat; self.baseSha = baseSha; self.headSha = headSha; self.testExit = testExit; self.testOutput = testOutput
         self.prUrl = prUrl; self.error = error; self.createdAt = createdAt; self.updatedAt = updatedAt
-        self.pending = pending; self.running = running
+        self.pending = pending; self.running = running; self.issues = issues
     }
+
+    public var filedIssues: [CodeIssue] { issues ?? [] }
 
     /// The agent (or the queue) is working; nothing for the user to do yet.
     public var isActive: Bool { CodeTaskStatus.active.contains(status) }
@@ -325,6 +341,11 @@ public struct CodeTaskEvent: Codable, Equatable, Identifiable, Sendable {
         case "repo_wiki_search": return "Wiki: \(found("note")) for \(arg)"
         case "repo_wiki_read": return ok ? "Read wiki note \(string("arg") ?? "")" : "No such wiki note"
         case "code_map": return "Code map: \(arg)"
+        case "github_issue_create":
+            if ok, case .object(let issue)? = payload["issue"], case .number(let n)? = issue["number"] {
+                return "Filed issue #\(Int(n)): \(arg)"
+            }
+            return arg.isEmpty ? "Couldn't file the issue" : "Couldn't file the issue \(arg)"
         default: return "Looked something up"
         }
     }

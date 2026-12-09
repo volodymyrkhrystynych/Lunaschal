@@ -205,6 +205,17 @@ describe('codeTasks', () => {
     expect(look({ tool: 'code_map', arg: 'slot', ok: true })).toBe(
       'Code map: \u2018slot\u2019'
     );
+    expect(
+      look({
+        tool: 'github_issue_create',
+        arg: 'Feed is slow',
+        ok: true,
+        issue: { number: 41, url: 'u', title: 'Feed is slow' },
+      })
+    ).toBe('Filed issue #41: \u2018Feed is slow\u2019');
+    expect(
+      look({ tool: 'github_issue_create', arg: 'Feed is slow', ok: false })
+    ).toBe("Couldn't file the issue \u2018Feed is slow\u2019");
   });
 
   it('labels events the way the phone does', () => {

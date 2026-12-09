@@ -252,6 +252,11 @@ struct CodeTaskDetailView: View {
                     if let url = task.prUrl.flatMap(URL.init(string:)) {
                         Link(destination: url) { Label("Open pull request", systemImage: "safari") }
                     }
+                    ForEach(task.filedIssues, id: \.number) { issue in
+                        if let url = URL(string: issue.url) {
+                            Link(destination: url) { Label("Open issue #\(issue.number)", systemImage: "safari") }
+                        }
+                    }
                 } label: { Image(systemName: "ellipsis.circle") }
                 .accessibilityIdentifier("code-task-menu")
             }
@@ -263,7 +268,7 @@ struct CodeTaskDetailView: View {
     @ViewBuilder private func actionBar(_ task: CodeTask) -> some View {
         let files = task.diffStat ?? []
         let hasActions = task.awaitsPlanApproval || task.canPlanFromAnswer || task.testVerdict != nil || !files.isEmpty || task.canPush
-            || task.canContinue || task.canFinish || task.prUrl != nil || code.notice != nil || dictation.error != nil
+            || task.canContinue || task.canFinish || task.prUrl != nil || !task.filedIssues.isEmpty || code.notice != nil || dictation.error != nil
         if hasActions {
             VStack(alignment: .leading, spacing: 6) {
                 if let notice = code.notice ?? dictation.error {
@@ -337,6 +342,15 @@ struct CodeTaskDetailView: View {
                         if let url = task.prUrl.flatMap(URL.init(string:)) {
                             Link(destination: url) { Label("Pull request", systemImage: "arrow.triangle.pull") }
                                 .buttonStyle(.bordered)
+                        }
+                        ForEach(task.filedIssues, id: \.number) { issue in
+                            if let url = URL(string: issue.url) {
+                                Link(destination: url) {
+                                    Label("Issue #\(issue.number)", systemImage: "exclamationmark.circle")
+                                }
+                                .buttonStyle(.bordered)
+                                .accessibilityIdentifier("code-issue-\(issue.number)")
+                            }
                         }
                     }
                     .controlSize(.small)

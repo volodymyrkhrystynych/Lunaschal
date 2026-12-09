@@ -377,7 +377,10 @@ what each device can currently do and which work remains device-only.
   then push the `agent/<id>` branch and open a PR. An interrupted or failed
   task can be continued or finished: Finish has the server commit and test
   what a build got done (ready to push), and closes anything else with its
-  transcript kept. The Chat tab's badge counts
+  transcript kept. A question can end in a GitHub issue: ask the agent to
+  file one and it does, from the server (at most three per task); each issue
+  it filed is a link beside the PR, a line in the transcript and a push.
+  The Chat tab's badge counts
   plans and questions waiting. A tapped notification opens the task. The app
   is signed for push; delivery needs the server's APNs key (docs/code-agent.md).
   Passed in simulator with the `-codeFixture` demo data; notifications and a

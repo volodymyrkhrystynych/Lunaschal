@@ -1822,6 +1822,23 @@ final class OfflineCaptureTests: XCTestCase {
 
     // A question rather than a change: asked from the composer, and an
     // answered one turned into a plan without starting over.
+    func testCodeAnswerLinksTheIssueTheAgentFiled() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-codeFixture")
+        app.launch()
+        selectTab(app, "Chat")
+        let code = app.segmentedControls.buttons.element(boundBy: 1)
+        XCTAssertTrue(code.waitForExistence(timeout: 5))
+        code.tap()
+
+        let answered = app.staticTexts["Where do Code-tab notifications come from?"]
+        for _ in 0..<4 where !answered.waitForExistence(timeout: 2) { app.swipeDown() }
+        answered.tap()
+        let issue = app.descendants(matching: .any)["code-issue-31"]
+        XCTAssertTrue(issue.waitForExistence(timeout: 5))
+        XCTAssertEqual(issue.label, "Issue #31")
+    }
+
     func testCodeQuestionIsAskedAndBecomesAPlan() {
         let app = XCUIApplication()
         app.launchArguments.append("-codeFixture")

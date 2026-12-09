@@ -3302,6 +3302,22 @@ CREATE TABLE IF NOT EXISTS agent_approvals (
 CREATE INDEX IF NOT EXISTS idx_agent_approvals_pending
     ON agent_approvals(status, created_at);
 
+-- GitHub issues the agent filed through its `github_issue_create` lookup
+-- (backend/codeagent/lookups.py). A row, not only an event, because the
+-- per-task cap is counted from here: a resumed session or a restarted server
+-- must not get a fresh allowance. `number` and `url` are GitHub's.
+CREATE TABLE IF NOT EXISTS agent_task_issues (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES agent_tasks(id) ON DELETE CASCADE,
+    number INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_task_issues_task
+    ON agent_task_issues(task_id, created_at);
+
 -- Devices that get APNs pushes (backend/push/). One row per device token, which
 -- belongs to one APNs environment: sandbox for Xcode builds, production for
 -- TestFlight. Apple calling a token dead disables the row; the phone registering
