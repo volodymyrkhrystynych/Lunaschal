@@ -86,6 +86,29 @@ def _square(draw: ImageDraw.ImageDraw, p, r, fill, ring=3) -> None:
     draw.rounded_rectangle([p[0] - r, p[1] - r, p[0] + r, p[1] + r], radius=c, fill=fill)
 
 
+def _strokes(overlay: Image.Image, strokes: list[dict], px) -> None:
+    """The user's drawing. Each highlight goes on a layer of its own, so where
+    one crosses itself it is still one even wash rather than darker knots."""
+    for stroke in strokes:
+        colour = tuple(int(stroke['color'][i:i + 2], 16) for i in (1, 3, 5))
+        highlight = stroke['tool'] == 'highlight'
+        # Widths are screen points on the phone; the picture is about three
+        # phone-widths across, so a point is drawn as roughly 1.5px.
+        width = max(1, round(stroke['width'] * 1.5 * SS))
+        layer = Image.new('RGBA', overlay.size, (0, 0, 0, 0)) if highlight else overlay
+        draw = ImageDraw.Draw(layer)
+        fill = (*colour, 255)
+        pts = [px(p[0], p[1]) for p in stroke['points']]
+        if len(pts) > 1:
+            draw.line(pts, fill=fill, width=width, joint='curve')
+        r = width / 2
+        for p in (pts[0], pts[-1]):
+            draw.ellipse([p[0] - r, p[1] - r, p[0] + r, p[1] + r], fill=fill)
+        if highlight:
+            layer.putalpha(layer.getchannel('A').point(lambda a: a * 90 // 255))
+            overlay.alpha_composite(layer)
+
+
 def _font(size: int):
     try:
         return ImageFont.load_default(size=size)
@@ -95,10 +118,14 @@ def _font(size: int):
 
 def render(fixes: list[Fix], segments: list[Segment], places: list[Fix],
            pins: list[Pin], fetch_tile: TileFetcher, size=SIZE,
-           place_roles: list[str | None] | None = None) -> bytes:
+           place_roles: list[str | None] | None = None,
+           strokes: list[dict] | None = None) -> bytes:
     """`place_roles`, parallel to `places`, colours a visit by the role of the
-    place it was at; None (or no list) keeps the route colour."""
-    coords = [(f.lat, f.lon) for f in fixes] + [p.coord for p in pins]
+    place it was at; None (or no list) keeps the route colour. `strokes` is
+    what the user drew (drawing.py), painted over everything else."""
+    strokes = strokes or []
+    coords = ([(f.lat, f.lon) for f in fixes] + [p.coord for p in pins]
+              + [(pt[0], pt[1]) for s in strokes for pt in s['points']])
     if not coords:
         raise ValueError('nothing to draw')
     z = fit_zoom(coords, size)
@@ -148,6 +175,7 @@ def render(fixes: list[Fix], segments: list[Segment], places: list[Fix],
     for pin in pins:
         shape = _square if pin.kind == 'calendar' else _dot
         shape(draw, px(pin.lat, pin.lon), 9 if pin.kind != 'calendar' else 8, PIN_COLOURS.get(pin.kind, ENTRY))
+    _strokes(overlay, strokes, px)
 
     base = base.convert('RGBA')
     base.alpha_composite(overlay.resize(size, Image.LANCZOS))

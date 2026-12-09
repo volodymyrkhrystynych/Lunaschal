@@ -69,6 +69,44 @@ extension CaptureModel {
         return data
     }
 
+    // MARK: The native day map and its drawing
+
+    private var dayGeoRoot: URL { store.root.appendingPathComponent("day-geo", isDirectory: true) }
+    var mapDrawingDrafts: MapDrawingDrafts {
+        MapDrawingDrafts(root: store.root.appendingPathComponent("day-drawings", isDirectory: true))
+    }
+
+    /// The day as data for DayMapView, fetched fresh when the server can be
+    /// reached and otherwise the copy from the last time it was opened.
+    func dayGeo(_ date: String) async -> DayGeo? {
+        let file = dayGeoRoot.appendingPathComponent("\(date).json")
+        if let api = chatAPI(), let fresh = try? await api.dayGeo(date) {
+            try? FileManager.default.createDirectory(at: dayGeoRoot, withIntermediateDirectories: true)
+            try? JSONEncoder().encode(fresh).write(to: file, options: .atomic)
+            return fresh
+        }
+        return try? JSONDecoder().decode(DayGeo.self, from: Data(contentsOf: file))
+    }
+
+    /// Send a sitting's edits. The edit is on disk first, so a failure keeps
+    /// it for the next time this day's map is opened; nil means it is saved.
+    func saveDrawing(_ session: MapDrawingSession, date: String) async -> (MapDrawingSession, String?) {
+        try? mapDrawingDrafts.store(session, day: date)
+        guard session.hasChanges else { return (session, nil) }
+        guard let api = chatAPI() else { return (session, "Saved on this phone. It will be sent when the server is reachable.") }
+        var working = session
+        do {
+            try await MapDrawingSync.save(&working, day: date, api: api)
+            try? mapDrawingDrafts.store(working, day: date)
+            // The feed card's picture now has the drawing in it, under a new URL.
+            await refreshLocationDays(using: api)
+            return (working, nil)
+        } catch {
+            try? mapDrawingDrafts.store(working, day: date)
+            return (working, "Saved on this phone. It will be sent when the server is reachable.")
+        }
+    }
+
     // MARK: Edits
 
     /// Runs one edit against the server and refetches. Returns the server's
