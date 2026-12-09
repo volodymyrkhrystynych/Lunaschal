@@ -9,6 +9,7 @@ from PIL import Image
 
 from backend.db.connection import get_db
 from backend.location import days, ingest, render, trail
+from backend.location.pins import Pin
 from backend.location.trail import Fix
 
 DAY = '2026-07-08'
@@ -188,7 +189,9 @@ def test_renders_over_tiles_and_without_them():
         return Image.new('RGB', (256, 256), (255, 0, 0))
 
     for fetch in (red_tile, lambda z, x, y: None):
-        png = render.render(fixes, trail.segments(fixes), trail.places(fixes, 9000), [(43.655, -79.375)], fetch)
+        png = render.render(fixes, trail.segments(fixes), trail.places(fixes, 9000),
+                            [Pin('journal', 'E', 0, 43.655, -79.375, ''), Pin('calendar', 'C', 0, 43.651, -79.37, '')],
+                            fetch)
         image = Image.open(io.BytesIO(png))
         assert image.size == render.SIZE
     assert asked, 'the renderer never asked for a tile'
@@ -222,6 +225,7 @@ def test_journal_lists_days_with_a_trail_and_their_entries():
     assert [c['date'] for c in cards] == [DAY]
     card = cards[0]
     assert (card['pointCount'], card['placeCount'], card['entryCount']) == (3, 1, 1)
+    assert card['pinCounts'] == {'journal': 1, 'food': 0, 'spending': 0, 'calendar': 0}
     # The day's last second, so the card reads as the day's summary.
     assert datetime.fromisoformat(card['archivedAt']).timestamp() == at('2026-07-09', '04:00') - 1
     assert card['imageUrl'].startswith(f'/api/location/days/{DAY}/map.png?v=')

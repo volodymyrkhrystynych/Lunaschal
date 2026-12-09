@@ -2,8 +2,8 @@
 picture for one of them, drawn on first view and cached until its inputs move.
 
 The picture is derived, never stored as a record. Its file name carries a
-*version*, a hash of everything drawn into it (the day's fixes, the journal
-entries pinned on it, the renderer itself), so a point uploaded late or an
+*version*, a hash of everything drawn into it (the day's fixes, where each
+entry, meal, purchase and event pinned on it landed, the renderer itself), so a point uploaded late or an
 entry written after the last view changes the URL rather than serving a stale
 image under the old one. That is what makes "redrawn if late data arrives"
 free: there is no job to schedule and nothing to invalidate.
@@ -17,14 +17,14 @@ from datetime import datetime, timezone
 from backend.day_boundary import day_bounds, day_key_for
 from backend.db.connection import get_db
 from backend.journal_moment import journal_moment
-from backend.location import commute, render, tiles, trail, whereabouts
+from backend.location import commute, pins, render, tiles, trail, whereabouts
 from backend.location.storage import location_root, map_path
 from backend.place_roles import list_periods, roles_for_day
 
 log = logging.getLogger(__name__)
 
 # Bump when the drawing changes, so every cached map is redrawn on next view.
-RENDER_VERSION = 3
+RENDER_VERSION = 4
 
 
 _FIX_COLUMNS = 'id, fix_ts, latitude, longitude, kind, accuracy_m, departed_ts, place_id, activity'
@@ -48,26 +48,24 @@ def fixes(day: str) -> list[trail.Fix]:
     return trail.prefer_routes([to_fix(r) for r in rows])
 
 
-def _located_entries(start: int | None = None, end: int | None = None):
-    sql = ('SELECT id, created_at, updated_at, latitude, longitude FROM journal_entries'
-           ' WHERE latitude IS NOT NULL AND longitude IS NOT NULL')
-    args: tuple = ()
-    if start is not None:
-        sql += ' AND created_at >= ? AND created_at < ?'
-        args = (start, end)
-    return get_db().execute(sql + ' ORDER BY created_at', args).fetchall()
+def day_pins(day: str, now: float | None = None) -> list[pins.Pin]:
+    """Everything recorded that day, placed where the phone was (pins.py)."""
+    return pins.day_pins(day, time.time() if now is None else now)
 
 
-def pins(day: str) -> list[tuple[float, float]]:
-    """Where each journal entry written that day was written."""
-    return [(r['latitude'], r['longitude']) for r in _located_entries(*day_bounds(day))]
+def _pins_by_day(rows, now: float) -> dict[str, list[pins.Pin]]:
+    """One pin pass over the span of `rows` (_DAY_STATS rows), grouped by day."""
+    days = [r['day_key'] for r in rows]
+    if not days:
+        return {}
+    return pins.by_day(pins.pins_between(day_bounds(min(days))[0], day_bounds(max(days))[1], now))
 
 
-def _version(point_stats: tuple, entries: list, roles: list) -> str:
+def _version(point_stats: tuple, day_pins: list, roles: list) -> str:
     # The role places are drawn into the picture (home and work visits are
     # coloured), so a new Home, or a corrected Work radius, is a new picture.
     h = hashlib.sha1(repr((RENDER_VERSION, tuple(point_stats),
-                           [(e['id'], e['updated_at'], e['latitude'], e['longitude']) for e in entries],
+                           pins.version_key(day_pins),
                            sorted(roles, key=lambda r: r.place_id))).encode())
     return h.hexdigest()[:16]
 
@@ -84,11 +82,12 @@ def _stats_key(row) -> tuple:
 
 def version(day: str) -> str | None:
     """The current picture's version, or None when the day has no trail."""
+    now = time.time()
     row = get_db().execute(_DAY_STATS + ' WHERE day_key=? GROUP BY day_key',
-                           (time.time(), trail.MIN_DWELL_S, day)).fetchone()
+                           (now, trail.MIN_DWELL_S, day)).fetchone()
     if row is None:
         return None
-    return _version(_stats_key(row), _located_entries(*day_bounds(day)), roles_for_day(list_periods(get_db()), day))
+    return _version(_stats_key(row), day_pins(day, now), roles_for_day(list_periods(get_db()), day))
 
 
 def image_url(day: str, ver: str) -> str:
@@ -108,16 +107,15 @@ def journal_days() -> list[dict]:
     now = time.time()
     rows = db.execute(_DAY_STATS + ' GROUP BY day_key ORDER BY day_key DESC',
                       (now, trail.MIN_DWELL_S)).fetchall()
-    by_day: dict[str, list] = {}
-    for e in _located_entries():
-        by_day.setdefault(day_key_for(e['created_at']), []).append(e)
+    by_day = _pins_by_day(rows, now)
     periods = list_periods(db)
     out = []
     for row in rows:
         day = row['day_key']
-        entries = by_day.get(day, [])
+        day_pins_ = by_day.get(day, [])
         roles = roles_for_day(periods, day)
-        ver = _version(_stats_key(row), entries, roles)
+        ver = _version(_stats_key(row), day_pins_, roles)
+        pin_counts = pins.counts(day_pins_)
         summary = day_summary(day, ver, roles, now)
         at = journal_moment(None, day_bounds(day)[0], unworked_at_day_end=True)
         out.append({
@@ -125,7 +123,9 @@ def journal_days() -> list[dict]:
             'archivedAt': datetime.fromtimestamp(at, tz=timezone.utc).isoformat(),
             'pointCount': row['n'],
             'placeCount': row['places'] or 0,
-            'entryCount': len(entries),
+            # Journal entries only: what older phone builds read.
+            'entryCount': pin_counts['journal'],
+            'pinCounts': pin_counts,
             'imageUrl': image_url(day, ver),
             'whereabouts': summary['whereabouts'],
             'commutes': summary['commutes'],
@@ -168,11 +168,12 @@ def summaries_since(start_day: str) -> list[tuple[str, dict]]:
     rows = db.execute(_DAY_STATS + ' WHERE day_key >= ? GROUP BY day_key ORDER BY day_key',
                       (now, trail.MIN_DWELL_S, start_day)).fetchall()
     periods = list_periods(db)
+    by_day = _pins_by_day(rows, now)
     out = []
     for row in rows:
         day = row['day_key']
         roles = roles_for_day(periods, day)
-        ver = _version(_stats_key(row), _located_entries(*day_bounds(day)), roles)
+        ver = _version(_stats_key(row), by_day.get(day, []), roles)
         out.append((day, day_summary(day, ver, roles, now)))
     return out
 
@@ -193,7 +194,7 @@ def map_png(day: str) -> tuple[bytes, str] | None:
     roles = roles_for_day(list_periods(get_db()), day)
     places = trail.places(cleaned, now)
     png = render.render(cleaned, trail.segments(cleaned), places,
-                        pins(day), tiles.fetch_tile,
+                        day_pins(day, now), tiles.fetch_tile,
                         place_roles=[(m.role if (m := whereabouts.match(p, roles)) else None) for p in places])
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

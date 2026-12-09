@@ -1,4 +1,28 @@
-import type { Commute, Whereabouts } from '../hooks/api';
+import type { Commute, JournalLocationDay, Whereabouts } from '../hooks/api';
+
+/** The map card's caption: "2 places · 3 entries · 1 meal · 2 purchases ·
+ *  1 event". An older server sends `entryCount` alone. */
+export function daySummary(
+  day: Pick<JournalLocationDay, 'placeCount' | 'entryCount' | 'pinCounts'>
+): string {
+  const pins = day.pinCounts ?? {
+    journal: day.entryCount,
+    food: 0,
+    spending: 0,
+    calendar: 0,
+  };
+  const part = (n: number, one: string, many: string) =>
+    n > 0 ? `${n} ${n === 1 ? one : many}` : null;
+  return [
+    part(day.placeCount, 'place', 'places'),
+    part(pins.journal, 'entry', 'entries'),
+    part(pins.food, 'meal', 'meals'),
+    part(pins.spending, 'purchase', 'purchases'),
+    part(pins.calendar, 'event', 'events'),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
 
 /** "7h 20m", "45m", "3h". Under a minute rounds to nothing worth saying. */
 export function formatStay(seconds: number): string {
