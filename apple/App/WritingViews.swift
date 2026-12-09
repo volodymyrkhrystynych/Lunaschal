@@ -39,8 +39,8 @@ private struct WritingProjectsView: View {
                 .accessibilityIdentifier("writing-project")
                 .swipeActions {
                     Button("Delete", role: .destructive) { deleting = project }
-                    Button("Rename") { editing = project }.tint(.blue)
-                        .accessibilityIdentifier("writing-rename")
+                    Button("Settings") { editing = project }.tint(.blue)
+                        .accessibilityIdentifier("writing-book-settings")
                 }
             }
             if writing.projects.isEmpty && writing.problem == nil {
@@ -112,7 +112,7 @@ private struct BookDetailsSheet: View {
                 WritingRollSettingsSection(gachaEnabled: $gachaEnabled, filters: $filters,
                                            grimoireEnabled: $grimoireEnabled, rate: $rate, bonus: $bonus)
             }
-            .navigationTitle("Book details")
+            .navigationTitle("Book settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

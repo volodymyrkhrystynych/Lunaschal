@@ -1795,7 +1795,7 @@ final class OfflineCaptureTests: XCTestCase {
     }
 
     // A book with the systems off shows no roll sections until they are
-    // switched on in its details.
+    // switched on in its settings.
     func testWritingRollSectionsFollowTheBooksSettings() {
         let app = XCUIApplication()
         app.launchArguments.append("-writingFixture")
@@ -1810,7 +1810,7 @@ final class OfflineCaptureTests: XCTestCase {
 
         XCTAssertTrue(keeper.waitForExistence(timeout: 5))
         keeper.swipeLeft()
-        app.buttons["Rename"].firstMatch.tap()
+        app.buttons["writing-book-settings"].firstMatch.tap()
         let toggle = app.switches["writing-gacha-toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
