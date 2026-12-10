@@ -3158,6 +3158,14 @@ def seed_coach(db):
                (ts(0), 'A good day: reading and water both done, and the weigh-in was fairly skipped '
                 'while travelling. Try stretching right after brushing your teeth tonight.', today_key(1)))
     review.draft(today_key())
+    # The away profile (backend/away/): switched on, in auto, with the roomier
+    # preset named. The state row stays at 'home' — an 'away' row would claim
+    # windows were closed on a demo machine that never closed any, and the
+    # loop is off here anyway.
+    db.execute("UPDATE settings SET away_profile_enabled=1, away_profile_mode='auto', away_after_minutes=20,"
+               " away_model='qwen4-away', away_close_apps=1 WHERE id=1")
+    db.execute("INSERT OR REPLACE INTO away_profile_state (id, applied, pending_since, applied_at, home_model,"
+               " snapshot, last_error, updated_at) VALUES (1,'home',NULL,?,NULL,NULL,NULL,?)", (ts(1), ts(0)))
     # The gaming lock, switched on with weekday workdays, and yesterday lifted
     # through the end-of-work review: a to-do finished to unlock, a stop time,
     # and one hour bought on top of the free two, nearly all of it played.

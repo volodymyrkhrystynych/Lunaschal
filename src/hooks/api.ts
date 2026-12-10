@@ -3664,6 +3664,34 @@ export interface CoachSettings {
   behaviors: { weight: boolean; calories: boolean; habits: boolean };
 }
 
+/** `GET /api/away` (backend/routes/away.py). */
+export interface AwaySettings {
+  enabled: boolean;
+  mode: 'auto' | 'home' | 'away';
+  afterMinutes: number;
+  awayModel: string;
+  closeApps: boolean;
+}
+
+export interface AwayStatus {
+  settings: AwaySettings;
+  state: {
+    applied: 'home' | 'away';
+    /** Unix seconds. */
+    appliedAt: number | null;
+    pendingSince: number | null;
+    homeModel: string | null;
+    closedApps: string[];
+    lastError: string | null;
+  };
+  presence: {
+    state: 'home' | 'away' | 'unknown';
+    reason: string;
+    at: number | null;
+  };
+  desktopFeatures: boolean;
+}
+
 /** One open to-do a gaming card offers; finishing it buys the next step. */
 export interface GamingChoice {
   kind: 'todo' | 'chat_todo' | 'habit';
@@ -3740,6 +3768,11 @@ export const api = {
     pushStatus: () => get<PushStatus>('/api/push/status'),
     pushTest: () =>
       post<{ pushed: number; errors: string[] }>('/api/push/test', {}),
+  },
+  away: {
+    get: () => get<AwayStatus>('/api/away'),
+    update: (changes: Partial<AwaySettings>) =>
+      patch<AwayStatus>('/api/away/settings', changes),
   },
   gaming: {
     status: () => get<GamingStatus>('/api/gaming'),

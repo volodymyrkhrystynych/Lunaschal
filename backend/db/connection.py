@@ -328,6 +328,7 @@ def init_db() -> None:
     _ensure_goal_horizons(db)
     _ensure_coach_columns(db)
     _ensure_gaming_lock_settings(db)
+    _ensure_away_profile_settings(db)
     _ensure_gaming_session(db)
     _ensure_todo_estimates(db)
     _ensure_push_device_columns(db)
@@ -2462,6 +2463,23 @@ def _ensure_gaming_lock_settings(db: sqlite3.Connection) -> None:
         ('gaming_lock_enabled', 'INTEGER NOT NULL DEFAULT 0'),
         ('gaming_lock_days', 'TEXT'),
         ('gaming_lock_patterns', 'TEXT'),
+    ):
+        if name not in cols:
+            db.execute(f'ALTER TABLE settings ADD COLUMN {name} {definition}')
+    db.commit()
+
+
+def _ensure_away_profile_settings(db: sqlite3.Connection) -> None:
+    """The away profile's switch and knobs (backend/away/). Off until switched
+    on, because it closes windows. `away_model` is the chat alias to run while
+    the phone is away from Home; empty leaves the model alone."""
+    cols = {r[1] for r in db.execute('PRAGMA table_info(settings)')}
+    for name, definition in (
+        ('away_profile_enabled', 'INTEGER NOT NULL DEFAULT 0'),
+        ('away_profile_mode', "TEXT NOT NULL DEFAULT 'auto'"),
+        ('away_after_minutes', 'INTEGER NOT NULL DEFAULT 20'),
+        ('away_model', "TEXT NOT NULL DEFAULT 'qwen4-away'"),
+        ('away_close_apps', 'INTEGER NOT NULL DEFAULT 1'),
     ):
         if name not in cols:
             db.execute(f'ALTER TABLE settings ADD COLUMN {name} {definition}')

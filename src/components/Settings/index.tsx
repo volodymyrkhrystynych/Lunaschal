@@ -11,6 +11,7 @@ import { PlacesSection } from './PlacesSection';
 import { BriefingSection } from './BriefingSection';
 import { CoachSection } from './CoachSection';
 import { GamingLockSection } from './GamingLockSection';
+import { AwayProfileSection } from './AwayProfileSection';
 import { ReposSection } from './ReposSection';
 import { PrJournalSection } from './PrJournalSection';
 import { ResearchSection } from './ResearchSection';
@@ -163,6 +164,8 @@ export function Settings() {
           <CollapsibleSection title="Gaming lock">
             <GamingLockSection />
           </CollapsibleSection>
+
+          <AwayProfileSection />
 
           <CollapsibleSection title="Saved Places">
             <PlacesSection />
