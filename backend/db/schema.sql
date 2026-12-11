@@ -3400,6 +3400,25 @@ CREATE TRIGGER IF NOT EXISTS text_authorship_writing_context_docs_delete
 AFTER DELETE ON writing_context_docs BEGIN
     DELETE FROM text_authorship WHERE target='writing_context_docs' AND row_id=OLD.id;
 END;
+-- What the away profile has done to the desktop (backend/away/): one row.
+-- `applied` is the profile the machine is in NOW, not the one wanted — it only
+-- moves after the apps were closed and the model swapped, so a crash half way
+-- leaves 'home' with the snapshot still there to finish from. `snapshot` is the
+-- JSON list of windows closed on the way out, kept until every one is back, so
+-- a restart while away still knows what to reopen. `home_model` is the chat
+-- alias to return to. `pending_since` is when the phone was first seen away,
+-- cleared the moment it is seen home — the delay before acting is counted from it.
+CREATE TABLE IF NOT EXISTS away_profile_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    applied TEXT NOT NULL DEFAULT 'home' CHECK (applied IN ('home','away')),
+    pending_since INTEGER,
+    applied_at INTEGER,
+    home_model TEXT,
+    snapshot TEXT,
+    last_error TEXT,
+    updated_at INTEGER
+);
+
 CREATE TRIGGER IF NOT EXISTS text_authorship_calendar_events_delete
 AFTER DELETE ON calendar_events BEGIN
     DELETE FROM text_authorship WHERE target='calendar_events' AND row_id=OLD.id;

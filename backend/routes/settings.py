@@ -392,6 +392,31 @@ def _router_post(path: str, body: dict, timeout: float = 10.0) -> tuple[bool, st
         return False, str(e) or 'Request failed'
 
 
+def switch_chat_model(alias: str) -> str:
+    """Point the chat alias at `alias` and free the old one from the router.
+    Returns the alias it replaced.
+
+    The same two steps `update_ai` takes when the Settings dropdown changes,
+    for a caller that is not a request (the away profile). Writing the alias
+    first is what matters — the next call names the new one — and the unload
+    is best effort, as there: both chat presets are GPU presets, the router
+    evicts by count rather than VRAM, and the old one left resident would make
+    the new one fail to load beside it. Nothing here pauses inference or loads
+    the new model; the next request does that, lazily.
+    """
+    from backend.ai.provider import get_model
+    previous = get_model()
+    if alias == previous:
+        return previous
+    db = get_db()
+    db.execute('INSERT OR IGNORE INTO settings(id, created_at, updated_at) VALUES (1, ?, ?)',
+               (int(time.time()),) * 2)
+    db.execute('UPDATE settings SET llama_model=? WHERE id=1', (alias,))
+    db.commit()
+    _router_post('/models/unload', {'model': previous})
+    return previous
+
+
 def _inference_state() -> dict:
     from backend.ai import jobs, service
     from backend.ai.provider import get_model
