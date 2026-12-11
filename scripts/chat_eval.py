@@ -382,6 +382,7 @@ def main():
     ap.add_argument('--only', help='a group (gaming, tools) or comma-separated scenario names')
     ap.add_argument('--thinking', action='store_true', help='turn on llm_thinking for P1 chat')
     ap.add_argument('--llama-url', default='http://localhost:8080')
+    ap.add_argument('--model', default='qwen36', help='router alias to chat with (a section of presets.ini)')
     ap.add_argument('--out', type=Path, default=ROOT / 'data' / 'chat-eval')
     args = ap.parse_args()
 
@@ -398,8 +399,8 @@ def main():
     from backend.db import connection
     connection._DB_PATH, connection._conn = str(template), None
     db = connection.get_db()
-    db.execute("UPDATE settings SET llama_url=?, llama_model='qwen36', "
-               "gaming_lock_days='[0,1,2,3,4,5,6]' WHERE id=1", (args.llama_url,))
+    db.execute("UPDATE settings SET llama_url=?, llama_model=?, "
+               "gaming_lock_days='[0,1,2,3,4,5,6]' WHERE id=1", (args.llama_url, args.model))
     db.commit()
     connection._conn.close()
     connection._conn = None
