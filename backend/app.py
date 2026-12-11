@@ -52,7 +52,10 @@ DIST_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', 'dist'
 _EXEMPT_PATHS = {'/api/health', '/api/auth/status', '/api/auth/login', '/api/auth/logout',
                  # The OAuth provider redirects a browser here that may hold no session
                  # (the phone's sign-in sheet). Its single-use state is the guard.
-                 '/api/email/oauth/callback'}
+                 '/api/email/oauth/callback',
+                 # A machine reporting a power problem; HOST_ALERT_TOKEN is its
+                 # guard, checked in the route (backend/push/host_alerts.py).
+                 '/api/push/host-alert'}
 
 
 def create_app():
