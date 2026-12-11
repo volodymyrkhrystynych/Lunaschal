@@ -75,6 +75,8 @@ def test_without_the_token_nothing_is_sent(client, apple, monkeypatch):
     {'host': '', 'event': 'power_lost'},
     {'host': 'x' * 33, 'event': 'power_lost'},
     {'host': 'Surface\nBuy now', 'event': 'power_lost'},
+    {'host': 'Surface ', 'event': 'power_lost'},
+    ['Surface', 'power_lost'],
     {'host': 'Surface', 'event': 'anything you like'},
     {'host': 'Surface', 'event': 'power_lost', 'percent': 101},
     {'host': 'Surface', 'event': 'power_lost', 'percent': '50'},
@@ -93,6 +95,14 @@ def test_a_flapping_connector_is_one_notification_not_a_stream(apple):
     assert [r['pushed'] for r in (first, again, other, later)] == [1, 0, 1, 1]
     assert again['repeat'] is True
     assert len(apple.requests) == 3
+
+
+def test_the_lock_screen_always_ends_on_the_latest_state(apple):
+    # One collapse id for every event: lost, back, lost again inside the window
+    # must send all three, or "charging again" sits there while it is unplugged.
+    sent_ = [host_alerts.report('Surface', e, 90, now=1000 + i)['pushed']
+             for i, e in enumerate(['power_lost', 'power_restored', 'power_lost'])]
+    assert sent_ == [1, 1, 1]
 
 
 def test_an_alert_that_reached_no_phone_can_be_retried(monkeypatch):

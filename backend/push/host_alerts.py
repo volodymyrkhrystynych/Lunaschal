@@ -28,7 +28,7 @@ from backend.push.payload import alert
 
 logger = logging.getLogger(__name__)
 
-HOST = re.compile(r'[A-Za-z0-9][A-Za-z0-9 _-]{0,31}')
+HOST = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9 _-]{0,30}[A-Za-z0-9])?')
 
 # event -> (title, body). The body names the battery when the report has it.
 EVENTS = {
@@ -40,11 +40,14 @@ EVENTS = {
     'power_restored': ('{host} is charging again', 'Battery{at}.'),
 }
 
-# The same event from the same machine at most this often: a loose connector
-# that flaps every few seconds must not become a stream of notifications.
+# The same event from the same machine, twice in a row, at most this often.
+# Only a repeat of the last event is held back: every event shares one
+# collapse id, so holding back "lost power" after "charging again" would leave
+# the lock screen saying the opposite of the truth. The watcher's own grace
+# period on both edges is what keeps a flapping connector from streaming.
 REPEAT_AFTER = 600
 
-_last_sent: dict[tuple[str, str], float] = {}
+_last_sent: dict[str, tuple[str, float]] = {}  # host -> (event, when)
 _lock = threading.Lock()
 
 
@@ -63,6 +66,8 @@ def authorized(header: str | None) -> bool:
 
 def validate(body: dict) -> tuple[str, str, int | None]:
     """(host, event, percent) or ValueError with what was wrong."""
+    if not isinstance(body, dict):
+        raise ValueError('body must be a JSON object')
     host = body.get('host')
     if not isinstance(host, str) or not HOST.fullmatch(host):
         raise ValueError('host must be 1-32 letters, digits, spaces, dashes or underscores')
@@ -92,10 +97,10 @@ def report(host: str, event: str, percent: int | None, *, now: float | None = No
     logger.warning('Host alert from %s: %s (%s)', host, event,
                    'battery unknown' if percent is None else f'{percent}%')
     with _lock:
-        last = _last_sent.get((host, event))
-        if last is not None and now - last < REPEAT_AFTER:
+        previous = _last_sent.get(host)
+        if previous is not None and previous[0] == event and now - previous[1] < REPEAT_AFTER:
             return {'pushed': 0, 'errors': [], 'configured': True, 'repeat': True}
-        _last_sent[(host, event)] = now
+        _last_sent[host] = (event, now)
     payload = alert(title, body, root={'kind': 'host_power', 'host': host, 'event': event},
                     thread_id='host-power', relevance=0.9)
     # One collapse id per machine, so "charging again" replaces "lost power"
@@ -104,8 +109,11 @@ def report(host: str, event: str, percent: int | None, *, now: float | None = No
     if not result.get('configured', True) or result.get('errors') and not result.get('pushed'):
         # Nothing reached a phone: let the reporter's retry try again.
         with _lock:
-            if _last_sent.get((host, event)) == now:
-                del _last_sent[(host, event)]
+            if _last_sent.get(host) == (event, now):
+                if previous is None:
+                    del _last_sent[host]
+                else:
+                    _last_sent[host] = previous
     return {**result, 'repeat': False}
 
 

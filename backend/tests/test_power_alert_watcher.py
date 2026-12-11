@@ -24,7 +24,8 @@ def test_a_charger_that_stops_is_reported_after_the_grace_and_its_return_too():
         (120, False, (96, 'Discharging')),
         (140, False, (96, 'Discharging')),
         (400, True, (90, 'Charging')),
-    ]) == [(140, 'power_lost'), (400, 'power_restored')]
+        (430, True, (90, 'Charging')),
+    ]) == [(140, 'power_lost'), (430, 'power_restored')]
 
 
 def test_a_blip_shorter_than_the_grace_is_not_reported():
@@ -45,10 +46,27 @@ def test_a_battery_that_says_charging_while_it_falls_is_caught_by_the_trend():
 
 def test_battery_low_is_sent_once_per_outage():
     steps = [(t, False, (25 - t // 100, 'Discharging')) for t in range(0, 1500, 100)]
-    steps += [(1600, True, (12, 'Charging'))]
+    steps += [(1600, True, (12, 'Charging')), (1640, True, (12, 'Charging'))]
     steps += [(1700 + t, False, (12, 'Discharging')) for t in range(0, 100, 10)]
     events = [e for _, e in run(steps)]
     assert events == ['power_lost', 'battery_low', 'power_restored', 'power_lost', 'battery_low']
+
+
+def test_a_charger_that_touches_for_a_moment_is_not_charging_again():
+    assert run([(0, False, (90, 'Discharging')), (40, False, (89, 'Discharging')),
+                (50, True, (89, 'Charging')), (60, False, (89, 'Discharging')),
+                (100, False, (88, 'Discharging'))]) == [(40, 'power_lost')]
+
+
+def test_one_gauge_tick_up_does_not_end_not_charging():
+    steps = [(0, True, (80, 'Charging')), (60, True, (78, 'Charging')), (120, True, (78, 'Charging')),
+             (180, True, (79, 'Charging')), (240, True, (78, 'Charging')), (300, True, (77, 'Charging'))]
+    assert run(steps) == [(120, 'not_charging')]
+
+
+def test_the_surface_topped_off_on_its_charger_never_alerts():
+    # What it actually reads on the wall: 95%, "Not charging", mains online.
+    assert run([(t, True, (95 - t // 3600, 'Not charging')) for t in range(0, 6 * 3600, 10)]) == []
 
 
 @pytest.mark.parametrize('mains, draining, expected', [

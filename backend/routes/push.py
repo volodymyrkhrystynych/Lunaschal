@@ -71,7 +71,7 @@ def host_alert():
     if not host_alerts.authorized(request.headers.get('Authorization')):
         return jsonify({'error': 'Unauthorized'}), 401
     try:
-        host, event, percent = host_alerts.validate(request.get_json(silent=True) or {})
+        host, event, percent = host_alerts.validate(request.get_json(silent=True))
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     return jsonify(host_alerts.report(host, event, percent))
