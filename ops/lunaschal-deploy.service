@@ -6,4 +6,10 @@ Description=Lunaschal auto-deploy check
 
 [Service]
 Type=oneshot
+# The smoke boot copies the whole live database, and the candidate worktree
+# goes beside it. Many systems mount /tmp as a RAM disk (half of RAM on Arch):
+# on the 3.7 GB Surface that is 1.9 GB for a 9 GB database, so every deploy
+# filled half the memory, then failed. Kept on the data disk instead.
+Environment=TMPDIR=%h/.cache/lunaschal-deploy-tmp
+ExecStartPre=mkdir -p %h/.cache/lunaschal-deploy-tmp
 ExecStart=%h/workspace/Lunaschal/ops/deploy-check.sh

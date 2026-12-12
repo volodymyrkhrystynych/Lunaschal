@@ -22,6 +22,7 @@ iPhone, iPad, Watch, laptop ──Tailscale──▶ Surface: Lunaschal (Flask, 
 | Desktop down means later, not failed              | A transcription job stays pending and the clip is not marked failed; dictation answers 503 "can't reach the transcription service"          |
 | Desktop-only features off                         | `LUNASCHAL_DESKTOP_FEATURES=0`: no gaming lock, no meeting recording or meeting transcription, no Code agent. Their routes answer 409       |
 | Smaller install                                   | `ops/pip-install.sh` leaves out Whisper (PyTorch), Parakeet and the desktop window when `STT_REMOTE_URL` is set; the deploy watcher uses it |
+| Deploys copy the DB to disk, not RAM              | `/tmp` here is a 1.9 GB RAM disk; `ops/lunaschal-deploy.service` sets `TMPDIR` to `~/.cache/lunaschal-deploy-tmp` for the smoke boot's copy |
 
 Text-to-speech (Kokoro) still runs on the server, on the Surface's CPU.
 
