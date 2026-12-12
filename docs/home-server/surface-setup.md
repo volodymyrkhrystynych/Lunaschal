@@ -13,15 +13,16 @@ iPhone, iPad, Watch, laptop ──Tailscale──▶ Surface: Lunaschal (Flask, 
 
 ## What changes in the code
 
-| Piece                                             | How it is configured                                                                                                                        |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| llama-server listens on the LAN and demands a key | `llama/llama.env` on the desktop (`LLAMA_HOST`, `LLAMA_API_KEY`); `start-llama.sh` refuses a LAN address without a key                      |
-| The server sends the key                          | `LLAMA_API_KEY` in the Surface's `.env`: the SDK, the router calls in Settings and the Code agent proxy all send it                         |
-| Speech recognition on the desktop                 | `backend/stt_host.py` there, configured by `stt/stt-host.env`; the Surface sets `STT_REMOTE_URL` and `STT_REMOTE_TOKEN`                     |
-| The transcript merge stays on the Surface         | It is a model call, so it goes through the model service as before                                                                          |
-| Desktop down means later, not failed              | A transcription job stays pending and the clip is not marked failed; dictation answers 503 "can't reach the transcription service"          |
-| Desktop-only features off                         | `LUNASCHAL_DESKTOP_FEATURES=0`: no gaming lock, no meeting recording or meeting transcription, no Code agent. Their routes answer 409       |
-| Smaller install                                   | `ops/pip-install.sh` leaves out Whisper (PyTorch), Parakeet and the desktop window when `STT_REMOTE_URL` is set; the deploy watcher uses it |
+| Piece                                             | How it is configured                                                                                                                                                           |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| llama-server listens on the LAN and demands a key | `llama/llama.env` on the desktop (`LLAMA_HOST`, `LLAMA_API_KEY`); `start-llama.sh` refuses a LAN address without a key                                                         |
+| The server sends the key                          | `LLAMA_API_KEY` in the Surface's `.env`: the SDK, the router calls in Settings and the Code agent proxy all send it                                                            |
+| Speech recognition on the desktop                 | `backend/stt_host.py` there, configured by `stt/stt-host.env`; the Surface sets `STT_REMOTE_URL` and `STT_REMOTE_TOKEN`                                                        |
+| The transcript merge stays on the Surface         | It is a model call, so it goes through the model service as before                                                                                                             |
+| Desktop down means later, not failed              | A transcription job stays pending and the clip is not marked failed; dictation answers 503 "can't reach the transcription service"                                             |
+| Desktop-only features off                         | `LUNASCHAL_DESKTOP_FEATURES=0`: no gaming lock, no meeting recording or meeting transcription, no Code agent. Their routes answer 409                                          |
+| Smaller install                                   | `ops/pip-install.sh` leaves out Whisper (PyTorch), Parakeet and the desktop window when `STT_REMOTE_URL` is set; the deploy watcher uses it                                    |
+| Deploys copy the DB to disk, not RAM              | `/tmp` here is a 1.9 GB RAM disk; `ops/lunaschal-deploy.service` sets `TMPDIR` to `~/.cache/lunaschal-deploy-tmp` for the smoke boot's copy, so keep a DB's worth of disk free |
 
 Text-to-speech (Kokoro) still runs on the server, on the Surface's CPU.
 
