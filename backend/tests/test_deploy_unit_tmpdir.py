@@ -27,4 +27,8 @@ def test_tmpdir_is_on_disk_and_created_before_the_check():
     tmpdir = env[0].split('=', 2)[2]
     assert tmpdir.startswith('%h/'), tmpdir
     assert not tmpdir.startswith('/tmp')
-    assert f'ExecStartPre=mkdir -p {tmpdir}' in lines
+    clear, make = f'ExecStartPre=rm -rf {tmpdir}', f'ExecStartPre=mkdir -p {tmpdir}'
+    assert clear in lines and make in lines
+    # Emptied first: a run stopped mid-copy leaves a whole database behind, and
+    # on disk nothing else would ever remove it.
+    assert lines.index(clear) < lines.index(make)

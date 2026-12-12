@@ -9,7 +9,11 @@ Type=oneshot
 # The smoke boot copies the whole live database, and the candidate worktree
 # goes beside it. Many systems mount /tmp as a RAM disk (half of RAM on Arch):
 # on the 3.7 GB Surface that is 1.9 GB for a 9 GB database, so every deploy
-# filled half the memory, then failed. Kept on the data disk instead.
+# filled half the memory, then failed. Kept on the data disk instead, and
+# emptied before each run: a deploy stopped mid-copy (a reboot, a stop) skips
+# Python's cleanup, and on disk, unlike tmpfs, that copy would stay for good.
+# Safe because a oneshot never overlaps itself and nothing else uses the dir.
 Environment=TMPDIR=%h/.cache/lunaschal-deploy-tmp
+ExecStartPre=rm -rf %h/.cache/lunaschal-deploy-tmp
 ExecStartPre=mkdir -p %h/.cache/lunaschal-deploy-tmp
 ExecStart=%h/workspace/Lunaschal/ops/deploy-check.sh
