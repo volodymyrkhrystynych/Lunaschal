@@ -4,7 +4,7 @@
 # backend/tests/test_codeagent_container.py checks every other line is here.
 
 flask>=3.1
-openai>=1.0
+openai>=1.0,<3  # 3.x moved to httpx2; see backend/ai/service.py _unreachable_cause
 google-generativeai>=0.8
 python-ulid>=3.0
 requests>=2.31
