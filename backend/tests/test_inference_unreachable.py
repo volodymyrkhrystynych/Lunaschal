@@ -107,12 +107,15 @@ def test_openai_3s_httpx2_drop_mid_reply_stays_an_error(fake_httpx2):
 def test_requirements_keep_openai_below_3():
     """The pin is what keeps a fresh install on the httpx the rest of the
     backend imports; the httpx2 branch above is only the fallback."""
+    import re
     from pathlib import Path
     root = Path(__file__).resolve().parents[2]
     for name in ('requirements.txt', 'requirements-agent.txt'):
-        line = next(l for l in (root / name).read_text().splitlines()
-                    if l.startswith('openai>') or l.startswith('openai='))
-        assert '<3' in line, f'{name}: {line}'
+        specs = [l.split('#', 1)[0].strip()
+                 for l in (root / name).read_text().splitlines()]
+        specs = [s for s in specs if re.match(r'openai\s*[<>=~!]', s)]
+        assert len(specs) == 1, f'{name}: expected one openai line, got {specs}'
+        assert re.search(r'<\s*3(\.0)*(,|$)', specs[0]), f'{name}: {specs[0]}'
 
 
 def _dropped_mid_reply():
