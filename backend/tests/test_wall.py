@@ -318,3 +318,82 @@ def test_the_fetcher_reads_the_chance_of_rain_and_tolerates_its_absence(monkeypa
     assert 'precipitation_probability' in asked['hourly']
     monkeypatch.setattr('backend.weather.fetch.requests.get', lambda *a, **k: payload(False))
     assert [h['precip_prob_pct'] for h in fetch.fetch_hourly(1, 2)] == [None, None]
+
+
+# ------------------------------------------------------------- review fixes
+
+def test_a_failed_fetch_backs_off_and_an_old_forecast_is_dropped(client, monkeypatch):
+    _set_home(get_db())
+    start = day_bounds(_today())[0]
+    calls = []
+
+    def ok(*a, **k):
+        calls.append('ok')
+        return _hours(start)
+
+    def down(*a, **k):
+        calls.append('down')
+        raise RuntimeError('offline')
+
+    monkeypatch.setattr('backend.weather.fetch.fetch_hourly', ok)
+    t0 = time.time()
+    assert wall.weather(get_db(), t0) is not None
+    monkeypatch.setattr('backend.weather.fetch.fetch_hourly', down)
+    t1 = t0 + wall.WEATHER_TTL + 1
+    assert wall.weather(get_db(), t1) is not None           # last forecast, still young
+    assert wall.weather(get_db(), t1 + 60) is not None      # backing off: no second try
+    assert calls == ['ok', 'down']
+    assert wall.weather(get_db(), t1 + wall.WEATHER_RETRY + 1) is not None
+    assert calls == ['ok', 'down', 'down']
+    # Past WEATHER_MAX_AGE the old forecast is not passed off as now.
+    assert wall.weather(get_db(), t0 + wall.WEATHER_MAX_AGE + 1) is None
+
+
+def test_the_current_hour_is_judged_by_its_condition():
+    now = day_bounds(_today())[0] + 6 * 3600
+    hours = _hours(now, code=61, chance=40)     # raining now, a low chance
+    w = wall.summarize_weather(hours, now)
+    assert w['condition'] == 'light rain'
+    assert not w['say'].startswith('Dry')
+
+
+def test_hand_entered_sleep_counts_when_health_has_no_night(client):
+    db = get_db()
+    today = _today()
+    bed = day_bounds(today)[0] - 5 * 3600        # 23:00 the evening before
+    db.execute("INSERT INTO sleep_logs(id, date, sleep_at, created_at, updated_at) VALUES ('s1', ?, ?, 0, 0)",
+               (wall._shift(today, -1), bed))
+    db.execute("INSERT INTO sleep_logs(id, date, wake_at, created_at, updated_at) VALUES ('s2', ?, ?, 0, 0)",
+               (today, bed + 7 * 3600 + 1800))
+    db.commit()
+    assert wall.night_minutes(db, today) == 450
+    assert wall.briefing(db, today, {'events': [], 'habits': []}).startswith('Slept 7.5 h.')
+    assert wall.night_minutes(db, wall._shift(today, -3)) is None
+
+
+def test_past_days_are_computed_once_a_day(client, monkeypatch):
+    seen = []
+    real = wall.night_minutes
+
+    def counting(db, day):
+        seen.append(day)
+        return real(db, day)
+
+    monkeypatch.setattr(wall, 'night_minutes', counting)
+    db, today, now = get_db(), _today(), time.time()
+    wall.trends(db, today, now)
+    first = len(seen)
+    assert first > 80                                   # ~13 weeks of nights
+    wall.trends(db, today, now + wall.TRENDS_TTL + 1)   # rebuilt, same day
+    assert seen[first:] == [today]                      # only today again
+
+
+def test_todos_put_what_is_due_and_important_first(client):
+    db = get_db()
+    rows = [('old', 'Old one', None, 3, 1), ('due', 'Due soon', 2_000_000_000, 3, 9),
+            ('top', 'High priority', None, 5, 8)]
+    for i, title, due, prio, created in rows:
+        db.execute("INSERT INTO todos(id, title, list, done, due, priority, created_at, updated_at)"
+                   " VALUES (?, ?, 'todo', 0, ?, ?, ?, ?)", (i, title, due, prio, created, created))
+    db.commit()
+    assert wall.todos(db) == ['Due soon', 'High priority', 'Old one']

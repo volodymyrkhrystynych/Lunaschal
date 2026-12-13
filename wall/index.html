@@ -467,11 +467,19 @@
         const kept = JSON.parse(localStorage.getItem(CACHE));
         if (kept) adopt(kept);
       } catch {}
+      // One poll at a time, each given a minute: a slow server must not
+      // stack requests up behind each other every five minutes.
+      let polling = false;
       async function refresh() {
+        if (polling) return;
+        polling = true;
+        const abort = new AbortController(),
+          limit = setTimeout(() => abort.abort(), 60000);
         try {
           const r = await fetch('/api/wall', {
             headers: { Authorization: 'Bearer ' + TOKEN },
             cache: 'no-store',
+            signal: abort.signal,
           });
           if (!r.ok)
             throw new Error(
@@ -486,7 +494,13 @@
             localStorage.setItem(CACHE, JSON.stringify(d));
           } catch {}
         } catch (e) {
-          problem = e instanceof TypeError ? 'Server unreachable' : e.message;
+          problem =
+            e instanceof TypeError || e.name === 'AbortError'
+              ? 'Server unreachable'
+              : e.message;
+        } finally {
+          clearTimeout(limit);
+          polling = false;
         }
         render();
       }
@@ -806,7 +820,7 @@
         while (n > 0 && side()) fillTodos(--n);
         // Give back room that dropping freed, one to-do at a time.
         while (n < Math.min(12, todos.length) && !side()) fillTodos(++n);
-        if (side()) fillTodos(--n);
+        if (n > 0 && side()) fillTodos(--n);
         drawRain();
         drawMap();
       }

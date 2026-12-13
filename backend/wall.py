@@ -27,6 +27,8 @@ from backend.day_boundary import day_bounds, day_key_for
 log = logging.getLogger(__name__)
 
 WEATHER_TTL = 30 * 60      # seconds a fetched forecast is reused
+WEATHER_RETRY = 10 * 60    # after a failed fetch, polls wait this long to try again
+WEATHER_MAX_AGE = 6 * 3600 # an older forecast is not shown at all
 TRENDS_TTL = 15 * 60       # the trend rows read ~90 days of spans and nights
 TREND_WEEKS = 13           # 12 full weeks, then this one so far
 HABIT_DAYS = 14
@@ -46,8 +48,12 @@ WET_FROM = 51              # codes at or above this are precipitation
 WET_CHANCE = 50            # a chance of rain at or above this counts as wet
 
 _lock = threading.Lock()
-_weather_cache: dict = {}  # {'key': (lat, lon), 'at': ts, 'hours': [...]}
+_weather_cache: dict = {}  # {'key': (lat, lon), 'at': ts, 'hours': [...], 'failed_at': ts}
 _trends_cache: dict = {}   # {'day': day_key, 'at': ts, 'rows': [...]}
+# Past days' Sleep and Focus, for today's 4am day: ~90 days of nights and
+# activity spans are ~1,500 statements, so each past day is computed once a day
+# and only today is recomputed on every rebuild.
+_day_cache: dict = {}      # {'day': today's key, 'values': {(kind, day_key): value}}
 
 
 def reset() -> None:
@@ -55,6 +61,7 @@ def reset() -> None:
     with _lock:
         _weather_cache.clear()
         _trends_cache.clear()
+        _day_cache.clear()
 
 
 def build(db, now: float | None = None) -> dict:
@@ -102,16 +109,36 @@ def _home(db) -> tuple[float, float] | None:
     return None
 
 
-def _forecast(lat: float, lon: float, now: float) -> list[dict]:
+def _forecast(lat: float, lon: float, now: float) -> list[dict] | None:
+    """Home's hours, fetched at most every WEATHER_TTL. A failed fetch falls
+    back to the last forecast while it is under WEATHER_MAX_AGE, and the next
+    attempt waits WEATHER_RETRY, so polls do not each sit out the timeout."""
     from backend.weather import fetch
     with _lock:
-        cached = _weather_cache.get('key') == (lat, lon) and now - _weather_cache.get('at', 0) < WEATHER_TTL
-        if cached:
+        same = _weather_cache.get('key') == (lat, lon)
+        if same and now - _weather_cache.get('at', 0) < WEATHER_TTL:
             return _weather_cache['hours']
-    hours = fetch.fetch_hourly(lat, lon)
+        backing_off = same and now - _weather_cache.get('failed_at', 0) < WEATHER_RETRY
+    if not backing_off:
+        try:
+            hours = fetch.fetch_hourly(lat, lon)
+        except Exception as e:
+            log.warning('wall: forecast fetch failed: %s', e)
+            with _lock:
+                if not same:
+                    _weather_cache.clear()
+                    _weather_cache['key'] = (lat, lon)
+                _weather_cache['failed_at'] = now
+        else:
+            with _lock:
+                _weather_cache.clear()
+                _weather_cache.update(key=(lat, lon), at=now, hours=hours)
+            return hours
     with _lock:
-        _weather_cache.update(key=(lat, lon), at=now, hours=hours)
-    return hours
+        if (_weather_cache.get('key') == (lat, lon) and _weather_cache.get('hours')
+                and now - _weather_cache.get('at', 0) < WEATHER_MAX_AGE):
+            return _weather_cache['hours']
+    return None
 
 
 def _wet(hour: dict) -> bool:
@@ -134,15 +161,8 @@ def weather(db, now: float) -> dict | None:
     home = _home(db)
     if home is None:
         return None
-    try:
-        hours = _forecast(home[0], home[1], now)
-    except Exception as e:
-        log.warning('wall: forecast fetch failed: %s', e)
-        with _lock:
-            hours = _weather_cache.get('hours') if _weather_cache.get('key') == home else None
-        if not hours:
-            return None
-    return summarize_weather(hours, now)
+    hours = _forecast(home[0], home[1], now)
+    return summarize_weather(hours, now) if hours else None
 
 
 def summarize_weather(hours: list[dict], now: float) -> dict | None:
@@ -164,7 +184,9 @@ def summarize_weather(hours: list[dict], now: float) -> dict | None:
 
     rest_wet = [h for h in ahead if _wet(h)]
     low_ahead = round(min(h['temperature_c'] for h in (ahead or [current])))
-    if _wet(current):
+    # The hour it is now is judged by what it is doing, not by a chance: a
+    # forecast hour of rain at 40% must not read "dry" beside "light rain".
+    if current['weather_code'] >= WET_FROM:
         dry = next((h for h in ahead if not _wet(h)), None)
         say = (f'{cond(current).capitalize()} until about {datetime.fromtimestamp(dry["hour_ts"]).hour}'
                if dry else f'{cond(current).capitalize()} for the rest of the day')
@@ -211,7 +233,10 @@ def events(db, day_key: str) -> list[list[str]]:
 
 def todos(db) -> list[str]:
     rows = db.execute(
-        "SELECT title FROM todos WHERE list='todo' AND done=0 ORDER BY created_at LIMIT ?",
+        "SELECT title FROM todos WHERE list='todo' AND done=0"
+        # What is due soonest, then what matters most (priority 5 is highest,
+        # as the briefing reads it), then the oldest.
+        " ORDER BY due IS NULL, due, priority DESC, created_at LIMIT ?",
         (MAX_TODOS,)).fetchall()
     return [_clip(r['title'], TODO_CHARS) for r in rows]
 
@@ -277,14 +302,29 @@ def _build_trends(db, today: str, now: float) -> list[list]:
             log.exception('wall: %s trend failed', name)
             return [name, unit, [0] * TREND_WEEKS]
 
+    with _lock:
+        if _day_cache.get('day') != today:
+            _day_cache.clear()
+            _day_cache.update(day=today, values={})
+        known = _day_cache['values']
+
+    def per_day(kind, compute):
+        out = {}
+        for d in days:
+            if d != today and (kind, d) in known:
+                out[d] = known[(kind, d)]
+                continue
+            out[d] = compute(d)
+            if d != today:
+                known[(kind, d)] = out[d]
+        return out
+
     def sleep_series():
-        from backend.apple_health.nights import samples_for_day, sleep_summary
-        nights = {d: sleep_summary(d, samples_for_day(d))['asleepMinutes'] for d in days}
-        return weekly(nights, 'mean', scale=60)
+        return weekly(per_day('sleep', lambda d: night_minutes(db, d)), 'mean', scale=60)
 
     def focus_series():
         from backend import activity_state
-        work = {d: activity_state.totals(activity_state.day_spans(db, d, int(now)))['work'] for d in days}
+        work = per_day('focus', lambda d: activity_state.totals(activity_state.day_spans(db, d, int(now)))['work'])
         return weekly(work, 'sum', scale=3600)
 
     sessions = db.execute(
@@ -313,14 +353,33 @@ def _build_trends(db, today: str, now: float) -> list[list]:
     ]
 
 
+def night_minutes(db, day_key: str) -> float | None:
+    """Minutes slept in the night that ended as `day_key` began: Apple Health's
+    asleep time, else the hand-entered bedtime and wake (`sleep_logs`, the
+    previous day's sleep_at to this day's wake_at), as time in bed. The
+    activity-derived guess is left out: it is a window, not a measurement."""
+    from backend.apple_health.nights import samples_for_day, sleep_summary
+    asleep = sleep_summary(day_key, samples_for_day(day_key))['asleepMinutes']
+    if asleep:
+        return asleep
+    rows = {r['date']: r for r in db.execute(
+        'SELECT date, wake_at, sleep_at FROM sleep_logs WHERE date IN (?, ?)',
+        (_shift(day_key, -1), day_key))}
+    bed = rows.get(_shift(day_key, -1))
+    wake = rows.get(day_key)
+    if bed and wake and bed['sleep_at'] and wake['wake_at'] and wake['wake_at'] > bed['sleep_at']:
+        minutes = (wake['wake_at'] - bed['sleep_at']) / 60
+        return minutes if minutes < 18 * 60 else None
+    return None
+
+
 # ---------------------------------------------------------------- briefing
 
 def briefing(db, today: str, payload: dict) -> str:
     """One morning line from what is already in the payload, plus last night."""
     parts = []
     try:
-        from backend.apple_health.nights import samples_for_day, sleep_summary
-        slept = sleep_summary(today, samples_for_day(today))['asleepMinutes']
+        slept = night_minutes(db, today)
         if slept:
             parts.append(f'Slept {slept / 60:.1f} h.')
     except Exception:
