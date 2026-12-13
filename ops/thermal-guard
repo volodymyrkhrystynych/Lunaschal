@@ -1,0 +1,52 @@
+#!/bin/bash
+# Lowers CPU/GPU limits when they stay hot, restores them once they stay cool.
+CPU_HOT=80 CPU_COOL=70 GPU_HOT=80 GPU_COOL=70
+HOT_SECS=${HOT_SECS:-30} COOL_SECS=${COOL_SECS:-300} STEP=${STEP:-5}
+GPU_LOW_W=180
+BOOST=${BOOST:-/sys/devices/system/cpu/cpufreq/boost}
+SMI=${SMI:-nvidia-smi}
+
+if [[ -z $CPU_TEMP ]]; then
+    for h in /sys/class/hwmon/hwmon*; do
+        [[ $(<$h/name) == k10temp ]] && CPU_TEMP=$h/temp1_input
+    done
+fi
+[[ -r $CPU_TEMP ]] || { echo "no k10temp sensor" >&2; exit 1; }
+gpu_default=$($SMI --query-gpu=power.default_limit --format=csv,noheader,nounits 2>/dev/null)
+
+cpu_low=0 gpu_low=0 cpu_for=0 gpu_for=0
+restore() {
+    (( cpu_low )) && echo 1 > $BOOST
+    (( gpu_low )) && $SMI -pl ${gpu_default%.*} >/dev/null
+}
+trap restore EXIT
+trap 'exit 0' TERM INT
+
+while true; do
+    t=$(( $(<$CPU_TEMP) / 1000 ))
+    if (( (!cpu_low && t >= CPU_HOT) || (cpu_low && t < CPU_COOL) )); then
+        (( cpu_for += STEP ))
+    else
+        cpu_for=0
+    fi
+    if (( !cpu_low && cpu_for >= HOT_SECS )); then
+        echo 0 > $BOOST && cpu_low=1 cpu_for=0 && echo "CPU ${t}C: boost off"
+    elif (( cpu_low && cpu_for >= COOL_SECS )); then
+        echo 1 > $BOOST && cpu_low=0 cpu_for=0 && echo "CPU ${t}C: boost on"
+    fi
+
+    g=$($SMI --query-gpu=temperature.gpu --format=csv,noheader,nounits 2>/dev/null)
+    if [[ $g =~ ^[0-9]+$ && -n $gpu_default ]]; then
+        if (( (!gpu_low && g >= GPU_HOT) || (gpu_low && g < GPU_COOL) )); then
+            (( gpu_for += STEP ))
+        else
+            gpu_for=0
+        fi
+        if (( !gpu_low && gpu_for >= HOT_SECS )); then
+            $SMI -pl $GPU_LOW_W >/dev/null && gpu_low=1 gpu_for=0 && echo "GPU ${g}C: ${GPU_LOW_W}W"
+        elif (( gpu_low && gpu_for >= COOL_SECS )); then
+            $SMI -pl ${gpu_default%.*} >/dev/null && gpu_low=0 gpu_for=0 && echo "GPU ${g}C: ${gpu_default%.*}W"
+        fi
+    fi
+    sleep $STEP
+done

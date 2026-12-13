@@ -64,6 +64,7 @@ systemctl --user status lunaschal-llama   # see llama/lunaschal-llama.service to
                          # (assumes llama-server is already running; never touches :5000)
 ./ops/run-prod.sh        # production server, headless (what lunaschal.service runs)
 ./ops/open-window.sh     # desktop window against the running production server
+# ops/thermal-guard       # root service capping CPU boost / GPU power when hot; docs/thermal-guard.md
 ./start-server.sh        # network mode (NETWORK_MODE=1, requires LUNASCHAL_PASSWORD)
 ./start-node.sh          # frontend-only on a weak machine; proxies /api to a remote
                          # backend via VITE_API_PROXY_TARGET/LUNASCHAL_URL (Tailscale)
