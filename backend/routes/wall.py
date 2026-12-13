@@ -45,8 +45,11 @@ def radar_base():
     Home and so kept out of the repo: `./data/wall/radar-base.jpg`, or
     `WALL_RADAR_BASE`. Absent, the page draws the radar on its plain dark
     background."""
-    path = os.environ.get('WALL_RADAR_BASE') or RADAR_BASE
-    if not path or not os.path.isfile(path):
+    # Absolute against the server's working directory, like every other data
+    # root: send_file resolves a relative path against the app's root_path
+    # (backend/), which is not where ./data is.
+    path = os.path.abspath(os.environ.get('WALL_RADAR_BASE') or RADAR_BASE)
+    if not os.path.isfile(path):
         abort(404)
     return send_file(path, mimetype='image/jpeg', max_age=86400)
 

@@ -89,6 +89,17 @@ def test_radar_base_is_machine_local(client, monkeypatch, tmp_path):
     assert got.status_code == 200 and got.data.startswith(b'\xff\xd8')
 
 
+def test_radar_base_default_is_relative_to_the_working_directory(client, monkeypatch, tmp_path):
+    # Production uses the relative default; send_file alone resolved it
+    # against backend/ and 500'd while the file sat in ./data/wall/.
+    monkeypatch.delenv('WALL_RADAR_BASE', raising=False)
+    (tmp_path / 'data' / 'wall').mkdir(parents=True)
+    (tmp_path / 'data' / 'wall' / 'radar-base.jpg').write_bytes(b'\xff\xd8\xff\xe0jpeg')
+    monkeypatch.chdir(tmp_path)
+    got = client.get('/wall/radar-base.jpg')
+    assert got.status_code == 200 and got.data.startswith(b'\xff\xd8')
+
+
 def test_the_payload_has_only_what_belongs_on_a_wall(client):
     body = client.get('/api/wall', headers=BEARER).get_json()
     assert set(body) == {'generatedAt', 'day', 'weather', 'events', 'tomorrow', 'todos',
