@@ -168,3 +168,20 @@ def test_an_older_table_is_rebuilt_to_accept_questions_and_finishing(tmp_path):
     assert {'summary', 'session_id', 'pending_input'} <= cols
     indexes = {r[1] for r in db.execute("PRAGMA index_list('agent_tasks')")}
     assert {'idx_agent_tasks_status', 'idx_agent_tasks_updated'} <= indexes
+
+
+@pytest.mark.parametrize('closing', ['discarded', 'pushed', 'cancelled', 'finished'])
+def test_closing_a_task_clears_its_waiting_badge(task, closing):
+    tasks.open_approval(task['id'], 'plan', {'plan': 'a'})
+    assert tasks.waiting_count() == 1
+    tasks.set_status(task['id'], closing)
+    assert tasks.pending_approval(task['id']) is None
+    assert tasks.waiting_count() == 0
+
+
+def test_waiting_count_ignores_requests_orphaned_before_the_fix(task):
+    """A pending row left behind on an already-closed task (as older builds did)."""
+    tasks.open_approval(task['id'], 'plan', {'plan': 'a'})
+    get_db().execute("UPDATE agent_tasks SET status='discarded' WHERE id=?", (task['id'],))
+    get_db().commit()
+    assert tasks.waiting_count() == 0

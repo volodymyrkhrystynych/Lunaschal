@@ -148,6 +148,11 @@ def set_status(task_id: str, status: str, **fields) -> dict:
         f'UPDATE agent_tasks SET status=?, updated_at=?{sets} WHERE id=?',
         (status, now, *extra.values(), task_id),
     )
+    if status in CLOSED_STATES:
+        # A closed task has nobody left to answer its request; left pending it
+        # is counted as "waiting" forever (the Code tab's stuck badge).
+        db.execute("UPDATE agent_approvals SET status='expired', answered_at=? "
+                   "WHERE task_id=? AND status='pending'", (now, task_id))
     db.commit()
     if cur.rowcount == 0:
         raise TaskNotFound(task_id)
@@ -285,5 +290,10 @@ def answer_approval(approval_id: str, status: str, response: str = '') -> None:
 
 
 def waiting_count() -> int:
+    # Only requests whose task is still open: one orphaned by a task that was
+    # discarded or pushed can never be answered, so it must not hold the badge.
+    closed = ','.join('?' * len(CLOSED_STATES))
     return get_db().execute(
-        "SELECT COUNT(*) FROM agent_approvals WHERE status='pending'").fetchone()[0]
+        'SELECT COUNT(*) FROM agent_approvals a JOIN agent_tasks t ON t.id=a.task_id '
+        f"WHERE a.status='pending' AND t.status NOT IN ({closed})",
+        tuple(CLOSED_STATES)).fetchone()[0]

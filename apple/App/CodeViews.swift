@@ -8,6 +8,8 @@ import SwiftUI
 struct CodeTasksView: View {
     @ObservedObject var code: CodeModel
     @State private var draft = ""
+    /// The last repository chosen, remembered across launches so it is picked once.
+    @AppStorage("code.lastRepoID") private var storedRepoID = ""
     @State private var repoID: String?
     @State private var mode: CodeTaskMode = .plan
     @StateObject private var dictation: Dictation
@@ -67,8 +69,18 @@ struct CodeTasksView: View {
         // Destinations are registered by ChatView, which is always on screen.
         .task { await code.poll() }
         .task { await code.askForNotifications() }
-        .onAppear { if repoID == nil { repoID = code.repos.first(where: \.isDefaultRepo)?.id } }
+        .onAppear(perform: restoreRepo)
+        // Repos arrive after the first refresh; settle once they do.
+        .onChange(of: code.repos.count) { _, _ in restoreRepo() }
+        .onChange(of: repoID) { _, chosen in if let chosen { storedRepoID = chosen } }
         .onDisappear { dictation.cancel() }
+    }
+
+    /// The remembered repository if it is still registered, else the default.
+    private func restoreRepo() {
+        guard repoID == nil || !code.repos.contains(where: { $0.id == repoID }) else { return }
+        repoID = code.repos.first(where: { $0.id == storedRepoID })?.id
+            ?? code.repos.first(where: \.isDefaultRepo)?.id
     }
 
     @ViewBuilder private func section(_ title: String, _ tasks: [CodeTask]) -> some View {
