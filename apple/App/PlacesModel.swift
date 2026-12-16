@@ -45,6 +45,11 @@ extension CaptureModel {
         try? JSONEncoder().encode(days).write(to: locationDaysURL, options: .atomic)
     }
 
+    func refreshLocationDays() async {
+        guard let api = chatAPI() else { return }
+        await refreshLocationDays(using: api)
+    }
+
     func refreshPatterns() async {
         guard let api = chatAPI(), let fresh = try? await api.locationPatterns() else { return }
         locationPatterns = fresh
@@ -88,23 +93,25 @@ extension CaptureModel {
         return try? JSONDecoder().decode(DayGeo.self, from: Data(contentsOf: file))
     }
 
-    /// Send a sitting's edits. The edit is on disk first, so a failure keeps
-    /// it for the next time this day's map is opened; nil means it is saved.
-    func saveDrawing(_ session: MapDrawingSession, date: String) async -> (MapDrawingSession, String?) {
-        try? mapDrawingDrafts.store(session, day: date)
-        guard session.hasChanges else { return (session, nil) }
-        guard let api = chatAPI() else { return (session, "Saved on this phone. It will be sent when the server is reachable.") }
-        var working = session
-        do {
-            try await MapDrawingSync.save(&working, day: date, api: api)
-            try? mapDrawingDrafts.store(working, day: date)
-            // The feed card's picture now has the drawing in it, under a new URL.
-            await refreshLocationDays(using: api)
-            return (working, nil)
-        } catch {
-            try? mapDrawingDrafts.store(working, day: date)
-            return (working, "Saved on this phone. It will be sent when the server is reachable.")
+    /// The editor for a day's drawing: the one still saving, if the map was
+    /// closed and reopened before its save came back, so the two can't
+    /// overwrite each other's draft.
+    func mapEditor(_ date: String) -> DayMapEditor {
+        savingMapEditors[date] ?? DayMapEditor(day: date, drafts: mapDrawingDrafts)
+    }
+
+    func saveDrawing(_ editor: DayMapEditor) async {
+        guard !editor.saving else { return }  // its loop picks up the newer edits
+        savingMapEditors[editor.day] = editor
+        let confirmed = await editor.save(api: chatAPI())
+        savingMapEditors[editor.day] = nil
+        guard let confirmed else { return }
+        let file = dayGeoRoot.appendingPathComponent("\(editor.day).json")
+        if let kept = try? JSONDecoder().decode(DayGeo.self, from: Data(contentsOf: file)) {
+            try? JSONEncoder().encode(kept.confirming(confirmed)).write(to: file, options: .atomic)
         }
+        // The feed card's picture now has the drawing in it, under a new URL.
+        await refreshLocationDays()
     }
 
     // MARK: Edits

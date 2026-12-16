@@ -94,6 +94,65 @@ final class MapDrawingTests: XCTestCase {
         XCTAssertFalse(session.hasChanges)
     }
 
+    func testUndoingASavedStrokeErasesIt() {
+        var session = MapDrawingSession(base: MapDrawing(revision: 1))
+        session.add(stroke("local-01"))
+        session.rebase(onto: MapDrawing(revision: 2, strokes: session.strokes), saved: true)
+        XCTAssertFalse(session.hasChanges)
+        session.undo()
+        XCTAssertEqual(session.strokes, [])
+        XCTAssertTrue(session.hasChanges, "the server still has it")
+        session.redo()
+        XCTAssertEqual(session.strokes.map(\.id), ["local-01"])
+        XCTAssertFalse(session.hasChanges)
+    }
+
+    func testEditsMadeWhileASaveIsInFlightAreStillToSend() {
+        var live = MapDrawingSession(base: MapDrawing(revision: 1, strokes: [stroke("server-1"), stroke("server-2")]))
+        live.add(stroke("local-01"))
+        let sent = live
+        live.undo()
+        live.add(stroke("local-02"))
+        live.erase(["server-1"])
+        // Meanwhile the iPad had added one and erased server-2.
+        live.settle(sent: sent, saved: MapDrawing(revision: 3, strokes: [stroke("server-1"), stroke("ipad-001"),
+                                                                         stroke("local-01")]))
+        XCTAssertEqual(live.base.revision, 3)
+        XCTAssertEqual(live.strokes.map(\.id), ["ipad-001", "local-02"])
+        XCTAssertTrue(live.hasChanges)
+        live.undo()
+        XCTAssertEqual(live.strokes.map(\.id), ["server-1", "ipad-001", "local-02"])
+    }
+
+    func testASaveWithNothingNewLeavesNothingToSend() {
+        var live = MapDrawingSession(base: MapDrawing(revision: 1, strokes: [stroke("server-1")]))
+        live.add(stroke("local-01"))
+        live.settle(sent: live, saved: MapDrawing(revision: 2, strokes: live.strokes))
+        XCTAssertFalse(live.hasChanges)
+        XCTAssertTrue(live.canUndo)
+        XCTAssertEqual(live.strokes.map(\.id), ["server-1", "local-01"])
+    }
+
+    func testAnUnsentEraseOutlivesAnOlderOfflineCopy() {
+        let saved = MapDrawing(revision: 2, strokes: [stroke("local-01")])
+        var draft = MapDrawingSession(base: saved)
+        draft.erase(["local-01"])
+        // The copy on the phone is from before local-01 was saved.
+        XCTAssertEqual(MapDrawingSession.resume(draft, server: MapDrawing(revision: 1)), draft)
+        let onto = MapDrawingSession.resume(draft, server: MapDrawing(revision: 3, strokes: saved.strokes + [stroke("ipad-001")]))
+        XCTAssertEqual(onto.strokes.map(\.id), ["ipad-001"])
+        XCTAssertTrue(onto.hasChanges)
+        XCTAssertFalse(MapDrawingSession.resume(nil, server: saved).hasChanges)
+    }
+
+    func testTheKeptDayTakesTheConfirmedDrawingButNeverAnOlderOne() throws {
+        let day = try JSONDecoder().decode(DayGeo.self, from: Data(#"""
+        {"date":"2026-07-08","lines":[],"points":[],"stays":[],"pins":[],"drawing":{"revision":2,"strokes":[]}}
+        """#.utf8))
+        XCTAssertEqual(day.confirming(MapDrawing(revision: 3, strokes: [stroke("local-01")])).drawing.strokes.count, 1)
+        XCTAssertEqual(day.confirming(MapDrawing(revision: 1, strokes: [stroke("local-01")])), day)
+    }
+
     func testAnUnsavedEditSurvivesOnDisk() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
