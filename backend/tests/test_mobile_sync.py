@@ -432,3 +432,24 @@ def test_compaction_runs_even_when_the_briefing_is_off_or_fails(client, monkeypa
     monkeypatch.setattr(briefing_scheduler, 'run_nightly', explode)
     briefing_scheduler._tick(datetime(2026, 10, 9, 4, 0), None)
     assert compacted == [90, 90]
+
+
+def test_a_commentary_replicates_the_fic_and_chapter_it_was_written_over(client):
+    from backend.tests.test_fanfic_routes import make_fic
+    fic_id, (chapter_id,) = make_fic(chapters=[('Chapter One', 'words here')])
+    id = entry(client, 'thoughts on the chapter')
+    initial = start(client).json
+    assert initial['changes'][0]['data']['ficRefs'] == []
+    # The link is written after the entry (a recording is linked once it lands),
+    # so the link itself has to re-send the entry.
+    db = get_db()
+    db.execute('INSERT INTO journal_entry_fic_refs(id, journal_entry_id, fic_id, chapter_id, created_at)'
+               ' VALUES (?,?,?,?,?)', (str(ULID()), id, fic_id, chapter_id, 1))
+    db.commit()
+    delta = client.get('/api/mobile/sync', query_string={'cursor': initial['cursor']}).json
+    assert delta['changes'][0]['id'] == id
+    assert delta['changes'][0]['data']['ficRefs'] == [{'ficId': fic_id, 'chapterId': chapter_id}]
+    db.execute('DELETE FROM journal_entry_fic_refs WHERE journal_entry_id=?', (id,))
+    db.commit()
+    cleared = client.get('/api/mobile/sync', query_string={'cursor': delta['cursor']}).json
+    assert cleared['changes'][0]['data']['ficRefs'] == []

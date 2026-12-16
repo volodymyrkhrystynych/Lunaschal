@@ -349,6 +349,10 @@ private struct EntryCard: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                    ForEach(model.journalFicLabels[record.id] ?? [], id: \.self) { label in
+                        Label(label, systemImage: "books.vertical").font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                            .accessibilityIdentifier("journal-entry-fic")
+                    }
                     EntryWeatherText(weather: EntryWeather.parse(record.data?["weather"]?.string))
                     if let content = record.authored("content", fallback: record.journalContentFallback) {
                         AuthoredTextView(text: content).font(.body).lineLimit(10).multilineTextAlignment(.leading)
