@@ -21,6 +21,7 @@ PHONE = '100.105.26.15'
 def _own_ips(monkeypatch):
     monkeypatch.setattr(auth, '_SELF_TAILSCALE_IPS', {OWN_TAILSCALE})
     monkeypatch.delenv('LUNASCHAL_LOCAL_BYPASS', raising=False)
+    monkeypatch.delenv('TAILSCALE_HOSTNAME', raising=False)
 
 
 def _local(peer, host='localhost:5000', headers=None):
@@ -60,6 +61,35 @@ def test_a_local_proxy_relaying_another_device_is_not_local():
 def test_a_local_proxy_relaying_this_machine_is_local():
     assert _local('127.0.0.1', headers={'X-Forwarded-For': '127.0.0.1'})
     assert _local('127.0.0.1', headers={'X-Forwarded-For': OWN_TAILSCALE})
+    # `vite --host` listens on `::`, so it names IPv4 clients this way.
+    assert _local('127.0.0.1', headers={'X-Forwarded-For': f'::ffff:{OWN_TAILSCALE}'})
+    assert not _local('127.0.0.1', headers={'X-Forwarded-For': f'::ffff:{PHONE}'})
+
+
+def test_a_domain_pointed_at_loopback_is_not_local():
+    # DNS rebinding: a page open in this machine's browser.
+    for host in ('evil.example', 'evil.example:5000', 'localhost.evil.example', ''):
+        assert not _local('127.0.0.1', host=host), host
+        assert not _local(OWN_TAILSCALE, host=host), host
+
+
+def test_the_names_this_machine_goes_by_are_local():
+    for host in ('localhost', 'LOCALHOST:5000', '127.0.0.1:5000', '[::1]:5000', OWN_TAILSCALE):
+        assert _local('127.0.0.1', host=host), host
+    for host in ('kozak.tail20a78b.ts.net', 'kozak:5000', f'{OWN_TAILSCALE}:5000'):
+        assert _local(OWN_TAILSCALE, host=host), host
+
+
+def test_a_relay_that_names_nobody_is_not_local_under_the_tailscale_name(monkeypatch):
+    # `tailscale serve --tcp`: loopback peer, no X-Forwarded-For, any device.
+    monkeypatch.setenv('TAILSCALE_HOSTNAME', 'kozak.tail20a78b.ts.net')
+    assert not _local('127.0.0.1', host='kozak.tail20a78b.ts.net')
+
+
+def test_a_configured_hostname_is_local(monkeypatch):
+    assert not _local(OWN_TAILSCALE, host='luna.example')
+    monkeypatch.setenv('TAILSCALE_HOSTNAME', 'luna.example')
+    assert _local(OWN_TAILSCALE, host='luna.example:5000')
 
 
 def test_only_the_entry_the_proxy_added_counts():
@@ -74,9 +104,10 @@ def test_forwarding_headers_we_cannot_read_are_not_local():
 
 
 def test_the_bypass_can_be_switched_off(monkeypatch):
-    monkeypatch.setenv('LUNASCHAL_LOCAL_BYPASS', '0')
-    assert not _local('127.0.0.1')
-    assert not _local(OWN_TAILSCALE)
+    for value in ('0', 'false', 'no', 'off', ' OFF '):
+        monkeypatch.setenv('LUNASCHAL_LOCAL_BYPASS', value)
+        assert not _local('127.0.0.1'), value
+        assert not _local(OWN_TAILSCALE), value
 
 
 @pytest.fixture
