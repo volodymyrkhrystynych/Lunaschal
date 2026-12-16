@@ -81,7 +81,16 @@ public struct DayGeo: Codable, Equatable, Sendable {
     public let points: [[Double]]
     public let stays: [GeoStay]
     public let pins: [GeoPin]
-    public let drawing: MapDrawing
+    public private(set) var drawing: MapDrawing
+
+    /// The same day with a drawing the server has since confirmed, for the
+    /// copy kept on the phone. An older drawing never replaces a newer one.
+    public func confirming(_ newer: MapDrawing) -> DayGeo {
+        guard newer.revision > drawing.revision else { return self }
+        var day = self
+        day.drawing = newer
+        return day
+    }
 
     /// Every coordinate on the map, for framing it.
     public var coordinates: [(lat: Double, lon: Double)] {
@@ -143,6 +152,8 @@ public struct MapDrawingSession: Codable, Equatable, Sendable {
         switch edit {
         case .add(let stroke):
             added.removeAll { $0.id == stroke.id }
+            // Already saved: taking it back is an erase the server must hear of.
+            if base.strokes.contains(where: { $0.id == stroke.id }) { removed.insert(stroke.id) }
         case .remove(let strokes):
             for stroke in strokes {
                 removed.remove(stroke.id)
@@ -168,7 +179,7 @@ public struct MapDrawingSession: Codable, Equatable, Sendable {
         case .add(let stroke):
             removed.remove(stroke.id)
             added.removeAll { $0.id == stroke.id }
-            added.append(stroke)
+            if !base.strokes.contains(where: { $0.id == stroke.id }) { added.append(stroke) }
         case .remove(let strokes):
             for stroke in strokes { removed.insert(stroke.id) }
         }
@@ -190,6 +201,33 @@ public struct MapDrawingSession: Codable, Equatable, Sendable {
             removed = removed.filter { serverIDs.contains($0) || addedIDs.contains($0) }
             added.removeAll { serverIDs.contains($0.id) && !removed.contains($0.id) }
         }
+    }
+
+    /// A save of `sent`, an earlier copy of this session, landed as `saved`.
+    /// Whatever was drawn, erased or undone while it was in flight is what is
+    /// left to send, and the undo history stays.
+    public mutating func settle(sent: MapDrawingSession, saved: MapDrawing) {
+        let now = strokes
+        let nowIDs = Set(now.map(\.id))
+        let sentIDs = Set(sent.strokes.map(\.id))
+        let savedIDs = Set(saved.strokes.map(\.id))
+        base = saved
+        // Only strokes this sitting could see: one another device added in
+        // the meantime is missing here without having been erased here.
+        removed = sentIDs.subtracting(nowIDs).intersection(savedIDs)
+        // One that was already here when the save left and isn't in the result
+        // was erased by another device, and stays erased.
+        added = now.filter { !savedIDs.contains($0.id) && !sentIDs.contains($0.id) }
+    }
+
+    /// The session to open a day with: an edit left unsent last time, replayed
+    /// onto what the server has now. `server` can be the copy kept for offline,
+    /// which may be older than the drawing the edit was made on; replaying onto
+    /// that would drop an erase of a stroke it doesn't have yet.
+    public static func resume(_ draft: MapDrawingSession?, server: MapDrawing) -> MapDrawingSession {
+        guard var draft else { return MapDrawingSession(base: server) }
+        if draft.base.revision <= server.revision, draft.base != server { draft.rebase(onto: server) }
+        return draft
     }
 }
 

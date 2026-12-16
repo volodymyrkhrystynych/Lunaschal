@@ -19,16 +19,19 @@ struct DayMapView: View {
     let fallback: UIImage?
     @Environment(\.dismiss) private var dismiss
 
+    @StateObject private var editor: DayMapEditor
     @State private var geo: DayGeo?
     @State private var loaded = false
-    @State private var session: MapDrawingSession?
     @State private var camera: MapCameraPosition = .automatic
     @State private var mode: Mode = .look
     @State private var tool: MapStroke.Tool = .pen
     @State private var color = DayMapView.palette[0]
     @State private var selected: GeoPin?
-    @State private var status: String?
-    @State private var saving = false
+
+    init(model: CaptureModel, day: LocationDay, fallback: UIImage?) {
+        self.model = model; self.day = day; self.fallback = fallback
+        _editor = StateObject(wrappedValue: model.mapEditor(day.date))
+    }
 
     enum Mode: Equatable { case look, draw, erase }
 
@@ -41,13 +44,13 @@ struct DayMapView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { Task { await close() } }.disabled(saving)
+                        Button("Done") { close() }
                     }
-                    if session != nil {
+                    if editor.session != nil {
                         ToolbarItem(placement: .topBarLeading) {
                             Button(mode == .look ? "Draw" : "Stop drawing") {
                                 mode = mode == .look ? .draw : .look
-                                if mode == .look { Task { await save() } }
+                                if mode == .look { save() }
                             }
                             .accessibilityIdentifier("day-map-draw")
                         }
@@ -58,12 +61,12 @@ struct DayMapView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let geo, let session {
+        if let geo, let session = editor.session {
             ZStack(alignment: .bottom) {
                 map(geo, strokes: session.strokes)
                 VStack(spacing: 8) {
                     if let selected { pinCard(selected) }
-                    if let status {
+                    if let status = editor.status {
                         Text(status).font(.footnote).padding(8)
                             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                     }
@@ -183,10 +186,10 @@ struct DayMapView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Colour \(hex)")
             }
-            Button { session?.undo(); keepDraft() } label: { Image(systemName: "arrow.uturn.backward") }
-                .disabled(!(session?.canUndo ?? false)).accessibilityLabel("Undo")
-            Button { session?.redo(); keepDraft() } label: { Image(systemName: "arrow.uturn.forward") }
-                .disabled(!(session?.canRedo ?? false)).accessibilityLabel("Redo")
+            Button { editor.edit { $0.undo() } } label: { Image(systemName: "arrow.uturn.backward") }
+                .disabled(!(editor.session?.canUndo ?? false)).accessibilityLabel("Undo")
+            Button { editor.edit { $0.redo() } } label: { Image(systemName: "arrow.uturn.forward") }
+                .disabled(!(editor.session?.canRedo ?? false)).accessibilityLabel("Redo")
         }
         .padding(10)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -228,12 +231,11 @@ struct DayMapView: View {
             proxy.convert(CGPoint(x: p.x, y: p.y), from: .local).map { [$0.latitude, $0.longitude] }
         }
         guard !coords.isEmpty else { return }
-        session?.add(MapStroke(tool: tool, color: color, width: width, points: coords))
-        keepDraft()
+        editor.edit { $0.add(MapStroke(tool: tool, color: color, width: width, points: coords)) }
     }
 
     private func erase(at point: CGPoint, proxy: MapProxy) {
-        guard let strokes = session?.strokes else { return }
+        guard let strokes = editor.session?.strokes else { return }
         let hit = strokes.filter { stroke in
             let line = stroke.points.compactMap { p in
                 proxy.convert(CLLocationCoordinate2D(latitude: p[0], longitude: p[1]), to: .local)
@@ -243,13 +245,7 @@ struct DayMapView: View {
                                           radius: max(14, stroke.width / 2 + 6))
         }
         guard !hit.isEmpty else { return }
-        session?.erase(Set(hit.map(\.id)))
-        keepDraft()
-    }
-
-    private func keepDraft() {
-        status = nil
-        if let session { try? model.mapDrawingDrafts.store(session, day: day.date) }
+        editor.edit { $0.erase(Set(hit.map(\.id))) }
     }
 
     // MARK: Loading and saving
@@ -259,31 +255,20 @@ struct DayMapView: View {
         geo = fresh
         loaded = true
         guard let fresh else { return }
-        var start = MapDrawingSession(base: fresh.drawing)
-        // An edit left unsent last time is replayed onto what the server has now.
-        if var draft = model.mapDrawingDrafts.load(day.date) {
-            if draft.base != fresh.drawing { draft.rebase(onto: fresh.drawing) }
-            start = draft
-        }
-        session = start
+        editor.open(fresh.drawing)
         camera = Self.frame(fresh)
-        if start.hasChanges { await save() }
+        save()
     }
 
-    private func save() async {
-        guard let current = session, current.hasChanges, !saving else { return }
-        saving = true
-        let (saved, message) = await model.saveDrawing(current, date: day.date)
-        // Strokes drawn while the save was in flight are kept: only replace
-        // the session if nothing changed under it.
-        if session == current { session = saved }
-        status = message
-        saving = false
+    /// Not awaited, and not tied to this view: closing the map must neither
+    /// wait for the server nor cancel the save.
+    private func save() {
+        Task { await model.saveDrawing(editor) }
     }
 
-    private func close() async {
+    private func close() {
         mode = .look
-        await save()
+        save()
         dismiss()
     }
 

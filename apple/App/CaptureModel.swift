@@ -82,6 +82,8 @@ final class CaptureModel: ObservableObject {
     @Published var locationDays: [LocationDay] = []
     /// Each finished month's movement as a video (backend/location/timelapse.py).
     @Published var timelapses: [MonthTimelapse] = []
+    /// Day-map drawings being sent, by day (PlacesModel.swift).
+    var savingMapEditors: [String: DayMapEditor] = [:]
     @Published var locationPatterns: LocationPatterns?
     let location = LocationProvider()
     /// The Workout page: queued sets, and the server's recent exercises and workouts.
