@@ -152,6 +152,8 @@ def render_timelapse(month: str):
         timelapse.month_days(month)
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
+    if month >= timelapse.month_key(day_key_for()):
+        return jsonify({'error': 'that month is not over yet'}), 400
     if timelapse.version(month) is None:
         return jsonify({'error': 'no trail recorded that month'}), 404
     if timelapse.is_current(month):

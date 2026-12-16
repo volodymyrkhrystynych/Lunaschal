@@ -2,6 +2,7 @@
 what each frame shows, the files, the routes and the scheduler. Tiles are off;
 the one real encode is skipped where ffmpeg isn't installed."""
 import datetime as dt
+import os
 import shutil
 import subprocess
 from datetime import datetime
@@ -9,6 +10,7 @@ from datetime import datetime
 import pytest
 from PIL import Image
 
+from backend.day_boundary import day_key_for
 from backend.db.connection import get_db
 from backend.location import ingest, timelapse, timelapse_scheduler, trail
 from backend.location.trail import Fix
@@ -55,6 +57,15 @@ def test_position_is_interpolated_and_holds_at_a_stay():
     assert timelapse.position_at(fixes, 50) == (43.5, -79.0)
     assert timelapse.position_at(fixes, 600) == (44.0, -78.0)
     assert timelapse.position_at(fixes, 5000) == (45.0, -78.0)
+
+
+def test_a_stay_is_not_movement_until_the_phone_leaves():
+    office = Fix(9 * 3600, 43.65, -79.38, 'visit', departed=17 * 3600)
+    home = Fix(17 * 3600 + 1800, 43.70, -79.38)
+    assert timelapse.moving_spans(trail.segments([office, home])) == [(17 * 3600, 17 * 3600 + 1800)]
+    # A minute into a half-hour trip, the dot is a thirtieth of the way.
+    lat, _ = timelapse.position_at([office, home], 17 * 3600 + 60)
+    assert lat == pytest.approx(43.65 + 0.05 / 30)
 
 
 def test_a_trip_out_of_town_does_not_set_the_framing():
@@ -122,6 +133,59 @@ def test_a_real_render_is_a_playable_mp4(client):
     assert res.status_code == 206 and res.mimetype == 'video/mp4'
 
 
+def _fake_encode(images, out, size, fps=timelapse.FPS):
+    for _ in images:
+        pass
+    out.write_bytes(b'video')
+
+
+def test_a_render_without_its_map_is_drawn_again(monkeypatch):
+    _walk('2026-07-02')
+    monkeypatch.setenv('LOCATION_TILE_URL', 'https://tiles.invalid/{z}/{x}/{y}.png')
+    monkeypatch.setattr(timelapse, '_encode', _fake_encode)
+    small = {'size': (64, 36), 'frames_per_day': 1}
+    blank = timelapse.render_month(MONTH, fetch_tile=lambda z, x, y: None, **small)
+    assert timelapse.current_file(MONTH) == blank  # watchable meanwhile
+    assert not timelapse.is_current(MONTH)
+    whole = timelapse.render_month(MONTH, fetch_tile=lambda z, x, y: Image.new('RGB', (256, 256)), **small)
+    assert whole.name != blank.name and timelapse.is_current(MONTH)
+    assert not blank.exists()
+
+
+def test_with_tiles_off_a_plain_map_is_finished(monkeypatch):
+    _walk('2026-07-02')
+    monkeypatch.setattr(timelapse, '_encode', _fake_encode)
+    timelapse.render_month(MONTH, size=(64, 36), frames_per_day=1)
+    assert timelapse.is_current(MONTH)
+
+
+def test_a_frame_that_fails_to_draw_stops_the_encoder(monkeypatch, tmp_path):
+    started = []
+    real = subprocess.Popen
+
+    def popen(cmd, **kw):
+        started.append(real(['cat'], **kw))
+        return started[0]
+    monkeypatch.setattr(timelapse.shutil, 'which', lambda name: name if name == 'ffmpeg' else None)
+    monkeypatch.setattr(timelapse.subprocess, 'Popen', popen)
+
+    def images():
+        yield Image.new('RGB', (4, 4))
+        raise RuntimeError('bad frame')
+    with pytest.raises(RuntimeError, match='bad frame'):
+        timelapse._encode(images(), tmp_path / 'x.mp4', (4, 4))
+    assert started[0].poll() is not None
+
+
+def test_an_abandoned_partial_is_swept(tmp_path):
+    old, new = tmp_path / '.2026-07-ab.1.part.mp4', tmp_path / '.2026-07-ab.2.part.mp4'
+    old.write_bytes(b'x')
+    new.write_bytes(b'x')
+    os.utime(old, (0, 0))
+    timelapse._sweep_partials(tmp_path)
+    assert not old.exists() and new.exists()
+
+
 def _fake_render(month: str) -> str:
     """A rendered month's files, without ffmpeg."""
     ver = timelapse.version(month)
@@ -153,6 +217,8 @@ def test_render_on_request(client, monkeypatch):
     monkeypatch.setattr(timelapse, 'render_month', lambda m: rendered.append(m))
     assert client.post('/api/location/timelapses/2026-99').status_code == 400
     assert client.post(f'/api/location/timelapses/{MONTH}').status_code == 404
+    current = timelapse.month_key(day_key_for())
+    assert client.post(f'/api/location/timelapses/{current}').status_code == 400
     _walk('2026-07-02')
     assert client.post(f'/api/location/timelapses/{MONTH}').status_code == 202
     _fake_render(MONTH)

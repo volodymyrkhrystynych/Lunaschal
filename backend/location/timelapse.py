@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -157,7 +158,16 @@ def frame_times(start: float, end: float, moving: list[tuple[float, float]], fra
 
 def moving_spans(segments: list[trail.Segment]) -> list[tuple[float, float]]:
     """When the phone was going somewhere: every segment that covers ground."""
-    return [(s.a.ts, s.b.ts) for s in segments if s.b.ts > s.a.ts and trail.distance_m(s.a, s.b) > 30]
+    return [(_left(s.a), s.b.ts) for s in segments
+            if s.b.ts > _left(s.a) and trail.distance_m(s.a, s.b) > 30]
+
+
+def _left(fix: trail.Fix) -> float:
+    """When the phone set off from `fix`. A stay is dated at its arrival, so a
+    day at the office would otherwise count as movement until the trip home."""
+    if fix.kind in trail.STAY_KINDS and fix.departed:
+        return max(fix.ts, fix.departed)
+    return fix.ts
 
 
 def position_at(fixes: list[trail.Fix], t: float) -> tuple[float, float] | None:
@@ -170,9 +180,10 @@ def position_at(fixes: list[trail.Fix], t: float) -> tuple[float, float] | None:
         last = fixes[-1]
         return last.lat, last.lon
     a, b = fixes[i - 1], fixes[i]
-    if a.kind in trail.STAY_KINDS and (a.departed or a.ts) >= t:
+    left = _left(a)
+    if t <= left:
         return a.lat, a.lon
-    f = (t - a.ts) / (b.ts - a.ts) if b.ts > a.ts else 1.0
+    f = (t - left) / (b.ts - left) if b.ts > left else 1.0
     return a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f
 
 
@@ -319,6 +330,13 @@ def current_file(month: str) -> Path | None:
     return found[-1] if found else None
 
 
+def _untiled(ver: str) -> str:
+    """The version a video gets when map tiles were missing from it: still
+    worth watching, never current, so it is drawn again. Its own version,
+    because the file is served as immutable and the redraw needs a new URL."""
+    return ver + 'b'
+
+
 def is_current(month: str) -> bool:
     ver = version(month)
     return ver is not None and video_path(month, ver).is_file()
@@ -346,6 +364,16 @@ def _encode(images, out: Path, size, fps=FPS) -> None:
         proc.kill()
         err = proc.stderr.read() if proc.stderr else b''
         raise TimelapseUnavailable(f'ffmpeg failed: {err.decode(errors="replace")[-300:]}') from e
+    finally:
+        # Drawing a frame can raise too, and ffmpeg would wait on its stdin for good.
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        try:
+            proc.stdin.close()
+        except OSError:  # unsent bytes of a frame it will never read
+            pass
+        proc.stderr.close()
 
 
 def render_month(month: str, *, size=SIZE, fetch_tile=None, frames_per_day=FRAMES_PER_DAY) -> Path | None:
@@ -360,8 +388,16 @@ def render_month(month: str, *, size=SIZE, fetch_tile=None, frames_per_day=FRAME
         if out.is_file():
             return out
         out.parent.mkdir(parents=True, exist_ok=True)
+        _sweep_partials(out.parent)
         partial = out.with_name(f'.{out.stem}.{os.getpid()}.part.mp4')
         last = {}
+        missing = []
+
+        def tile(z, x, y):
+            image = (fetch_tile or tiles.fetch_tile)(z, x, y)
+            if image is None and tiles.tile_url():  # with tiles off, plain is the finished look
+                missing.append((z, x, y))
+            return image
 
         def keep_last(images):
             for image in images:
@@ -370,7 +406,10 @@ def render_month(month: str, *, size=SIZE, fetch_tile=None, frames_per_day=FRAME
 
         days = _load(month, now)
         try:
-            _encode(keep_last(frames(days, size, fetch_tile, frames_per_day)), partial, size)
+            _encode(keep_last(frames(days, size, tile, frames_per_day)), partial, size)
+            if missing:
+                log.warning('timelapse %s: %d map tiles unavailable, will be drawn again', month, len(missing))
+                out = video_path(month, _untiled(ver))
             if 'image' in last:
                 last['image'].save(poster_path(out), 'JPEG', quality=85)
             os.replace(partial, out)
@@ -381,6 +420,17 @@ def render_month(month: str, *, size=SIZE, fetch_tile=None, frames_per_day=FRAME
                 old.unlink(missing_ok=True)
         log.info('timelapse %s rendered: %s', month, out.name)
         return out
+
+
+def _sweep_partials(folder: Path) -> None:
+    """Files a render left when the server stopped under it. An hour old at
+    least: one run from the command line may be going on beside this one."""
+    for path in folder.glob('.*.part.mp4'):
+        try:
+            if time.time() - path.stat().st_mtime > 3600:
+                path.unlink()
+        except OSError:
+            pass
 
 
 def video_url(month: str, ver: str) -> str:
