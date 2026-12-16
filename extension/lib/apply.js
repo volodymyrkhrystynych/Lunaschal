@@ -20,74 +20,139 @@ const tabKey = tabId => `tab:${tabId}`;
 
 // Job boards that host many employers, each under its own first path segment
 // for the whole application (`boards.greenhouse.io/acme/jobs/1/…`). Anywhere
-// else the host is the company: a careers site, a Workday tenant, or a board
-// like SmartRecruiters whose apply step leaves the company's path.
+// else the host is the company: a careers site, or a Workday tenant.
 const SHARED_BOARDS = new Set([
   'boards.greenhouse.io',
-  'job-boards.greenhouse.io',
+  'boards.eu.greenhouse.io',
   'jobs.lever.co',
+  'jobs.eu.lever.co',
   'jobs.ashbyhq.com',
   'apply.workable.com',
+  'jobs.smartrecruiters.com',
 ]);
 
-/**
- * The part of a URL one company's application stays inside: the host, plus
- * the company's path segment on a shared board. Moving to another company's
- * posting leaves it; the next page of the same application does not.
- */
-export function applicationScope(url) {
+function parse(url) {
   try {
-    const { host, pathname } = new URL(url);
-    const h = host.toLowerCase();
-    if (!SHARED_BOARDS.has(h)) return h;
-    const first = pathname.split('/').filter(Boolean)[0] || '';
-    return `${h}/${first.toLowerCase()}`;
+    const { host, pathname, searchParams } = new URL(url);
+    return {
+      // Greenhouse serves the same boards at both of these.
+      host: host.toLowerCase().replace(/^job-boards\./, 'boards.'),
+      parts: pathname.split('/').filter(Boolean),
+      pathname,
+      searchParams,
+    };
   } catch {
     return null;
   }
 }
 
+/**
+ * The part of a URL one company's applications stay inside: the host, plus
+ * the company's path segment on a shared board.
+ */
+export function applicationScope(url) {
+  const at = parse(url);
+  if (!at) return null;
+  if (!SHARED_BOARDS.has(at.host)) return at.host;
+  let company = at.parts[0] || '';
+  // SmartRecruiters' apply step: /oneclick-ui/company/<company>/…
+  if (company === 'oneclick-ui') company = at.parts[2] || '';
+  // Greenhouse's embedded form: /embed/job_app?for=<company>
+  if (company === 'embed') company = at.searchParams.get('for') || '';
+  return `${at.host}/${company.toLowerCase()}`;
+}
+
+/**
+ * Which of a company's postings a URL names, or null where it does not say
+ * (a later step, a thank-you page, a careers site of unknown shape).
+ */
+export function postingId(url) {
+  const at = parse(url);
+  if (!at) return null;
+  const query =
+    at.searchParams.get('gh_jid') ||
+    (at.parts[0] === 'embed' && at.searchParams.get('token'));
+  if (query) return query;
+  const patterns = [
+    /\/jobs\/(\d+)/, // Greenhouse, iCIMS
+    /\/j\/([^/]+)/, // Workable
+    /\/job\/(?:.*\/)?([^/]+_[^/]+)/, // Workday
+    /\/careers\/(\d+)/, // BambooHR
+    /^\/[^/]+\/([0-9a-f]{8}-[0-9a-f-]{27})/i, // Lever, Ashby
+    /^\/[^/]+\/(\d{6,})/, // SmartRecruiters
+  ];
+  for (const pattern of patterns) {
+    const found = pattern.exec(at.pathname);
+    if (found) return found[1].toLowerCase();
+  }
+  return null;
+}
+
+/** Whether `url` can still be the application linked while on `from`. */
+function sameApplication(from, url) {
+  if (applicationScope(from) !== applicationScope(url)) return false;
+  const [a, b] = [postingId(from), postingId(url)];
+  return !a || !b || a === b;
+}
+
 export function createApplyHandlers({ api, fetchResume, memory }) {
-  /** `url` is where the link was made; without one it holds on any page. */
-  async function rememberApplication(tabId, applicationId, url = null) {
+  async function matchOnServer(url) {
+    const found = await api(
+      `/api/jobs/applications/for-url?url=${encodeURIComponent(url)}`
+    );
+    return found?.application?.id || null;
+  }
+
+  /**
+   * `url` is where the link was made; without one it holds on any page.
+   * `over` is what the server said that page was when a person said otherwise.
+   */
+  async function rememberApplication(
+    tabId,
+    applicationId,
+    url = null,
+    over = null
+  ) {
     await memory.set(tabKey(tabId), {
       id: applicationId,
-      scope: url ? applicationScope(url) : null,
+      url,
+      over,
+      checked: url,
     });
   }
 
   /**
-   * Which application this tab is. A choice made by hand in the popup wins,
-   * and so does an earlier URL match, while the tab stays on the same
-   * company's pages; once it leaves them, the server matches the new URL,
-   * strictly — `urlmatch.py` returns nothing rather than a guess, since
-   * answers get filed under whatever this says.
+   * Which application this tab is; answers get filed under whatever this says.
+   *
+   * The server is asked about every new address, and a match there wins: the
+   * same tab goes from one posting to the next, often at the same company.
+   * Only an address it cannot place (the later steps of a form) falls back to
+   * what the tab was before, and then only while nothing says it has moved to
+   * another posting. The one match that loses is the one a person has already
+   * overruled by choosing by hand.
    */
   async function applicationForTab(tabId, url) {
     const stored = await memory.get(tabKey(tabId));
-    const remembered =
-      typeof stored === 'string' ? { id: stored, scope: null } : stored;
-    const here = url ? applicationScope(url) : null;
-    if (
-      remembered?.id &&
-      (!remembered.scope || !here || remembered.scope === here)
-    ) {
-      return remembered.id;
-    }
+    const known = typeof stored === 'string' ? { id: stored } : stored;
+    if (known?.id && (!known.url || !url || known.checked === url))
+      return known.id;
     if (!url) return null;
-    const found = await api(
-      `/api/jobs/applications/for-url?url=${encodeURIComponent(url)}`
-    );
-    const id = found?.application?.id || null;
-    if (id) await rememberApplication(tabId, id, url);
-    return id;
+    const matched = await matchOnServer(url);
+    const holds = Boolean(known?.id) && sameApplication(known.url, url);
+    if (matched && !(holds && matched === known.over)) {
+      await rememberApplication(tabId, matched, url);
+      return matched;
+    }
+    if (!holds) return null;
+    await memory.set(tabKey(tabId), { ...known, checked: url });
+    return known.id;
   }
 
   async function requireApplication(tabId, url) {
     const applicationId = await applicationForTab(tabId, url);
     if (!applicationId) {
       throw new Error(
-        'No application is linked to this tab. Pick one from the Lunaschal menu.'
+        'No application is linked to this tab. Choose one in the bar or the Lunaschal menu first.'
       );
     }
     return applicationId;
@@ -129,7 +194,8 @@ export function createApplyHandlers({ api, fetchResume, memory }) {
     },
 
     async chooseApplication({ tabId, applicationId, url }) {
-      await rememberApplication(tabId, applicationId, url);
+      const over = url ? await matchOnServer(url).catch(() => null) : null;
+      await rememberApplication(tabId, applicationId, url, over);
       return { ok: true };
     },
 

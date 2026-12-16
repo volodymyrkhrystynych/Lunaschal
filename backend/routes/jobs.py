@@ -1096,7 +1096,9 @@ def answer_kit(application_id):
             cleaned.append({
                 'label': str(q['label'])[:500],
                 'type': kind if kind in answers_mod.QUESTION_TYPES else 'text',
-                'options': [str(o) for o in (q.get('options') or []) if o][:30],
+                # Every option, or the candidate's own country goes missing
+                # from the list it is matched against.
+                'options': [str(o)[:300] for o in (q.get('options') or []) if o][:1000],
                 # The field's own HTML hint (`postal-code`), read before the label.
                 'autocomplete': str(q.get('autocomplete') or '')[:64],
             })

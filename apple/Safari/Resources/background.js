@@ -108,7 +108,7 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
       const tabId = message.tabId ?? sender.tab?.id ?? null;
-      const url = message.url ?? sender.tab?.url ?? null;
+      const url = message.url ?? sender.tab?.url ?? sender.url ?? null;
       try {
         sendResponse({
           ok: true,
@@ -139,11 +139,11 @@ browser.action.onClicked.addListener(async tab => {
     await browser.tabs.sendMessage(tab.id, { type: 'showOverlay' });
   } catch {
     await browser.scripting.insertCSS({
-      target: { tabId: tab.id },
+      target: { tabId: tab.id, allFrames: true },
       files: ['content.css'],
     });
     await browser.scripting.executeScript({
-      target: { tabId: tab.id },
+      target: { tabId: tab.id, allFrames: true },
       files: ['content.js'],
     });
     await browser.tabs

@@ -36,8 +36,10 @@ const DETAIL = {
 };
 
 describe('the shared application handlers', () => {
-  it('matches a tab by URL once, then remembers it for the next page', async () => {
+  it('matches a tab by URL, and keeps it on a later step the server cannot place', async () => {
     const server = fakeServer({
+      '/api/jobs/applications/for-url?url=https%3A%2F%2Fboards.example%2F1%2Fpage-2':
+        { application: null },
       '/api/jobs/applications/for-url': { application: { id: 'A1' } },
       '/api/jobs/applications/A1': DETAIL,
     });
@@ -55,9 +57,16 @@ describe('the shared application handlers', () => {
       hasResume: true,
       recordedCount: 2,
     });
-    await handlers.status({ tabId: 7, url: 'https://boards.example/1/page-2' });
+    for (let i = 0; i < 3; i += 1) {
+      const next = await handlers.status({
+        tabId: 7,
+        url: 'https://boards.example/1/page-2',
+      });
+      expect(next.application.id).toBe('A1');
+    }
+    // Once per address, not once per message.
     expect(server.calls.filter(c => c.path.includes('for-url'))).toHaveLength(
-      1
+      2
     );
   });
 
@@ -173,7 +182,7 @@ describe('which application a tab is', () => {
         'https://boards.greenhouse.io/globex/jobs/9'
       )
     ).toBe('G1');
-    expect(server.calls).toHaveLength(2);
+    expect(server.calls).toHaveLength(3);
   });
 
   it("forgets a match on another company's page that the server cannot place", async () => {
@@ -227,6 +236,68 @@ describe('which application a tab is', () => {
   });
 });
 
+describe('two postings at one company', () => {
+  const at = n => `https://boards.greenhouse.io/acme/jobs/${n}`;
+  const forUrl = table => async path => {
+    const url = new URL(path, 'https://x').searchParams.get('url');
+    return { application: table[url] ? { id: table[url] } : null };
+  };
+  const tab = api =>
+    createApplyHandlers({ api, fetchResume: null, memory: memory() });
+
+  it('follows the tab from one to the other', async () => {
+    const apply = tab(forUrl({ [at(1)]: 'A1', [at(2)]: 'A2' }));
+    expect(await apply.applicationForTab(1, at(1))).toBe('A1');
+    expect(await apply.applicationForTab(1, at(2))).toBe('A2');
+  });
+
+  it('does not file a posting it has no application for under the last one', async () => {
+    const apply = tab(forUrl({ [at(1)]: 'A1' }));
+    expect(await apply.applicationForTab(1, at(1))).toBe('A1');
+    expect(await apply.applicationForTab(1, at(2))).toBeNull();
+    expect(
+      await apply.applicationForTab(1, 'https://boards.greenhouse.io/acme')
+    ).toBe('A1');
+  });
+
+  it('a hand choice overrules the match on its own posting, not on the next', async () => {
+    const apply = tab(
+      forUrl({ [at(1)]: 'A1', [`${at(1)}?step=2`]: 'A1', [at(2)]: 'A2' })
+    );
+    await apply.handlers.chooseApplication({
+      tabId: 1,
+      applicationId: 'B',
+      url: at(1),
+    });
+    expect(await apply.applicationForTab(1, at(1))).toBe('B');
+    expect(await apply.applicationForTab(1, `${at(1)}?step=2`)).toBe('B');
+    expect(await apply.applicationForTab(1, at(2))).toBe('A2');
+  });
+});
+
+describe('postingId', () => {
+  it.each([
+    ['https://job-boards.eu.greenhouse.io/acme/jobs/12', '12'],
+    ['https://boards.greenhouse.io/embed/job_app?for=acme&token=12', '12'],
+    ['https://acme.com/careers?gh_jid=12', '12'],
+    [
+      'https://jobs.lever.co/acme/0a1b2c3d-1111-2222-3333-444455556666/apply',
+      '0a1b2c3d-1111-2222-3333-444455556666',
+    ],
+    ['https://apply.workable.com/acme/j/AB12/apply/', 'ab12'],
+    [
+      'https://acme.wd5.myworkdayjobs.com/en-US/c/job/Toronto/Dev_R1/apply',
+      'dev_r1',
+    ],
+    ['https://jobs.smartrecruiters.com/Acme/743999-dev', '743999'],
+    ['https://acme.com/thanks', null],
+    ['nope', null],
+  ])('%s → %s', async (url, id) => {
+    const { postingId } = await import('./apply.js');
+    expect(postingId(url)).toBe(id);
+  });
+});
+
 describe('applicationScope', () => {
   it('is the company path on a shared board and the host anywhere else', async () => {
     const { applicationScope } = await import('./apply.js');
@@ -242,6 +313,12 @@ describe('applicationScope', () => {
       applicationScope(
         'https://jobs.smartrecruiters.com/oneclick-ui/company/Acme/123'
       )
+    );
+    expect(
+      applicationScope('https://jobs.smartrecruiters.com/Globex/123')
+    ).not.toBe(applicationScope('https://jobs.smartrecruiters.com/Acme/123'));
+    expect(applicationScope('https://job-boards.eu.greenhouse.io/Acme/1')).toBe(
+      'boards.eu.greenhouse.io/acme'
     );
     expect(applicationScope('https://careers.acme.com/jobs/1')).toBe(
       applicationScope('https://careers.acme.com/apply/1')

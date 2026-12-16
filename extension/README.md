@@ -85,12 +85,24 @@ one copy of the form code). Only two files are Safari's own, under
   boards** (Greenhouse, Lever, Ashby, Workday, iCIMS, SmartRecruiters,
   Workable, BambooHR), unlike the desktop's inject-on-click: tapping through
   Safari's extension menu on every page of a Workday form is too much on a
-  phone. Anywhere else, tap Lunaschal in that menu and the bar appears.
+  phone. Anywhere else, tap Lunaschal in that menu and the bar appears. It runs in
+  frames too, so a board embedded in a company's own page gets its bar.
 
 To turn it on: Settings → Apps → Safari → Extensions → Lunaschal, then allow it
 on the job sites (or all websites). No context menu, no dictation (the
 keyboard's own does that) and no screenshot with the fill record — iOS Safari
 offers none of the three.
+
+The bar's top line says **which application the form is for**, since everything
+filled is recorded against it. It is matched from the posting's address as soon
+as the page opens, and kept through the steps after it; a new posting in the
+same tab is matched afresh, even at the same company. When nothing matches it
+says "Choose application…", and tapping it lists the ones with a resume ready.
+
+A fill rechecks each field right before writing, so typing while the answers
+load wins. Undo skips fields changed since. The panel and bar are closed shadow
+roots whose buttons ignore clicks the page makes up, so a page cannot read the
+candidate's answers off them or press Fill itself.
 
 Not verified on a device yet: everything above passes its unit tests and the
 archive check, but no live form has been filled in Safari on an iPhone.

@@ -88,50 +88,48 @@
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  const AFFIRMATIVE = /^\s*(yes|true|y|1)\b/i;
-
-  /** Pick the option whose text or value best matches `answer`. */
-  function selectOption(el, answer) {
-    const wanted = String(answer).trim().toLowerCase();
-    const options = Array.from(el.options || []);
-    const match =
-      options.find(o => o.text.trim().toLowerCase() === wanted) ||
-      options.find(o => o.value.trim().toLowerCase() === wanted) ||
-      options.find(o => o.text.trim().toLowerCase().includes(wanted)) ||
-      options.find(
-        o => wanted.includes(o.text.trim().toLowerCase()) && o.text.trim()
-      );
-    if (!match) return false;
-    setNativeValue(el, match.value);
-    return true;
-  }
-
+  /** Put `answer` in the field. False when the field cannot hold it as given. */
   function fillOne(field, answer) {
     if (!answer) return false;
     const el = field.element;
-    const tag = el.tagName.toLowerCase();
     const type = (el.getAttribute('type') || '').toLowerCase();
+    const { matchOption, radioGroup, radioOption } = fieldsModule;
 
-    if (tag === 'select') return selectOption(el, answer);
+    if (el.tagName.toLowerCase() === 'select') {
+      const options = Array.from(el.options || []);
+      let at = matchOption(
+        options.map(o => o.textContent || o.value),
+        answer
+      );
+      if (at < 0)
+        at = matchOption(
+          options.map(o => o.value),
+          answer
+        );
+      if (at < 0) return false;
+      setNativeValue(el, options[at].value);
+      return true;
+    }
 
     if (type === 'checkbox') {
-      setChecked(el, AFFIRMATIVE.test(answer));
+      const said = /^\s*(yes|true|no|false)\s*$/i.exec(answer)?.[1];
+      // Only a plain yes or no is about the box. "Canadian citizen" is not,
+      // and leaving it unticked would count as having answered no.
+      if (!said) return false;
+      setChecked(el, /^(yes|true)$/i.test(said));
       return true;
     }
 
     if (type === 'radio') {
-      const group = Array.from(
-        (el.form || document).querySelectorAll(
-          `input[type="radio"][name="${CSS.escape(el.name)}"]`
-        )
-      );
-      const wanted = String(answer).trim().toLowerCase();
-      const chosen =
-        group.find(r => (r.value || '').trim().toLowerCase() === wanted) ||
-        group.find(r => labelTextFor(r).toLowerCase() === wanted) ||
-        group.find(r => labelTextFor(r).toLowerCase().includes(wanted));
-      if (!chosen) return false;
-      setChecked(chosen, true);
+      const group = radioGroup(el);
+      let at = matchOption(group.map(radioOption), answer);
+      if (at < 0)
+        at = matchOption(
+          group.map(r => r.value),
+          answer
+        );
+      if (at < 0) return false;
+      setChecked(group[at], true);
       return true;
     }
 
@@ -139,18 +137,44 @@
     return true;
   }
 
-  function labelTextFor(el) {
-    const forLabel = el.id
-      ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`)
-      : null;
-    return (
-      el.closest('label')?.textContent ||
-      forLabel?.textContent ||
-      el.value ||
-      ''
-    )
-      .replace(/\s+/g, ' ')
-      .trim();
+  /**
+   * Carry out a plan, one undo step and one record per field that took it.
+   *
+   * Answers take seconds to come back and the form is live all that time, so
+   * each field is looked at again right before it is written: one the person
+   * has typed in since, or the page has thrown away, is left alone. `missed`
+   * is the indexes of fields that could not hold their answer.
+   */
+  function applyPlan(batch, plan) {
+    const undo = [];
+    const filled = [];
+    const missed = [];
+    for (const step of plan) {
+      const field = batch[step.index];
+      if (!field.element.isConnected || fieldsModule.hasValue(field.element))
+        continue;
+      const saved = fillWithUndo(field, step.answer, step.source);
+      if (!saved) {
+        missed.push(step.index);
+        continue;
+      }
+      undo.push(saved);
+      filled.push({
+        label: field.label,
+        answer: step.answer,
+        source: step.source,
+      });
+    }
+    return { undo, filled, missed };
+  }
+
+  /** Fill one field; returns what Undo needs, or null if it did not take. */
+  function fillWithUndo(field, answer, source) {
+    const before = snapshot(field.element);
+    const prior = filledBy.get(field.element);
+    if (!fillOne(field, answer)) return null;
+    noteFilled(field, source);
+    return { ...before, prior, after: currentValue(field) };
   }
 
   // ------------------------------------------------------------------------
@@ -181,7 +205,9 @@
   // ------------------------------------------------------------------------
   //
   // In a shadow root so the page's CSS cannot restyle it into invisibility,
-  // which on a heavily-styled careers page is otherwise a matter of time.
+  // which on a heavily-styled careers page is otherwise a matter of time. A
+  // closed one, and its buttons ignore clicks the page makes up: otherwise the
+  // page could read the candidate's answers off it, or press Fill itself.
 
   let host = null;
   let shadow = null;
@@ -190,11 +216,12 @@
     if (shadow) return shadow;
     host = document.createElement('div');
     host.id = 'lunaschal-apply-root';
-    shadow = host.attachShadow({ mode: 'open' });
+    shadow = host.attachShadow({ mode: 'closed' });
     shadow.innerHTML = `
       <style>
         .panel {
           position: fixed; right: 16px; bottom: 76px; width: min(340px, calc(100vw - 32px));
+          box-sizing: border-box;
           max-height: 60vh; overflow-y: auto; z-index: 2147483647;
           font: 13px/1.45 system-ui, sans-serif; color: #f4f4f5;
           background: #18181b; border: 1px solid #3f3f46; border-radius: 10px;
@@ -214,6 +241,7 @@
         .badge.unanswered { color: #fbbf24; border-color: #78350f; }
         .error { color: #fca5a5; }
         .actions { display: flex; gap: 6px; margin-top: 10px; }
+        .actions.list { flex-direction: column; }
         button.act { flex: 1; cursor: pointer; padding: 6px 8px; border-radius: 6px;
                      border: 1px solid #3f3f46; background: #27272a; color: #f4f4f5; }
         button.act:hover { background: #3f3f46; }
@@ -231,8 +259,15 @@
     return shadow;
   }
 
-  function render({ title, items = [], error = '', actions = [] }) {
+  function render({
+    title,
+    items = [],
+    error = '',
+    actions = [],
+    list = false,
+  }) {
     const root = panel();
+    placePanel();
     root.querySelector('.title').textContent = title || 'Lunaschal';
 
     const body = root.querySelector('.body');
@@ -262,11 +297,14 @@
 
     const bar = root.querySelector('.actions');
     bar.textContent = '';
+    bar.classList.toggle('list', list);
     for (const action of actions) {
       const button = document.createElement('button');
       button.className = 'act';
       button.textContent = action.label;
-      button.addEventListener('click', action.onClick);
+      button.addEventListener('click', event => {
+        if (event.isTrusted) action.onClick();
+      });
       bar.appendChild(button);
     }
   }
@@ -325,6 +363,9 @@
       });
       return;
     }
+    // Before the answers are asked for: what is typed while they are on
+    // their way is the candidate's own.
+    noteSeen(found);
 
     render({
       title: `Answering ${found.length} question${found.length === 1 ? '' : 's'}…`,
@@ -351,22 +392,9 @@
     // A field that already holds something is left alone — typed by the
     // candidate, or filled by the ATS from the resume. See lib/fill.js.
     const { planFill, sourceToRecord } = await lib('fill');
-    noteSeen(found);
-    const filled = [];
-    const batchUndo = [];
-    for (const step of planFill(found, answers).plan) {
-      const field = found[step.index];
-      const before = snapshot(field.element);
-      if (fillOne(field, step.answer)) {
-        batchUndo.push(before);
-        filled.push({
-          label: field.label,
-          answer: step.answer,
-          source: step.source,
-        });
-        noteFilled(field, step.source);
-      }
-    }
+    const first = applyPlan(found, planFill(found, answers).plan);
+    const filled = first.filled;
+    const batchUndo = first.undo;
 
     // Some ATSes reveal follow-up questions only after a select, checkbox, or
     // radio answer fires its change handlers. Re-scan a bounded number of
@@ -392,19 +420,9 @@
           render({ title: 'Lunaschal', error: error.message });
           return;
         }
-        for (const step of planFill(batch, nextAnswers).plan) {
-          const field = batch[step.index];
-          const before = snapshot(field.element);
-          if (fillOne(field, step.answer)) {
-            batchUndo.push(before);
-            filled.push({
-              label: field.label,
-              answer: step.answer,
-              source: step.source,
-            });
-            noteFilled(field, step.source);
-          }
-        }
+        const more = applyPlan(batch, planFill(batch, nextAnswers).plan);
+        batchUndo.push(...more.undo);
+        filled.push(...more.filled);
         found.push(...batch);
         answers.push(...nextAnswers);
       }
@@ -475,13 +493,8 @@
     const type = (el.getAttribute('type') || '').toLowerCase();
     if (type === 'checkbox') return el.checked ? 'Yes' : 'No';
     if (type === 'radio') {
-      const group = Array.from(
-        (el.form || document).querySelectorAll(
-          `input[type="radio"][name="${CSS.escape(el.name)}"]`
-        )
-      );
-      const chosen = group.find(r => r.checked);
-      return chosen ? labelTextFor(chosen) : null;
+      const chosen = fieldsModule.radioGroup(el).find(r => r.checked);
+      return chosen ? fieldsModule.radioOption(chosen) : null;
     }
     if (el.tagName.toLowerCase() === 'select') {
       // The option's text, which is what an answer names; its value is
@@ -565,8 +578,12 @@
         });
         return;
       }
-      if (fillOne({ element: el, label }, answer.answer)) {
-        noteFilled({ element: el, label }, answer.source);
+      if (!fillWithUndo({ element: el, label }, answer.answer, answer.source)) {
+        render({
+          title: 'This field could not take the answer',
+          items: [{ label, answer: answer.answer, source: answer.source }],
+        });
+        return;
       }
       render({
         title: 'Filled',
@@ -636,11 +653,7 @@
     const type = (el.getAttribute('type') || '').toLowerCase();
     if (type === 'checkbox') return { el, checked: el.checked };
     if (type === 'radio') {
-      const group = Array.from(
-        (el.form || document).querySelectorAll(
-          `input[type="radio"][name="${CSS.escape(el.name)}"]`
-        )
-      );
+      const group = fieldsModule.radioGroup(el);
       return { el, radio: group, chosen: group.find(r => r.checked) || null };
     }
     return { el, value: el.value };
@@ -668,7 +681,38 @@
 
   let bar = null;
 
+  // A form embedded in the company's own page runs in a frame as tall as the
+  // form, which never scrolls: "fixed" there can be far off the screen, and
+  // every field counts as visible. Only an IntersectionObserver can see past
+  // the frame's edge, and it says where the screen is in the frame's terms.
+  const embedded = window.top !== window;
+  let frameView = null;
+
+  function measureFrame() {
+    return new Promise(resolve => {
+      const observer = new IntersectionObserver(entries => {
+        observer.disconnect();
+        const r = entries[entries.length - 1].intersectionRect;
+        if (r.width && r.height)
+          frameView = {
+            width: r.width,
+            height: r.height,
+            left: r.left,
+            top: r.top,
+          };
+        resolve();
+      });
+      observer.observe(document.documentElement);
+    });
+  }
+
+  async function visibleArea() {
+    if (embedded) await measureFrame();
+    return visual();
+  }
+
   function visual() {
+    if (frameView) return frameView;
     const vv = window.visualViewport;
     return vv
       ? {
@@ -678,6 +722,32 @@
           top: vv.offsetTop,
         }
       : { width: innerWidth, height: innerHeight, left: 0, top: 0 };
+  }
+
+  /** Keep the panel beside the bar, on whichever side of it has the room. */
+  function placePanel() {
+    if (!shadow || !bar) return;
+    const view = visual();
+    const at = bar.el.getBoundingClientRect();
+    const above = at.top - view.top;
+    const below = view.top + view.height - at.bottom;
+    const el = shadow.querySelector('.panel');
+    el.style.bottom = 'auto';
+    el.style.top = `${above > below ? at.top - 8 : at.bottom + 8}px`;
+    el.style.transform = above > below ? 'translateY(-100%)' : 'none';
+    el.style.maxHeight = `${Math.max(80, Math.min(view.height * 0.6, Math.max(above, below) - 20))}px`;
+  }
+
+  /** Follow the outer page's scrolling, which the frame gets no event for. */
+  function followFrame() {
+    if (!embedded) return;
+    setInterval(async () => {
+      if (document.hidden) return;
+      const was = JSON.stringify(frameView);
+      await measureFrame();
+      if (JSON.stringify(frameView) === was) return;
+      placeBar();
+    }, 400);
   }
 
   async function placeBar() {
@@ -696,6 +766,7 @@
     const at = fromStored(stored, size, view);
     bar.el.style.left = `${at.x + view.left}px`;
     bar.el.style.top = `${at.y + view.top}px`;
+    placePanel();
   }
 
   async function showBar() {
@@ -705,7 +776,7 @@
     }
     const host = document.createElement('div');
     host.id = 'lunaschal-apply-bar';
-    const root = host.attachShadow({ mode: 'open' });
+    const root = host.attachShadow({ mode: 'closed' });
     root.innerHTML = `
       <style>
         .bar {
@@ -715,7 +786,12 @@
           box-shadow: 0 8px 24px rgba(0,0,0,.4); touch-action: none;
           font: 13px/1 system-ui, sans-serif; color: #f4f4f5;
           -webkit-user-select: none; user-select: none;
+          flex-wrap: wrap; max-width: min(460px, calc(100vw - 24px));
+          box-sizing: border-box;
         }
+        .app { flex: 1 1 100%; text-align: left; overflow: hidden;
+               text-overflow: ellipsis; white-space: nowrap; color: #a1a1aa; }
+        .app.none { color: #fbbf24; }
         .grip { padding: 8px 4px; color: #71717a; cursor: grab; }
         button {
           font: inherit; color: inherit; background: #27272a; cursor: pointer;
@@ -727,6 +803,7 @@
         .bar.collapsed button:not(.toggle) { display: none; }
       </style>
       <div class="bar" role="toolbar" aria-label="Lunaschal">
+        <button class="app none" title="The application this form is for. Tap to change it.">Choose application…</button>
         <span class="grip" aria-hidden="true">⋮⋮</span>
         <button class="fill" title="Fill the empty fields on screen from your profile and saved answers">Fill visible</button>
         <button class="draft" title="Write an answer for the field you were last in">Draft field</button>
@@ -740,6 +817,7 @@
     bar = { host, el };
 
     const actions = {
+      app: chooseApplication,
       fill: fillVisible,
       draft: draftField,
       next: nextEmpty,
@@ -761,7 +839,7 @@
     for (const [name, run] of Object.entries(actions)) {
       el.querySelector(`.${name}`).addEventListener('click', event => {
         event.preventDefault();
-        if (dragged) return;
+        if (dragged || !event.isTrusted) return;
         run();
       });
     }
@@ -804,6 +882,7 @@
       );
       el.style.left = `${at.x + view.left}px`;
       el.style.top = `${at.y + view.top}px`;
+      placePanel();
     });
     const end = event => {
       if (!start || event.pointerId !== start.id) return;
@@ -829,7 +908,10 @@
     // The keyboard opening shrinks the visual viewport; follow it.
     window.visualViewport?.addEventListener('resize', placeBar);
     window.visualViewport?.addEventListener('scroll', placeBar);
+    if (embedded) await measureFrame();
+    showApplication();
     await placeBar();
+    followFrame();
     // A fill that creates the bar has already pushed its undo step.
     el.querySelector('.undo').hidden = undoStack.length === 0;
   }
@@ -837,7 +919,7 @@
   /** Empty fields on screen, filled from what the candidate has already said. */
   async function fillVisible() {
     const { collectFields, isInViewport } = await fields();
-    const view = visual();
+    const view = await visibleArea();
     const onScreen = collectFields(document).filter(
       f => !f.filled && isInViewport(f.element, view)
     );
@@ -845,6 +927,7 @@
       render({ title: 'Nothing empty on screen', items: [] });
       return;
     }
+    noteSeen(onScreen);
     render({ title: `Filling ${onScreen.length}…` });
     const { planFill, fillSummary } = await lib('fill');
     let answers;
@@ -864,25 +947,13 @@
       return;
     }
     const { plan, needsYou } = planFill(onScreen, answers);
-    const batchUndo = [];
-    const filled = [];
-    for (const step of plan) {
-      const field = onScreen[step.index];
-      const before = snapshot(field.element);
-      if (fillOne(field, step.answer)) {
-        batchUndo.push(before);
-        filled.push({
-          label: field.label,
-          answer: step.answer,
-          source: step.source,
-        });
-        noteFilled(field, step.source);
-      } else {
-        needsYou.push({ index: step.index, sensitive: false });
-      }
-    }
-    needsYou.forEach(n => markNeedsYou(onScreen[n.index].element));
-    if (batchUndo.length) undoStack.push(batchUndo);
+    const { undo, filled, missed } = applyPlan(onScreen, plan);
+    missed.forEach(index => needsYou.push({ index, sensitive: false }));
+    needsYou
+      .map(n => onScreen[n.index].element)
+      .filter(el => !fieldsModule.hasValue(el))
+      .forEach(markNeedsYou);
+    if (undo.length) undoStack.push(undo);
     await showBar();
     render({ title: fillSummary(filled.length, needsYou), items: [] });
     recordFilled(filled).catch(() => {});
@@ -909,6 +980,7 @@
       });
       return;
     }
+    const asked = currentValue({ element: el });
     render({ title: `Drafting “${label}”…` });
     try {
       const { answers } = await send('answerQuestions', {
@@ -931,12 +1003,23 @@
         });
         return;
       }
-      const before = snapshot(el);
-      // Asked for this field by name, so it may replace what is there.
-      if (fillOne({ element: el, label }, answer.answer)) {
-        undoStack.push([before]);
-        noteFilled({ element: el, label }, answer.source);
+      // Asked for this field by name, so it may replace what is there, but
+      // not what was typed while the draft was being written.
+      const changed =
+        currentValue({ element: el }) !== asked && fieldsModule.hasValue(el);
+      const saved =
+        !changed &&
+        fillWithUndo({ element: el, label }, answer.answer, answer.source);
+      if (!saved) {
+        render({
+          title: changed
+            ? 'You typed here meanwhile, so this was not put in'
+            : 'This field could not take the answer',
+          items: [{ label, answer: answer.answer, source: answer.source }],
+        });
+        return;
       }
+      undoStack.push([saved]);
       await showBar();
       render({
         title: 'Drafted — check it',
@@ -973,26 +1056,113 @@
     lastEditable = target;
   }
 
+  /** The same value, give or take how the page formats it ("+1 416…"). */
+  function sameValue(a, b) {
+    const bare = v =>
+      String(v ?? '')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, '');
+    return bare(a) === bare(b);
+  }
+
   function undoLast() {
     const batch = undoStack.pop();
     if (!batch) return;
-    batch.slice().reverse().forEach(restore);
-    // What Lunaschal filled is no longer in the form: forget it, so a later
-    // save does not call the restored value the candidate's edit, and say so
-    // to the server, which recorded the fill as it went in.
     const undone = [];
-    for (const saved of batch) {
+    let kept = 0;
+    for (const saved of batch.slice().reverse()) {
+      // Changed since it was filled: that is the candidate's now.
+      if (!sameValue(currentValue({ element: saved.el }), saved.after)) {
+        kept += 1;
+        continue;
+      }
       const entry = filledBy.get(saved.el);
-      if (!entry) continue;
-      filledBy.delete(saved.el);
-      if (entry.label)
-        undone.push({ label: entry.label, answer: '', source: 'unanswered' });
+      restore(saved);
+      // What Lunaschal filled is no longer in the form: go back to what was
+      // known before, so a later save does not call the restored value the
+      // candidate's edit, and tell the server, which recorded the fill.
+      if (saved.prior) filledBy.set(saved.el, saved.prior);
+      else filledBy.delete(saved.el);
+      if (entry?.label)
+        undone.push({
+          label: entry.label,
+          answer: saved.prior?.answer ?? '',
+          source: saved.prior?.source ?? 'unanswered',
+        });
     }
     recordFilled(undone).catch(() => {});
     if (bar) bar.el.querySelector('.undo').hidden = undoStack.length === 0;
+    const count = batch.length - kept;
     render({
-      title: `Undid ${batch.length} field${batch.length === 1 ? '' : 's'}`,
+      title:
+        `Undid ${count} field${count === 1 ? '' : 's'}` +
+        (kept ? ` · kept ${kept} you changed` : ''),
       items: [],
+    });
+  }
+
+  // ------------------------------------------------------------------------
+  // Which application this is
+  // ------------------------------------------------------------------------
+  //
+  // Asked as soon as the page opens, the posting as much as its form: the
+  // posting's address is the one the server knows, and the steps after it
+  // often are not. Shown in the bar, because everything filled is recorded
+  // against it.
+
+  let application = null;
+
+  async function refreshApplication() {
+    try {
+      ({ application } = await send('status'));
+    } catch {
+      application = null;
+    }
+    showApplication();
+  }
+
+  function showApplication() {
+    const chip = bar?.el.querySelector('.app');
+    if (!chip) return;
+    chip.textContent = application
+      ? `${application.company || 'Unknown company'} · ${application.title || 'Untitled'}`
+      : 'Choose application…';
+    chip.classList.toggle('none', !application);
+    placeBar();
+  }
+
+  /** Pick by hand, for a page no posting's address could be matched to. */
+  async function chooseApplication() {
+    render({ title: 'Loading applications…' });
+    let applications;
+    try {
+      ({ applications } = await send('readyApplications'));
+    } catch (error) {
+      render({ title: 'Lunaschal', error: error.message });
+      return;
+    }
+    if (!applications?.length) {
+      render({
+        title: 'Lunaschal',
+        error: 'No application has a resume ready yet.',
+      });
+      return;
+    }
+    render({
+      title: 'Which application is this?',
+      list: true,
+      actions: applications.map(a => ({
+        label: `${a.company || 'Unknown company'} · ${a.title || 'Untitled'}`,
+        onClick: async () => {
+          try {
+            await send('chooseApplication', { applicationId: a.id });
+            await refreshApplication();
+            render({ title: `Filling for ${a.company || a.title}` });
+          } catch (error) {
+            render({ title: 'Lunaschal', error: error.message });
+          }
+        },
+      })),
     });
   }
 
@@ -1001,14 +1171,27 @@
    * load (most ATSes are single-page apps) are polled for a few seconds.
    */
   async function showWhenThereIsAForm(attempt = 0) {
+    const here = pageUrl();
     const { collectFields } = await fields();
     if (collectFields(document).length) {
       showBar();
     } else if (attempt < 10) {
-      setTimeout(() => showWhenThereIsAForm(attempt + 1), 1000);
+      setTimeout(() => {
+        if (pageUrl() === here) showWhenThereIsAForm(attempt + 1);
+      }, 1000);
     }
   }
-  showWhenThereIsAForm();
+
+  // Most boards go from the posting to its form without loading a page.
+  let seenUrl = null;
+  function watchAddress() {
+    if (pageUrl() === seenUrl) return;
+    seenUrl = pageUrl();
+    refreshApplication();
+    showWhenThereIsAForm();
+  }
+  watchAddress();
+  setInterval(watchAddress, 1000);
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const actions = {
@@ -1032,6 +1215,10 @@
       },
       fillVisible: () => {
         fillVisible();
+        return { ok: true };
+      },
+      undo: () => {
+        undoLast();
         return { ok: true };
       },
     };

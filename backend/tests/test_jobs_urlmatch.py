@@ -4,6 +4,8 @@ Strictness is the whole point: the extension records answers against whatever
 this returns, so a confident wrong match files an interview answer under the
 wrong employer. Ambiguity must resolve to None, not to a best guess.
 """
+import pytest
+
 from backend.jobs import urlmatch
 
 
@@ -178,3 +180,31 @@ def test_the_route_is_not_shadowed_by_the_application_detail_route(client):
     found = client.get('/api/jobs/applications/for-url', query_string={'url': ''})
     assert found.status_code == 200
     assert 'application' in found.get_json()
+
+
+# --------------------------------------------------------------------------
+# the form is the posting
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize('form,posting', [
+    ('https://jobs.lever.co/acme/1f-2e/apply', 'https://jobs.lever.co/acme/1f-2e'),
+    ('https://jobs.eu.lever.co/acme/1f-2e/apply', 'https://jobs.eu.lever.co/acme/1f-2e'),
+    ('https://jobs.ashbyhq.com/acme/1f-2e/application', 'https://jobs.ashbyhq.com/acme/1f-2e'),
+    ('https://apply.workable.com/acme/j/AB12/apply/', 'https://apply.workable.com/acme/j/AB12/'),
+    ('https://acme.wd5.myworkdayjobs.com/en-US/careers/job/Toronto/Dev_R1/apply/applyManually',
+     'https://acme.wd5.myworkdayjobs.com/careers/job/Toronto/Dev_R1'),
+    ('https://job-boards.greenhouse.io/acme/jobs/1', 'https://boards.greenhouse.io/acme/jobs/1'),
+    ('https://job-boards.eu.greenhouse.io/acme/jobs/1', 'https://boards.eu.greenhouse.io/acme/jobs/1'),
+    ('https://boards.greenhouse.io/embed/job_app?for=acme&token=1', 'https://boards.greenhouse.io/acme/jobs/1'),
+])
+def test_a_boards_apply_step_is_the_posting_it_applies_to(form, posting):
+    assert urlmatch.normalize(form) == urlmatch.normalize(posting)
+    assert urlmatch.best_match(form, [{'id': 'a', 'url': posting}])['id'] == 'a'
+
+
+def test_only_a_known_boards_apply_step_is_dropped():
+    assert urlmatch.normalize('https://acme.com/jobs/1/apply') != urlmatch.normalize('https://acme.com/jobs/1')
+    assert (urlmatch.normalize('https://jobs.lever.co/acme/1/apply')
+            != urlmatch.normalize('https://jobs.lever.co/acme/2'))
+    # A company really called "apply" is not an apply step.
+    assert urlmatch.normalize('https://jobs.lever.co/apply') == 'jobs.lever.co/apply'

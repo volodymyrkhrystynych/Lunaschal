@@ -608,3 +608,70 @@ BANK_TABLE = [
                          ids=[row[0] for row in BANK_TABLE])
 def test_saved_answer_table(asked, saved_q, saved_a, expected):
     assert answers.bank_answer(asked, [{'question': saved_q, 'answer': saved_a}]) == expected
+
+
+# ---- a yes/no option is only picked by a yes or a no
+
+YN = ['Yes', 'No']
+LONG_YN = ['Yes, I am authorized', 'No, I am not authorized', 'Prefer not to say']
+
+
+@pytest.mark.parametrize('value,options,expected', [
+    ('Authorized to work in Canada, no sponsorship required', YN, None),
+    ('No sponsorship required; Canadian citizen', YN, None),
+    ('Citizen - no restrictions', YN, None),
+    ('Yes, no problem', YN, 'Yes'),
+    ('Yes, for Toronto.', YN, 'Yes'),
+    ("No, I won't", YN, 'No'),
+    ("No I don't", YN, 'No'),
+    ('no', LONG_YN, 'No, I am not authorized'),
+    ('Yes', LONG_YN, 'Yes, I am authorized'),
+    ('Prefer not to say', LONG_YN, 'Prefer not to say'),
+    ('Yes', ['Yes, full time', 'Yes, part time', 'No'], None),
+])
+def test_a_yes_no_option_needs_a_yes_or_a_no(value, options, expected):
+    assert answers._matching_option(value, options) == expected
+
+
+def test_a_no_about_sponsorship_does_not_answer_authorization():
+    person = dict(PERSON, work_authorization="No, I don't need sponsorship")
+    assert answers.profile_answer('Are you legally authorized to work in Canada?', person,
+                                  kind='boolean', options=YN) is None
+
+
+def test_a_lone_checkbox_takes_only_a_yes_or_a_no():
+    ask = 'Are you legally authorized to work in Canada?'
+    assert answers.profile_answer(ask, TABLE_PROFILE, kind='boolean') is None
+    yes = dict(PERSON, work_authorization='Yes, citizen')
+    assert answers.profile_answer(ask, yes, kind='boolean') == 'Yes'
+
+
+@pytest.mark.parametrize('label', [
+    'Do you identify as LGBTQ+?', 'Marital status', 'Religion', 'Have you ever been arrested?',
+    'Do you identify as non-binary?', 'Are you a person of colour?', 'National origin',
+    'Social Insurance Number', 'Are you pregnant?',
+])
+def test_more_questions_only_the_candidate_answers(label):
+    assert answers.is_sensitive(label)
+
+
+def test_the_options_say_what_an_unreadable_question_asks(monkeypatch):
+    monkeypatch.setattr(answers, 'is_ai_configured', lambda: True)
+    monkeypatch.setattr(answers, 'chat_json', _boom)
+    result = answers.answer_questions([
+        {'label': 'Question 12', 'type': 'boolean', 'options': ['Male', 'Female', 'Decline to say']},
+        {'label': 'Question 13', 'type': 'boolean',
+         'options': ['Yes, I have a disability', 'No, I do not have a disability']},
+    ], LOADED, JOB)
+    assert [(r['answer'], r['sensitive']) for r in result] == [('', True), ('', True)]
+
+
+def test_a_very_long_list_is_matched_whole_and_never_drafted(monkeypatch):
+    monkeypatch.setattr(answers, 'is_ai_configured', lambda: True)
+    monkeypatch.setattr(answers, 'chat_json', _boom)
+    places = [f'Place {i}' for i in range(200)] + ['Canada']
+    result = answers.answer_questions([
+        {'label': 'Country', 'type': 'select', 'options': places},
+        {'label': 'Favourite place', 'type': 'select', 'options': places},
+    ], {'profile': PERSON | {'country': 'Canada'}, 'answers': []}, JOB)
+    assert [r['answer'] for r in result] == ['Canada', '']

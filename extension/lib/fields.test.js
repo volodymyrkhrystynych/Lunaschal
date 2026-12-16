@@ -11,6 +11,7 @@ import {
   isFillable,
   isInViewport,
   optionsFor,
+  matchOption,
 } from './fields.js';
 
 /**
@@ -253,6 +254,47 @@ describe('collectFields', () => {
     const fields = collectFields(document);
     expect(fields).toHaveLength(1);
     expect(fields[0].options).toEqual(['Yes', 'No']);
+  });
+
+  it.each([
+    [
+      'a legend',
+      `<fieldset><legend>Gender *</legend>
+       <label><input type="radio" name="g"> Male</label>
+       <label><input type="radio" name="g"> Female</label></fieldset>`,
+    ],
+    [
+      'a named radiogroup',
+      `<p id="t">Gender</p><div role="radiogroup" aria-labelledby="t">
+       <label><input type="radio" name="g"> Male</label>
+       <label><input type="radio" name="g"> Female</label></div>`,
+    ],
+    [
+      'text above the group, each button in its own row',
+      `<p>Something else</p><div><p>Gender</p>
+       <div><input type="radio" name="g" id="m"><label for="m">Male</label></div>
+       <div><input type="radio" name="g" id="f"><label for="f">Female</label></div></div>`,
+    ],
+  ])('asks a radio group by its question, from %s', (_, html) => {
+    mount(html);
+    const [field] = collectFields(document);
+    expect([field.label, field.options]).toEqual([
+      'Gender',
+      ['Male', 'Female'],
+    ]);
+  });
+
+  it('never passes an option off as the question', () => {
+    mount(`<label><input type="radio" name="q_12"> Male</label>
+           <label><input type="radio" name="q_12"> Female</label>`);
+    expect(collectFields(document)[0].label).toBe('Q 12');
+  });
+
+  it('matches an answer to an option exactly', () => {
+    expect(matchOption(['Female', 'Male'], 'male')).toBe(1);
+    expect(matchOption(['Yes *', 'No'], 'Yes')).toBe(0);
+    expect(matchOption(['Northern Ireland', 'Norway'], 'No')).toBe(-1);
+    expect(matchOption(['Yes', 'No'], '')).toBe(-1);
   });
 
   it('drops fields with no derivable label rather than asking about ""', () => {

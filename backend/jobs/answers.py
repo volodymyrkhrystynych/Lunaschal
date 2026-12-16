@@ -26,6 +26,10 @@ logger = logging.getLogger(__name__)
 
 MAX_TOKENS = 2048
 MAX_QUESTIONS = 40
+# A longer list (every country, every university) is matched against what the
+# candidate saved and never drafted: cutting it down would leave the model
+# choosing among the first few.
+MAX_MODEL_OPTIONS = 100
 MAX_JD_CHARS = 4000
 MAX_STEER_CHARS = 2000
 
@@ -146,16 +150,23 @@ _PAST_ROLE = re.compile(
 # plausible guess here is worse than a blank: it is a statement about someone's
 # identity or legal status, made in their name.
 _SENSITIVE = re.compile(
-    r'\b(gender|sex|race|racial|ethnic(ity)?|hispanic|latin[oax]|veteran|disabilit(y|ies)|disabled'
-    r'|sexual orientation|transgender|lgbt|pronouns?|indigenous|aboriginal|first nations|visible minority'
-    r'|sponsor(ship)?|visa|criminal|convict(ed|ion)?|felony|offen[cs]e|background check'
+    r'\b(gender|sex|male|female|non ?binary|race|racial|ethnic(ity)?|hispanic|latin[oax]|veteran|disabilit(y|ies)|disabled'
+    r'|sexual orientation|transgender|lgbt[a-z0-9]*|pronouns?|indigenous|aboriginal|first nations|visible minority'
+    r'|(person|people) of colou?r|religio(n|us)|marital status|pregnan(t|cy)|neurodiver(gent|se|sity)'
+    r'|sponsor(ship)?|visa|criminal|convict(ed|ion)?|felony|offen[cs]e|arrest(s|ed)?|misdemeanou?r|background check'
+    r'|national origin|nationality|social (insurance|security)|ssn|sin'
     r'|citizenship|immigration|date of birth|birth ?date|age)\b'
 )
 
 
-def is_sensitive(label: str) -> bool:
-    """True when the question must never be answered by the model."""
-    return bool(_SENSITIVE.search(_normalize(label)))
+def is_sensitive(label: str, options: list[str] | None = None) -> bool:
+    """True when the question must never be answered by the model.
+
+    The options count too. A form whose question could not be read ("Question
+    12") still offers "Male / Female" or "Yes, I have a disability", and those
+    say what it asks.
+    """
+    return any(_SENSITIVE.search(_normalize(text)) for text in (label, *(options or [])))
 
 
 # Spellings of one subject, so "disabled" and "disability" are the same question.
@@ -165,6 +176,10 @@ _SENSITIVE_STEMS = {
     'conviction': 'convict', 'offence': 'offense', 'pronouns': 'pronoun',
     'birthdate': 'date of birth', 'birth date': 'date of birth', 'sex': 'gender',
     'latino': 'latin', 'latina': 'latin', 'latinx': 'latin',
+    'male': 'gender', 'female': 'gender', 'non binary': 'gender', 'nonbinary': 'gender',
+    'religious': 'religion', 'pregnant': 'pregnancy', 'ssn': 'social security',
+    'sin': 'social insurance', 'misdemeanour': 'misdemeanor',
+    'arrests': 'arrest', 'arrested': 'arrest',
 }
 
 
@@ -243,7 +258,7 @@ def profile_answer(question: str, profile: dict, *, autocomplete: str = '',
     status; only an answer the candidate wrote for such questions may fill it.
     """
     label = _normalize(question)
-    sensitive = is_sensitive(question)
+    sensitive = is_sensitive(question, options)
     for slug in _candidate_slugs(label, autocomplete):
         if sensitive and slug in _CONTACT_SLUGS:
             continue
@@ -252,10 +267,22 @@ def profile_answer(question: str, profile: dict, *, autocomplete: str = '',
             value = _eeo_part(value, label, kind)
         if not value:
             return None
-        if kind in ('select', 'boolean') and options:
-            return _matching_option(value, options)
-        return value
+        if (slug == 'work_authorization' and kind in ('select', 'boolean') and _opening(value) == 'no'
+                and _sensitive_terms(value) - _sensitive_terms(label)):
+            # "No, I don't need a visa" is the answer to a different question.
+            return None
+        return _fit(value, kind, options)
     return None
+
+
+def _fit(value: str, kind: str, options: list[str] | None) -> str | None:
+    """`value` as this field can hold it: one of its options, or a plain yes or
+    no for a lone checkbox ("Canadian citizen" neither ticks nor clears one)."""
+    if kind in ('select', 'boolean') and options:
+        return _matching_option(value, options)
+    if kind == 'boolean':
+        return {'yes': 'Yes', 'no': 'No'}.get(_opening(value))
+    return value
 
 
 def _eeo_part(value: str, label: str, kind: str) -> str | None:
@@ -310,8 +337,24 @@ def _content_words(words: list[str]) -> set[str]:
     return {w for w in words if w not in _NEGATIONS and w != 't'}
 
 
+# The yes or no a statement opens with. "No sponsorship required" and "No
+# restrictions" open with a quantity, not an answer, so a "no" only counts when
+# it stands alone ("No", "No, I…", "No I don't").
+_OPENING = re.compile(r'^\s*(?:(yes)\b|(no)(?=\s*(?:$|[^\w\s])|\s+i\b))', re.IGNORECASE)
+
+
+def _opening(text: str) -> str | None:
+    """'yes' or 'no' when the text answers a yes/no question outright."""
+    found = _OPENING.match(text or '')
+    return found and (found[1] or found[2]).lower()
+
+
 def _matching_option(value: str, options: list[str]) -> str | None:
     """The option that is this value, or that this value plainly names.
+
+    Where the options answer yes or no, only a value that itself opens with one
+    may pick it. "Authorized to work in Canada, no sponsorship required" has a
+    "no" in it and would otherwise tell an employer the candidate may not work.
 
     Containment is by whole words, never characters: "Yes, I am now
     authorized" contains the letters of "No". And an option is only a match if
@@ -323,6 +366,11 @@ def _matching_option(value: str, options: list[str]) -> str | None:
     for option in options:
         if _normalize(option) == wanted:
             return option
+    if any(_opening(o) for o in options):
+        said = _opening(value)
+        options = [o for o in options if _opening(o) == said]
+        if said:
+            return options[0] if len(options) == 1 else None
     wanted_words = wanted.split()
     negated = _negated(wanted_words)
     same_sense = [(o, _normalize(o).split()) for o in options]
@@ -511,13 +559,13 @@ def answer_questions(
             resolved.append({'answer': direct, 'source': 'profile'})
             continue
         saved = bank_answer(label, bank)
-        if saved and kind in ('select', 'boolean') and options:
-            saved = _matching_option(saved, options)
+        if saved:
+            saved = _fit(saved, kind, options)
         if saved:
             resolved.append({'answer': saved, 'source': 'bank'})
             continue
         resolved.append(None)
-        if not facts_only and not is_sensitive(label):
+        if not facts_only and not is_sensitive(label, options) and len(options) <= MAX_MODEL_OPTIONS:
             pending.append((i, q))
 
     if pending and is_ai_configured():
@@ -547,6 +595,6 @@ def answer_questions(
             'options': q.get('options') or [],
             'answer': entry['answer'],
             'source': entry['source'],
-            'sensitive': entry['source'] == 'unanswered' and is_sensitive(q.get('label') or ''),
+            'sensitive': entry['source'] == 'unanswered' and is_sensitive(q.get('label') or '', q.get('options')),
         })
     return out
