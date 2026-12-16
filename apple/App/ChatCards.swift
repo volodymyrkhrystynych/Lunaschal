@@ -528,7 +528,13 @@ private struct TodoRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .onTapGesture { if todo.hasMoreToShow { withAnimation { open.toggle() } } }
+            .onTapGesture {
+                guard todo.hasMoreToShow else { return }
+                // Folding removes the title field, and its save on losing focus
+                // with it, so a title being edited is saved here.
+                if open { Task { await chat.rename(todo, to: title) } }
+                withAnimation { open.toggle() }
+            }
             .accessibilityAddTraits(todo.hasMoreToShow ? .isButton : [])
             .accessibilityHint(todo.hasMoreToShow ? (open ? "Collapses the to-do" : "Shows the whole to-do") : "")
             // A row tied to a to-do or habit already is one; sending it would
