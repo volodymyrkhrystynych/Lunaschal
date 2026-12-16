@@ -112,6 +112,15 @@ def test_a_question_starts_in_the_ask_phase():
         tasks.create('r', 'x', mode='yolo')
 
 
+def test_a_do_task_starts_when_it_runs(monkeypatch):
+    # It has no plan, so `running` is the first state that is work.
+    t = tasks.create('r', 'Fix it', mode='build')
+    assert t['startedAt'] is None
+    started = tasks.set_status(t['id'], 'running')['startedAt']
+    assert started is not None
+    assert tasks.set_status(t['id'], 'running')['startedAt'] == started
+
+
 def test_answering_is_in_flight_and_answered_waits(monkeypatch):
     seen = []
     tasks.add_listener(lambda t, s: seen.append(s))

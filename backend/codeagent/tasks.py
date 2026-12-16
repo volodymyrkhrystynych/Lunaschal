@@ -133,7 +133,8 @@ def set_status(task_id: str, status: str, **fields) -> dict:
     db = get_db()
     now = _now()
     extra = dict(fields)
-    if status in ('answering', 'planning') and 'started_at' not in extra:
+    # A Do task has no plan to wait for, so `running` is its first state.
+    if status in ('answering', 'planning', 'running') and 'started_at' not in extra:
         row = db.execute('SELECT started_at FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
         if row and row['started_at'] is None:
             extra['started_at'] = now
