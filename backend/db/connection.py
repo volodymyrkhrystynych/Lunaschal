@@ -2484,6 +2484,10 @@ def _ensure_away_profile_settings(db: sqlite3.Connection) -> None:
         if name not in cols:
             db.execute(f'ALTER TABLE settings ADD COLUMN {name} {definition}')
     db.commit()
+    state = {r[1] for r in db.execute('PRAGMA table_info(away_profile_state)')}
+    if state and 'applied_model' not in state:
+        db.execute('ALTER TABLE away_profile_state ADD COLUMN applied_model TEXT')
+        db.commit()
 
 
 def _ensure_gaming_session(db: sqlite3.Connection) -> None:

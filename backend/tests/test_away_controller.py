@@ -13,6 +13,8 @@ MIN = 60
 class FakeDesktop:
     """Windows keyed by app name; `close` removes them, `reopen` restores them."""
 
+    available = True
+
     def __init__(self, open_apps=('discord', 'steam')):
         self.open = {name: {'name': name, 'workspace': i + 8, 'launch': [name]}
                      for i, name in enumerate(open_apps)}
@@ -45,7 +47,9 @@ class Rig:
         self.db = get_db()
         self.desktop = FakeDesktop()
         self.model = model
-        self.switches = []
+        self.switches, self.loads = [], []
+        self.listed = {'qwen36', 'qwen4', 'qwen4-away'}
+        self.load_error = None
         self.seen = Presence('home', 'test')
         self.quiet = True
         profile.update_settings(self.db, {'enabled': True, 'awayModel': 'qwen4-away', 'afterMinutes': 20})
@@ -58,10 +62,19 @@ class Rig:
         self.switches.append(alias)
         return previous
 
+    def check(self, alias):
+        if alias not in self.listed:
+            raise RuntimeError(f'llama-server has no preset called {alias}')
+
+    def load(self, alias):
+        self.loads.append(alias)
+        if self.load_error:
+            raise RuntimeError(self.load_error)
+
     def tick(self, now):
         return controller.tick(self.db, now, desktop=self.desktop, switch_model=self.switch,
                                get_model=self.get_model, read_presence=lambda db, n: self.seen,
-                               is_quiet=lambda: self.quiet)
+                               check_model=self.check, load_model=self.load, is_quiet=lambda: self.quiet)
 
     def away(self, reason='left'):
         self.seen = Presence('away', reason)
@@ -187,7 +200,7 @@ def test_a_crash_mid_departure_neither_reopens_early_nor_forgets(rig):
     reopening it would put Discord back on a card we are trying to free — and
     the next go-away must add to it, not replace it."""
     profile.save_state(rig.db, snapshot=[{'name': 'discord', 'workspace': 8, 'launch': ['discord']}],
-                       home_model='qwen4')
+                       home_model='qwen4', applied_model='qwen4-away')
     rig.desktop.open.pop('discord')            # it is already gone
     rig.model = 'qwen4-away'                   # and the model already swapped
     rig.away()
@@ -210,28 +223,138 @@ def test_a_crash_mid_departure_then_straight_home_reopens_what_was_closed(rig):
     assert 'discord' in rig.desktop.open and profile.state(rig.db)['snapshot'] == []
 
 
-def test_a_stale_stored_home_model_is_replaced_by_the_one_actually_in_use(rig):
-    profile.save_state(rig.db, home_model='qwen4')
-    rig.model = 'qwen36'                       # the user picked this since
+def test_a_model_with_no_away_preset_is_left_alone(rig):
+    """qwen4-away is qwen4 with a bigger batch. Somebody running qwen36 chose
+    another model, and the router may not even be able to load this one."""
+    rig.model = 'qwen36'
     rig.away()
     rig.tick(T0)
-    rig.tick(T0 + 20 * MIN)
-    assert profile.state(rig.db)['home_model'] == 'qwen36'
+    assert rig.tick(T0 + 20 * MIN)['action'] == 'went_away'
+    assert rig.switches == [] and rig.model == 'qwen36'
+    assert profile.state(rig.db)['home_model'] is None
     rig.home()
     rig.tick(T0 + 3600)
-    assert rig.model == 'qwen36'
+    assert rig.switches == []
 
 
-def test_a_failing_close_is_reported_but_the_model_still_swaps(rig):
+def test_a_failing_close_keeps_the_model_that_fits(rig):
+    """The bigger batch does not load beside the apps, and the phone would be
+    the only client left to find that out."""
     def boom(snapshot):
         raise OSError('hyprctl missing')
     rig.desktop.close = boom
     rig.away()
     rig.tick(T0)
     result = rig.tick(T0 + 20 * MIN)
-    assert result['applied'] == 'away' and rig.model == 'qwen4-away'
+    assert result['applied'] == 'away' and rig.switches == []
     assert 'closing apps' in result['errors'][0]
     assert 'hyprctl missing' in profile.state(rig.db)['last_error']
+
+
+def test_a_machine_whose_windows_cannot_be_seen_keeps_its_model(rig):
+    rig.desktop.available = False
+    rig.away()
+    rig.tick(T0)
+    rig.tick(T0 + 20 * MIN)
+    assert rig.switches == []
+
+
+def test_an_alias_the_router_does_not_list_is_never_switched_to(rig):
+    rig.listed.discard('qwen4-away')
+    rig.away()
+    rig.tick(T0)
+    result = rig.tick(T0 + 20 * MIN)
+    assert rig.switches == [] and 'no preset called qwen4-away' in result['errors'][0]
+
+
+def test_a_model_that_will_not_load_is_put_back(rig):
+    rig.load_error = 'out of memory'
+    rig.away()
+    rig.tick(T0)
+    result = rig.tick(T0 + 20 * MIN)
+    assert rig.switches == ['qwen4-away', 'qwen4'] and rig.model == 'qwen4'
+    assert 'out of memory' in result['errors'][0]
+    assert profile.state(rig.db)['home_model'] is None
+
+
+def test_editing_the_away_model_while_away_still_brings_the_old_one_back(rig):
+    rig.away()
+    rig.tick(T0)
+    rig.tick(T0 + 20 * MIN)
+    profile.update_settings(rig.db, {'awayModel': ''})
+    rig.home()
+    rig.tick(T0 + 3600)
+    assert rig.model == 'qwen4'
+
+
+def test_a_restore_that_fails_is_tried_again(rig):
+    rig.away()
+    rig.tick(T0)
+    rig.tick(T0 + 20 * MIN)
+    works = rig.switch
+
+    def boom(alias):
+        raise RuntimeError('database is locked')
+    rig.switch = boom
+    rig.home()
+    assert 'restoring the model' in rig.tick(T0 + 3600)['errors'][0]
+    assert profile.state(rig.db)['home_model'] == 'qwen4'
+    rig.switch = works
+    assert rig.tick(T0 + 3660)['action'] == 'retried'
+    assert rig.model == 'qwen4' and rig.tick(T0 + 3720)['action'] == 'none'
+
+
+def test_a_gpu_that_gets_busy_while_the_apps_close_waits_to_swap(rig):
+    close = rig.desktop.close
+
+    def close_then_busy(snapshot):
+        close(snapshot)
+        rig.quiet = False
+    rig.desktop.close = close_then_busy
+    rig.away()
+    rig.tick(T0)
+    assert rig.tick(T0 + 20 * MIN)['action'] == 'deferred'
+    assert rig.switches == [] and profile.state(rig.db)['applied'] == 'home'
+    rig.desktop.close, rig.quiet = close, True
+    assert rig.tick(T0 + 22 * MIN)['action'] == 'went_away'
+    assert rig.model == 'qwen4-away'
+    assert {e['name'] for e in profile.state(rig.db)['snapshot']} == {'discord', 'steam'}
+
+
+def test_the_wait_starts_over_after_a_manual_hold_or_a_gap(rig):
+    for interrupt in ({'mode': 'home'}, {'enabled': False}, None):
+        rig.away()
+        rig.tick(T0)
+        if interrupt:
+            profile.update_settings(rig.db, interrupt)
+        else:
+            rig.seen = Presence('unknown', 'no signal')
+        rig.tick(T0 + 5 * MIN)
+        profile.update_settings(rig.db, {'mode': 'auto', 'enabled': True})
+        rig.away()
+        assert rig.tick(T0 + 600 * MIN)['action'] == 'none', interrupt
+        profile.save_state(rig.db, pending_since=None)
+
+
+def test_nothing_is_pending_once_away(rig):
+    rig.away()
+    rig.tick(T0)
+    rig.tick(T0 + 20 * MIN)
+    rig.tick(T0 + 21 * MIN)
+    assert profile.state(rig.db)['pending_since'] is None
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_an_idle_tick_leaves_no_transaction_open(rig, enabled):
+    """One left open holds SQLite's write lock: phone edits write through a
+    connection of their own and fail with "database is locked"."""
+    profile.update_settings(rig.db, {'enabled': enabled})
+    rig.tick(T0)
+    assert not rig.db.in_transaction
+    rig.db.execute('DELETE FROM away_profile_state')
+    rig.db.commit()
+    rig.tick(T0 + MIN)
+    assert not rig.db.in_transaction
 
 
 def test_a_failing_model_switch_is_reported_but_the_apps_stay_closed(rig):
@@ -251,7 +374,7 @@ def test_close_apps_off_leaves_the_windows_alone(rig):
     rig.tick(T0)
     rig.tick(T0 + 20 * MIN)
     assert rig.desktop.closed_calls == [] and rig.desktop.open.keys() == {'discord', 'steam'}
-    assert rig.model == 'qwen4-away'
+    assert rig.model == 'qwen4'                # it would not load beside them
 
 
 def test_no_away_model_configured_leaves_the_model_alone(rig):
@@ -363,16 +486,16 @@ def test_a_busy_chat_defers_nothing_when_nothing_would_change(rig):
     assert rig.tick(T0)['action'] == 'none'
 
 
-def test_the_real_quiet_test_reads_the_model_service(monkeypatch):
+def test_quiet_counts_background_work_too(monkeypatch):
     from backend.ai import service
-    monkeypatch.setattr(service, 'interactive_active', lambda lane='gpu': False)
-    monkeypatch.setattr(service, 'idle_seconds', lambda lane='gpu': controller.QUIET_SECONDS)
+    service.reset()
+    assert controller.gpu_quiet() is True      # nothing has ever run
+    with service.background(), service.slot(lane='gpu', label='briefing'):
+        assert controller.gpu_quiet() is False
+    assert controller.gpu_quiet() is False     # the next pass starts in a moment
+    monkeypatch.setattr(controller, 'QUIET_SECONDS', 0)
     assert controller.gpu_quiet() is True
-    monkeypatch.setattr(service, 'idle_seconds', lambda lane='gpu': controller.QUIET_SECONDS - 1)
-    assert controller.gpu_quiet() is False
-    monkeypatch.setattr(service, 'idle_seconds', lambda lane='gpu': float('inf'))
-    monkeypatch.setattr(service, 'interactive_active', lambda lane='gpu': True)
-    assert controller.gpu_quiet() is False
+    service.reset()
 
 
 def test_settings_can_be_written_before_the_row_exists():

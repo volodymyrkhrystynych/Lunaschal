@@ -147,10 +147,13 @@ cleanup() {
   rm -rf "$(dirname "$CANDIDATE")"
 }
 trap cleanup EXIT
+# A run killed before its trap fired leaves a registration whose directory the
+# unit has since emptied; drop it rather than let them pile up.
+git worktree prune
 git worktree add --quiet --detach "$CANDIDATE" "$TARGET"
 if git diff --name-only "$PREV" "$TARGET" | grep -qE '^requirements\.txt$'; then
   echo "Python requirements changed — reinstalling before the smoke boot"
-  .venv/bin/pip install -r "$CANDIDATE/requirements.txt"
+  ops/pip-install.sh "$CANDIDATE/requirements.txt"
 fi
 echo "Smoke-booting ${TARGET:0:8} against a copy of $LIVE_DB..."
 if ! "$REPO/.venv/bin/python" "$REPO/backend/ops/smoke.py" --checkout "$CANDIDATE" --db "$LIVE_DB"; then

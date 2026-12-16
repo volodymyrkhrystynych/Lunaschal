@@ -169,6 +169,11 @@ function AwayProfileBody({ open }: { open: boolean }) {
         />
         Close Discord, Steam and this app's window while away
       </label>
+      <p className="text-xs text-[var(--color-text-muted)]">
+        The model changes only if they were closed, and only from the preset it
+        is the away version of (qwen4 for qwen4-away): it does not fit on the
+        card beside them.
+      </p>
 
       {save.error && (
         <p role="alert" className="text-xs text-red-400">

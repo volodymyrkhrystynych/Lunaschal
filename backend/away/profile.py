@@ -57,9 +57,17 @@ def update_settings(db, changes: dict) -> dict:
     return settings(db)
 
 
+_FRESH = {'id': 1, 'applied': 'home', 'pending_since': None, 'applied_at': None, 'home_model': None,
+          'applied_model': None, 'snapshot': None, 'last_error': None, 'updated_at': None}
+
+
 def state(db) -> dict:
-    db.execute('INSERT OR IGNORE INTO away_profile_state(id, applied) VALUES (1, ?)', ('home',))
-    row = dict(db.execute('SELECT * FROM away_profile_state WHERE id=1').fetchone())
+    """Read only, and it has to stay so: this runs every minute with the
+    feature off. An `INSERT OR IGNORE` here, even one that inserts nothing,
+    opens a transaction on the shared connection and holds the write lock until
+    somebody else commits, and every phone edit waits on that lock and fails."""
+    found = db.execute('SELECT * FROM away_profile_state WHERE id=1').fetchone()
+    row = dict(found) if found else dict(_FRESH)
     try:
         snapshot = json.loads(row['snapshot']) if row['snapshot'] else []
     except ValueError:
@@ -70,10 +78,10 @@ def state(db) -> dict:
 
 def save_state(db, **fields) -> None:
     """Write named columns of the state row; `snapshot` takes a list."""
-    state(db)
     if 'snapshot' in fields:
         fields['snapshot'] = json.dumps(fields['snapshot']) if fields['snapshot'] else None
     fields['updated_at'] = int(time.time())
+    db.execute('INSERT OR IGNORE INTO away_profile_state(id, applied) VALUES (1, ?)', ('home',))
     db.execute(f'UPDATE away_profile_state SET {", ".join(f"{c}=?" for c in fields)} WHERE id=1',
                list(fields.values()))
     db.commit()

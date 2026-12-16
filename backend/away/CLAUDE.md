@@ -4,7 +4,7 @@ While the phone is away from Home, the desktop frees VRAM and the chat model get
 
 ## What it does
 
-- **Away** (phone outside Home for `away_after_minutes`, default 20): close Discord, Steam and this app's own PyWebView window, remembering each one's workspace and launch command; then switch `llama_model` from `qwen4` to `qwen4-away` (`away_model`) and unload the old alias from the router.
+- **Away** (phone outside Home for `away_after_minutes`, default 20): close Discord, Steam and this app's own PyWebView window, remembering each one's workspace and launch command; then switch `llama_model` from `qwen4` to `qwen4-away` (`away_model`), unload the old alias from the router and load the new one. The model moves only if the windows were really closed, inference isn't paused, the router lists the alias, and the current model is the one it is the away version of; if it does not load, the old one is put back.
 - **Home**: restore the model, reopen each app **on its remembered workspace**. Nothing is reopened that is already open.
 - **Manual**: `mode` is `auto` (follow the phone), `home` or `away` (held by hand, acts at once, ignores the phone and the quiet check). Switching the feature off puts the machine home.
 
@@ -24,8 +24,10 @@ While the phone is away from Home, the desktop frees VRAM and the chat model get
 - **`unknown` presence holds; it never flips anything.** A phone with no signal is not a phone that left. `None` from `_want` means "hold", which is _not_ the same as wanting home: a leftover snapshot means "finish reopening" only for the latter, and "carry on closing" after a crash mid-departure. Confusing them reopened Discord at the first tick.
 - **Presence reads the trail's stays, not just the newest fix.** A stay is one row at arrival, so ten hours at home is a ten-hour-old row; a freshness window on the newest fix would call it `unknown`. An open stay is believed for 24 h (`lookup.OPEN_STAY_S`); a closed one says "left" for three hours.
 - **`applied` moves last.** The window snapshot and the alias to return to are written _before_ anything is closed or switched. A snapshot is **merged** into the stored one, never replaced.
-- **The model is restored only if it is still the one this module put there.** An alias the user chose while away is theirs.
-- **Automatic changes wait for the chat to go quiet** (`service.idle_seconds()` ≥ 120 s, none running). "Away" is exactly when the phone is the one talking to this server, and a swap takes about a minute. A manual override does not wait.
+- **Reading state must not write.** `profile.state()` runs every minute with the feature off. It once did an `INSERT OR IGNORE`, which opens a transaction even when it inserts nothing and held SQLite's write lock until some other thread committed, so phone edits (which write through their own connection) failed with `database is locked`.
+- **A fix's accuracy counts, and an open Home geofence stay wins** until a newer fix is outside Home by more than its own error. iOS ends visits and takes kilometre-wide fixes while the phone lies on a desk at home.
+- **The model is restored only if it is still the one this module put there** (`applied_model`, not the setting, which may have been edited since). An alias the user chose while away is theirs. `home_model` is cleared only after the restore worked, and retried until it does.
+- **Automatic changes wait for the GPU lane to go quiet** (`service.quiet_seconds()` ≥ 120 s, background calls included: an unload ends a briefing mid-generation as an `error` with no retry), checked again after the windows have closed. "Away" is exactly when the phone is the one talking to this server, and a swap takes about a minute. A manual override does not wait.
 - **Signals go only to the window's own process tree**, never to this process, its ancestors, pid 0/1, or another user's process. The terminal the session lives in is not on the list and is never touched.
 - **`ok` from `hyprctl dispatch` proves nothing**: moving a window that does not exist answers `ok`. Success is judged by listing `clients` afterwards.
 
@@ -50,7 +52,8 @@ The two presets share one projector path because they are two settings of one mo
 
 ## Not done / not known
 
-- No phone UI: this acts on the host machine and has no phone-side surface, so there is no Swift.
+- The phone (Settings → Away profile, `apple/App/AwayProfileScreen.swift`) shows the status and can switch it on or off and hold it home or away; the minutes, the model and the windows are set on the web.
+- Reopening Steam on a day the gaming lock is on makes the lock close it again and say so.
 - The away preset leaves ~0.4 GiB of VRAM spare. Anything that wants the GPU _after_ it loads (a game, a second llama-server) is what fails, not the model.
 - Generation speed under `qwen4-away` was measured with large noise; re-measure before trusting a number.
-- A Hyprland that is not running makes `hyprctl` fail: the model still switches, the window step records an error in `last_error`.
+- A Hyprland that is not running makes `hyprctl` fail: the window step records an error in `last_error` and the model stays.

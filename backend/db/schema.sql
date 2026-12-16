@@ -3406,7 +3406,9 @@ END;
 -- leaves 'home' with the snapshot still there to finish from. `snapshot` is the
 -- JSON list of windows closed on the way out, kept until every one is back, so
 -- a restart while away still knows what to reopen. `home_model` is the chat
--- alias to return to. `pending_since` is when the phone was first seen away,
+-- alias to return to, `applied_model` the one it was replaced with: the model is
+-- restored only while that is still the one in use, whatever the setting says by
+-- then. `pending_since` is when the phone was first seen away,
 -- cleared the moment it is seen home — the delay before acting is counted from it.
 CREATE TABLE IF NOT EXISTS away_profile_state (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -3414,6 +3416,7 @@ CREATE TABLE IF NOT EXISTS away_profile_state (
     pending_since INTEGER,
     applied_at INTEGER,
     home_model TEXT,
+    applied_model TEXT,
     snapshot TEXT,
     last_error TEXT,
     updated_at INTEGER

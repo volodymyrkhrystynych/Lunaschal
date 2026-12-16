@@ -101,3 +101,39 @@ def test_home_that_moved_is_judged_by_the_role_in_force_that_day():
     db.commit()
     point(db, NOW - 60, FAR)
     assert read().state == 'home'
+
+
+def test_a_vague_fix_does_not_empty_the_house():
+    """Cell-based wakes produce kilometre-wide fixes while the phone lies still."""
+    db = get_db()
+    save_home(db)
+    nearby = (HOME[0] + 0.0036, HOME[1])            # 400 m off, give or take 900
+    point(db, NOW - 600, nearby, kind='coarse', accuracy=900)
+    assert read().state == 'unknown'
+    point(db, NOW - 3 * H, HOME, kind='region', place_id='home1')
+    assert read().state == 'home'
+
+
+def test_a_visit_ending_inside_the_home_geofence_is_not_leaving():
+    db = get_db()
+    save_home(db)
+    point(db, NOW - 3 * H, HOME, kind='region', place_id='home1')
+    point(db, NOW - 3 * H + 300, HOME, kind='visit', departed=NOW - 600)
+    assert read().state == 'home'
+
+
+def test_a_precise_fix_elsewhere_beats_a_geofence_exit_that_never_came():
+    db = get_db()
+    save_home(db)
+    point(db, NOW - 3 * H, HOME, kind='region', place_id='home1')
+    point(db, NOW - 600, FAR)
+    assert read().state == 'away'
+
+
+def test_the_home_geofence_is_found_behind_a_long_run_of_fixes():
+    db = get_db()
+    save_home(db)
+    point(db, NOW - 3 * H, HOME, kind='region', place_id='home1')
+    for i in range(30):
+        point(db, NOW - 900 + i, HOME)
+    assert read().state == 'home'

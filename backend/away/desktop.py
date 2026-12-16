@@ -128,6 +128,8 @@ def _alive(pid: int) -> bool:
 
 
 class Hyprland:
+    available = True
+
     def __init__(self, *, run=subprocess.run, env_fn=hyprland_env, proc: Path = PROC, kill=os.kill,
                  sleep=time.sleep, clock=time.monotonic, uid: int | None = None, self_pid: int | None = None,
                  grace_s: float = 8.0, reopen_wait_s: float = 45.0, settle_s: float = 15.0):
@@ -372,7 +374,10 @@ class Hyprland:
 
 class NoDesktop:
     """For a machine with no Hyprland to ask (a server, or a session that is not
-    this one): nothing to close, nothing to reopen, the model swap still works."""
+    this one): nothing to close, nothing to reopen. Not `available`, so the model
+    stays too: nothing here can say the card was cleared for a bigger one."""
+
+    available = False
 
     def snapshot(self) -> list[dict]:
         return []

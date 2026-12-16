@@ -25,9 +25,10 @@ def make_desktop():
 def run_once(now: int | None = None, *, desktop=None) -> dict:
     """One tick with the real seams: the router for the model, hyprctl for the windows."""
     from backend.ai.provider import get_model
-    from backend.routes.settings import switch_chat_model
+    from backend.routes.settings import check_chat_model, load_chat_model, switch_chat_model
     return controller.tick(get_db(), now, desktop=desktop or make_desktop(),
-                           switch_model=switch_chat_model, get_model=get_model)
+                           switch_model=switch_chat_model, get_model=get_model,
+                           check_model=check_chat_model, load_model=load_chat_model)
 
 
 def _loop():

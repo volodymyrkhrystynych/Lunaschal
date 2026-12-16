@@ -12,6 +12,11 @@ newest fix would call a long evening at home "unknown". The open stay is the
 evidence, believed for `lookup.OPEN_STAY_S` the way the trail's own lookups do.
 A *closed* stay (it has a departure) says the phone left, whichever place it
 was, and is believed only briefly — after that the newer fixes should speak.
+
+Two things look like leaving and are not: a fix whose own error reaches back
+inside Home, and an iOS visit that ends while the Home geofence still has the
+phone in it. Neither may say "away", because away closes the windows of whoever
+is sitting there.
 """
 from dataclasses import dataclass
 
@@ -47,11 +52,18 @@ def read(db, now: float) -> Presence:
     rows = db.execute(
         'SELECT latitude, longitude, kind, accuracy_m, fix_ts, departed_ts, place_id'
         ' FROM location_points ORDER BY COALESCE(departed_ts, fix_ts) DESC LIMIT 20').fetchall()
+    inside = _open_home(db, home, now)
     for row in rows:
         ceiling = trail.MAX_ACCURACY_M.get(row['kind'], 0.0)
         if row['accuracy_m'] is not None and row['accuracy_m'] > ceiling:
             continue
         fix = _fix(row)
+        if inside is not None:
+            # The phone is inside the Home geofence until something newer
+            # plainly says otherwise. iOS ends its own visits, and takes
+            # kilometre-wide fixes, while the phone lies on a desk at home.
+            if row['fix_ts'] <= inside or not _outside(fix, home):
+                continue
         if row['kind'] in _STAY_KINDS:
             if row['departed_ts'] is None:
                 if now - row['fix_ts'] > lookup.OPEN_STAY_S:
@@ -65,10 +77,31 @@ def read(db, now: float) -> Presence:
         if now - row['fix_ts'] > FIX_FRESH_S:
             return Presence('unknown', 'the newest fix is too old', row['fix_ts'])
         return _where(fix, home, row['fix_ts'], 'at a fix')
+    if inside is not None:
+        return Presence('home', 'in a stay inside Home', inside)
     return Presence('unknown', 'no trustworthy fix on the trail')
+
+
+def _open_home(db, home, now: float) -> float | None:
+    """When the Home geofence stay the phone is still in began, if it is in one.
+    Asked for by itself: a walk around the block uploads more than 20 fixes."""
+    row = db.execute(
+        "SELECT MAX(fix_ts) AS ts FROM location_points WHERE kind='region' AND departed_ts IS NULL"
+        ' AND place_id=? AND fix_ts>=?', (home.place_id, now - lookup.OPEN_STAY_S)).fetchone()
+    return row['ts'] if row else None
+
+
+def _outside(fix: trail.Fix, home) -> bool:
+    """Whether `fix` is outside Home even if it is off by all of its accuracy."""
+    if fix.place_id is not None:
+        return match(fix, [home]) is None
+    off = trail.distance_m(fix, trail.Fix(0, home.lat, home.lon))
+    return off - (fix.accuracy or 0.0) > home.radius_m
 
 
 def _where(fix: trail.Fix, home, ts: float, how: str) -> Presence:
     if match(fix, [home]) is not None:
         return Presence('home', f'{how} inside Home', ts)
+    if not _outside(fix, home):
+        return Presence('unknown', f'{how} too imprecise to tell from Home', ts)
     return Presence('away', f'{how} outside Home', ts)

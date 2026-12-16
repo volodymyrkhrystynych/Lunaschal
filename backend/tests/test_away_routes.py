@@ -103,6 +103,46 @@ def test_the_switch_also_works_before_a_settings_row_exists(router):
     assert get_model() == 'qwen4-away'
 
 
+def _listing(monkeypatch, statuses):
+    """The router's answers about qwen4-away, one per ask, the last repeated."""
+    from backend.routes import settings as settings_routes
+    left = list(statuses)
+    monkeypatch.setattr(settings_routes, '_router_models',
+                        lambda: {'qwen4-away': left.pop(0) if len(left) > 1 else left[0]})
+    monkeypatch.setattr(settings_routes.time, 'sleep', lambda s: None)
+
+
+def test_a_load_that_dies_says_so(client, router, monkeypatch):
+    from backend.routes.settings import load_chat_model
+    _listing(monkeypatch, [{'value': 'loading'}, {'value': 'unloaded', 'failed': True, 'exit_code': 1}])
+    with pytest.raises(RuntimeError, match='did not load'):
+        load_chat_model('qwen4-away')
+
+
+def test_a_load_that_never_ends_is_given_up_on(client, router, monkeypatch):
+    from backend.routes.settings import load_chat_model
+    _listing(monkeypatch, [{'value': 'loading'}])
+    with pytest.raises(RuntimeError, match='still not loaded'):
+        load_chat_model('qwen4-away', timeout=0)
+
+
+def test_a_preset_is_not_loaded_while_the_gpu_is_paused_or_if_unlisted(client, router, monkeypatch):
+    from backend.ai import service
+    from backend.routes.settings import check_chat_model
+    _listing(monkeypatch, [{}])
+    check_chat_model('qwen4-away')
+    with pytest.raises(RuntimeError, match='no preset called'):
+        check_chat_model('nonsense')
+    monkeypatch.setattr(service, 'is_paused', lambda: True)
+    with pytest.raises(RuntimeError, match='paused'):
+        check_chat_model('qwen4-away')
+
+
+def test_asking_for_the_status_leaves_no_transaction_open(client):
+    client.get('/api/away')
+    assert not get_db().in_transaction
+
+
 # ------------------------------------------------------------ the loop's wiring
 
 def test_run_once_drives_the_whole_machine_with_the_real_switch(client, router, monkeypatch):
@@ -115,10 +155,13 @@ def test_run_once_drives_the_whole_machine_with_the_real_switch(client, router, 
     monkeypatch.setattr(controller, 'gpu_quiet', lambda: True)
     monkeypatch.setattr(controller.presence_mod, 'read',
                         lambda db, now: controller.presence_mod.Presence('away', 'x'))
-    assert scheduler.run_once(NOW, desktop=NoDesktop())['action'] == 'none'
-    assert scheduler.run_once(NOW + 20 * 60, desktop=NoDesktop())['action'] == 'went_away'
+    _listing(monkeypatch, [{}, {'value': 'loading'}, {'value': 'loaded'}])
+    desktop = NoDesktop()
+    desktop.available = True
+    assert scheduler.run_once(NOW, desktop=desktop)['action'] == 'none'
+    assert scheduler.run_once(NOW + 20 * 60, desktop=desktop)['action'] == 'went_away'
     assert get_model() == 'qwen4-away'
-    assert router == [('/models/unload', {'model': 'qwen4'})]
+    assert router == [('/models/unload', {'model': 'qwen4'}), ('/models/load', {'model': 'qwen4-away'})]
 
 
 def test_no_hyprctl_means_a_desktop_that_does_nothing(monkeypatch):
@@ -134,3 +177,12 @@ def test_the_loop_is_not_started_under_the_test_suite():
 
 def test_the_blueprint_is_mounted(client):
     assert client.get('/api/away').status_code == 200
+
+
+def test_a_state_table_from_before_applied_model_gains_the_column():
+    from backend.db.connection import _ensure_away_profile_settings
+    db = get_db()
+    db.execute('ALTER TABLE away_profile_state DROP COLUMN applied_model')
+    _ensure_away_profile_settings(db)
+    _ensure_away_profile_settings(db)
+    assert profile.state(db)['applied_model'] is None

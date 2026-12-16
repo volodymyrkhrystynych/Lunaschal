@@ -145,6 +145,8 @@ class _Lane:
         # ever has. Feeds `idle_seconds`, which is how a scheduler asks "has the
         # user stopped" before committing to a long background job.
         self.released_at = 0.0
+        # When the last call of either priority finished. Feeds `quiet_seconds`.
+        self.finished_at = 0.0
 
 
 _cond = threading.Condition()
@@ -332,11 +334,23 @@ def _unreachable_cause(exc: BaseException) -> str | None:
     import requests
     from urllib3.exceptions import ProtocolError, ReadTimeoutError
 
+    connect_failed = (httpx.ConnectError, httpx.ConnectTimeout)
+    # openai 3.x moved to a fork of httpx published as `httpx2`, whose errors
+    # share no class with httpx's. requirements.txt pins openai below 3, but a
+    # fresh install that ignored the pin once recorded every job attempted with
+    # the model server down as a permanent error, so both are recognised.
+    try:
+        import httpx2
+    except ImportError:
+        pass
+    else:
+        connect_failed += (httpx2.ConnectError, httpx2.ConnectTimeout)
+
     seen = set()
     e = exc
     while e is not None and id(e) not in seen:
         seen.add(id(e))
-        if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
+        if isinstance(e, connect_failed):
             return f'connect failed: {e}'[:200]
         if isinstance(e, requests.ConnectionError):
             if any(isinstance(a, (ProtocolError, ReadTimeoutError)) for a in e.args):
@@ -672,6 +686,7 @@ def slot(*, lane: str, label: str, priority: Priority | None = None,
             if entry.priority == Priority.INTERACTIVE and not any(
                     e.priority == Priority.INTERACTIVE for e in state.running):
                 state.released_at = time.monotonic()
+            state.finished_at = time.monotonic()
             _cond.notify_all()
         _record('call', lane=lane, label=label, priority=int(priority),
                 waited=round(waited, 2), ran=round(ran, 2),
@@ -721,6 +736,22 @@ def idle_seconds(lane: str = GPU) -> float:
         return now - state.released_at
 
 
+def quiet_seconds(lane: str = GPU) -> float:
+    """Seconds since *any* call on `lane` finished, background ones included.
+
+    0.0 while one is running or queued, `inf` when none has ever run. For the
+    caller about to take the model away from the lane: an unload drops a
+    background generation as surely as an interactive one, and a briefing is
+    many calls with short gaps between them.
+    """
+    now = time.monotonic()
+    with _cond:
+        state = _lanes[lane]
+        if _live(state, now) or state.waiting:
+            return 0.0
+        return float('inf') if state.finished_at == 0.0 else now - state.finished_at
+
+
 def status() -> dict:
     """Queue depths and what is in flight, for the Settings panel."""
     now = time.monotonic()
@@ -754,6 +785,7 @@ def reset() -> None:
             lane.running.clear()
             lane.waiting.clear()
             lane.released_at = 0.0
+            lane.finished_at = 0.0
         _next_seq = 1
         _cond.notify_all()
     with _events_lock:
