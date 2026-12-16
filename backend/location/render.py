@@ -1,4 +1,4 @@
-"""Draw one day's trail and journal pins over map tiles, as a PNG.
+"""Draw one day's trail and its pins (backend/location/pins.py) over map tiles, as a PNG.
 
 Web Mercator throughout, the projection every slippy-map tile is cut in, so a
 point's pixel is the same arithmetic the tile grid uses. The tile source is a
@@ -15,6 +15,7 @@ from typing import Callable
 
 from PIL import Image, ImageDraw, ImageFont
 
+from backend.location.pins import Pin
 from backend.location.trail import Fix, Segment
 
 TILE = 256
@@ -25,6 +26,10 @@ SS = 2  # overlay supersampling
 
 ROUTE = (37, 99, 235)
 ENTRY = (234, 88, 12)
+# One colour per pin kind; journal keeps the orange it always had. Mirrored by
+# the phone's map (apple/App) and the web caption, so a kind reads the same.
+PIN_COLOURS = {'journal': ENTRY, 'food': (219, 39, 119), 'spending': (202, 138, 4),
+               'calendar': (13, 148, 136)}
 # Visits at a Home or Work place (backend/place_roles.py), told apart from
 # the route's blue and the entries' orange.
 PLACE_COLOURS = {'home': (22, 163, 74), 'work': (147, 51, 234)}
@@ -74,6 +79,13 @@ def _dot(draw: ImageDraw.ImageDraw, p, r, fill, ring=3) -> None:
     draw.ellipse([p[0] - r, p[1] - r, p[0] + r, p[1] + r], fill=fill)
 
 
+def _square(draw: ImageDraw.ImageDraw, p, r, fill, ring=3) -> None:
+    r, ring, c = r * SS, ring * SS, 3 * SS
+    draw.rounded_rectangle([p[0] - r - ring, p[1] - r - ring, p[0] + r + ring, p[1] + r + ring],
+                           radius=c + ring, fill=WHITE)
+    draw.rounded_rectangle([p[0] - r, p[1] - r, p[0] + r, p[1] + r], radius=c, fill=fill)
+
+
 def _font(size: int):
     try:
         return ImageFont.load_default(size=size)
@@ -82,11 +94,11 @@ def _font(size: int):
 
 
 def render(fixes: list[Fix], segments: list[Segment], places: list[Fix],
-           pins: list[tuple[float, float]], fetch_tile: TileFetcher, size=SIZE,
+           pins: list[Pin], fetch_tile: TileFetcher, size=SIZE,
            place_roles: list[str | None] | None = None) -> bytes:
     """`place_roles`, parallel to `places`, colours a visit by the role of the
     place it was at; None (or no list) keeps the route colour."""
-    coords = [(f.lat, f.lon) for f in fixes] + list(pins)
+    coords = [(f.lat, f.lon) for f in fixes] + [p.coord for p in pins]
     if not coords:
         raise ValueError('nothing to draw')
     z = fit_zoom(coords, size)
@@ -131,8 +143,11 @@ def render(fixes: list[Fix], segments: list[Segment], places: list[Fix],
     if not segments and fixes:
         for f in fixes:
             _dot(draw, px(f.lat, f.lon), 5, ROUTE, ring=2)
-    for lat, lon in pins:
-        _dot(draw, px(lat, lon), 9, ENTRY)
+    # A calendar event is a square: it is a span the user planned, not a
+    # moment they recorded, and should not read as one more entry.
+    for pin in pins:
+        shape = _square if pin.kind == 'calendar' else _dot
+        shape(draw, px(pin.lat, pin.lon), 9 if pin.kind != 'calendar' else 8, PIN_COLOURS.get(pin.kind, ENTRY))
 
     base = base.convert('RGBA')
     base.alpha_composite(overlay.resize(size, Image.LANCZOS))

@@ -2025,13 +2025,24 @@ export interface JournalLocationDay {
   archivedAt: string;
   pointCount: number;
   placeCount: number;
+  /** Journal entries alone; `pinCounts` has every kind. */
   entryCount: number;
+  /** What the map pins, each placed where the phone was at that moment
+   *  (backend/location/pins.py). Absent from older servers. */
+  pinCounts?: PinCounts;
   imageUrl: string;
   /** Time at the Home and Work in force that day, or null when no visit was
    *  at one (backend/location/whereabouts.py). */
   whereabouts?: Whereabouts | null;
   /** Home↔Work trips read off the trail (backend/location/commute.py). */
   commutes?: Commute[];
+}
+
+export interface PinCounts {
+  journal: number;
+  food: number;
+  spending: number;
+  calendar: number;
 }
 
 export interface Commute {

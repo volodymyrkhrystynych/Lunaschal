@@ -672,19 +672,14 @@ private struct LocationDayCard: View {
     @State private var missing = false
     @State private var enlarged = false
 
-    private var summary: String {
-        var parts: [String] = []
-        if day.placeCount > 0 { parts.append("\(day.placeCount) place\(day.placeCount == 1 ? "" : "s")") }
-        if day.entryCount > 0 { parts.append("\(day.entryCount) \(day.entryCount == 1 ? "entry" : "entries") pinned") }
-        return parts.joined(separator: " · ")
-    }
+    private var summary: String { day.summary }
 
     var body: some View {
         FeedCard {
-            HStack(alignment: .firstTextBaseline) {
-                Label(dayTitle, systemImage: "map").font(.subheadline.weight(.semibold))
-                Spacer()
-                if !summary.isEmpty { Text(summary).font(.caption).foregroundStyle(.secondary) }
+            Label(dayTitle, systemImage: "map").font(.subheadline.weight(.semibold))
+            if !summary.isEmpty {
+                Text(summary).font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("day-pin-summary")
             }
             if let line = Whereabouts.line(day.whereabouts) {
                 Text(line).font(.subheadline).foregroundStyle(.secondary)
