@@ -17,9 +17,10 @@ from ulid import ULID
 from backend.db.connection import get_db, row_to_dict
 
 HARNESSES = ('pi', 'omp', 'qwen')
-# What a new task is: a question to answer (phase 'ask') or a change, which
-# starts by planning (phase 'plan').
-MODES = ('ask', 'plan')
+# What a new task is: a question to answer (phase 'ask'), a change, which
+# starts by planning (phase 'plan'), or a change made at once (phase 'build'):
+# no plan to approve, the agent starts working and the result is reviewed.
+MODES = ('ask', 'plan', 'build')
 
 # States a person is waiting to hear about; set_status notifies on entry.
 NOTIFY_STATES = frozenset({'answered', 'awaiting_plan', 'needs_input', 'done', 'error',

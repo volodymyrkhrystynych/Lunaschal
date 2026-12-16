@@ -717,3 +717,37 @@ def test_finishing_a_build_without_a_base_drops_an_earlier_export(repo_id):
     out = d.run(t['id'])
     assert out['status'] == 'finished'
     assert out['headSha'] is None and out['diffStat'] is None
+
+
+# ----------------------------------------------------- a change made at once
+
+def test_a_direct_task_builds_with_no_plan_to_approve(repo_id):
+    t = tasks.create(repo_id, 'Change a.py', mode='build')
+    assert t['phase'] == 'build'
+    d, _ = make_driver()
+    out = d.run(t['id'])
+    # Straight to review: never `awaiting_plan`, and no plan approval was opened.
+    assert out['status'] == 'done' and out['plan'] is None
+    assert [f['path'] for f in out['diffStat']] == ['a.py']
+    assert out['testExit'] == 0
+    assert tasks.pending_approval(t['id']) is None
+    statuses = [e['payload'].get('status') for e in tasks.events(t['id']) if e['kind'] == 'status']
+    assert 'awaiting_plan' not in statuses and 'running' in statuses
+
+
+def test_a_direct_prompt_is_the_request_and_names_the_check(repo_id):
+    t = tasks.create(repo_id, 'Rename foo to bar everywhere', mode='build')
+    d, _ = make_driver()
+    text = d._prompt_for(tasks.get(t['id']), fresh=True)
+    assert 'Rename foo to bar everywhere' in text
+    assert 'Run that same command before you say the tests pass' in text
+    assert 'no plan recorded' not in text and 'approved this plan' not in text
+
+
+def test_a_direct_task_takes_follow_ups_as_builds(repo_id):
+    from backend.codeagent import worker
+    t = tasks.create(repo_id, 'Change a.py', mode='build')
+    d, _ = make_driver()
+    d.run(t['id'])
+    queued = worker.send_message(t['id'], 'Also tidy the comment')
+    assert queued['phase'] == 'build' and queued['status'] == 'queued'

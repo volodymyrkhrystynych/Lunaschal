@@ -109,7 +109,7 @@ def test_a_question_starts_in_the_ask_phase():
     assert t['phase'] == 'ask' and t['status'] == 'queued'
     assert tasks.create('r', 'Change it')['phase'] == 'plan'
     with pytest.raises(ValueError):
-        tasks.create('r', 'x', mode='build')
+        tasks.create('r', 'x', mode='yolo')
 
 
 def test_answering_is_in_flight_and_answered_waits(monkeypatch):

@@ -144,7 +144,7 @@ struct CodeFixture {
         return updated
     }
 
-    mutating func add(prompt: String, mode: CodeTaskMode = .plan) -> CodeTask {
+    mutating func add(prompt: String, mode: CodeTaskMode = .default) -> CodeTask {
         let t = Self.task("01K9CODEFIXTURETASK00000\(String(format: "%02d", tasks.count + 1))", prompt,
                           status: "queued", phase: mode.rawValue)
         tasks.insert(t, at: 0)

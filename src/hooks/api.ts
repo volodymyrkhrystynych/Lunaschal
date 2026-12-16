@@ -5387,7 +5387,7 @@ export const api = {
     create: (data: {
       repoId?: string;
       prompt: string;
-      mode?: 'ask' | 'plan';
+      mode?: 'ask' | 'plan' | 'build';
       harness?: string;
     }) => post<CodeTask>('/api/code/tasks', data),
     // An answered question becomes a change; empty text = the change the

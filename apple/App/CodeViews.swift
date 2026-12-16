@@ -11,7 +11,7 @@ struct CodeTasksView: View {
     /// The last repository chosen, remembered across launches so it is picked once.
     @AppStorage("code.lastRepoID") private var storedRepoID = ""
     @State private var repoID: String?
-    @State private var mode: CodeTaskMode = .plan
+    @State private var mode: CodeTaskMode = .default
     @StateObject private var dictation: Dictation
 
     init(code: CodeModel) {
@@ -25,7 +25,7 @@ struct CodeTasksView: View {
         List {
             Section {
                 Picker("Kind of task", selection: $mode) {
-                    ForEach(CodeTaskMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                    ForEach(CodeTaskMode.menuOrder, id: \.self) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("code-new-mode")
@@ -48,7 +48,7 @@ struct CodeTasksView: View {
                 Button {
                     Task { if await code.create(prompt: draft, repoID: repoID, mode: mode) { draft = "" } }
                 } label: {
-                    Label(mode.startLabel, systemImage: mode == .ask ? "questionmark.bubble" : "hammer")
+                    Label(mode.startLabel, systemImage: mode == .ask ? "questionmark.bubble" : mode == .build ? "terminal" : "hammer")
                 }
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || code.busy)
                 .accessibilityIdentifier("code-new-start")
