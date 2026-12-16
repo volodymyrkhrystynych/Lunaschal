@@ -528,6 +528,15 @@ public struct ChatTodo: Codable, Equatable, Identifiable {
         [sourceLabel, reason ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
+    /// A title longer than this is cut to a line or two in the bar.
+    public static let longTitle = 36
+
+    /// Whether the row has something the bar's one-line view cuts off: notes,
+    /// a reason, or a title too long to fit. Only those rows expand on a tap.
+    public var hasMoreToShow: Bool {
+        !(notes ?? "").isEmpty || !why.isEmpty || title.count > Self.longTitle
+    }
+
     public static let priorities = [1: "Very unimportant", 2: "Unimportant", 3: "Normal", 4: "Important", 5: "Very important"]
 
     /// "N to-dos today", or the bar's name when there are none.
