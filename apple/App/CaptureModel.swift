@@ -80,6 +80,8 @@ final class CaptureModel: ObservableObject {
     /// on disk so they show offline.
     @Published var places = PlacesSnapshot()
     @Published var locationDays: [LocationDay] = []
+    /// Day-map drawings being sent, by day (PlacesModel.swift).
+    var savingMapEditors: [String: DayMapEditor] = [:]
     @Published var locationPatterns: LocationPatterns?
     let location = LocationProvider()
     /// The Workout page: queued sets, and the server's recent exercises and workouts.

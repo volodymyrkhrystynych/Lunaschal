@@ -689,7 +689,8 @@ private struct LocationDayCard: View {
                 Label(Whereabouts.commuteLine(trip), systemImage: Whereabouts.modeSymbol(trip.mode))
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            Button { if image != nil { enlarged = true } } label: {
+            // Opens the day on a real map, where it can be drawn on.
+            Button { enlarged = true } label: {
                 Group {
                     if let image {
                         Image(uiImage: image).resizable().scaledToFit()
@@ -711,13 +712,7 @@ private struct LocationDayCard: View {
             missing = image == nil
         }
         .fullScreenCover(isPresented: $enlarged) {
-            NavigationStack {
-                ZStack {
-                    Color.black.ignoresSafeArea()
-                    if let image { Image(uiImage: image).resizable().scaledToFit() }
-                }
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { enlarged = false } } }
-            }
+            DayMapView(model: model, day: day, fallback: image)
         }
     }
 
