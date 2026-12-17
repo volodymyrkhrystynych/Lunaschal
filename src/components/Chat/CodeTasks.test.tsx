@@ -91,6 +91,26 @@ it('shows the verdict and no banner once the task is done', async () => {
   expect(screen.queryByTestId('code-activity')).toBeNull();
 });
 
+it('links each issue the agent filed', async () => {
+  open(
+    task('answered', {
+      phase: 'ask',
+      running: false,
+      testExit: null,
+      issues: [
+        {
+          number: 31,
+          url: 'https://github.com/me/r/issues/31',
+          title: 'Feed is slow',
+        },
+      ],
+    })
+  );
+  fireEvent.click(await screen.findByText('Voice to-do'));
+  const link = await screen.findByText('Issue #31');
+  expect(link.getAttribute('href')).toBe('https://github.com/me/r/issues/31');
+});
+
 it('opens on Do and runs the prompt line with Enter, as a build with no plan', async () => {
   vi.mocked(api.code.list).mockResolvedValue({ tasks: [] } as never);
   vi.mocked(api.code.create).mockResolvedValue(task('queued') as never);

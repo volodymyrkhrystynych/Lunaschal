@@ -17,6 +17,17 @@ enum ChatFixture {
         #endif
     }
 
+    /// One of today's to-dos, with notes, so its row expands on a tap.
+    static func todosIfAsked() -> [ChatTodo] {
+        #if DEBUG
+        guard ProcessInfo.processInfo.arguments.contains(argument) else { return [] }
+        return [ChatTodo(id: "01K7CHATFIXTURETODO0000001", title: "Call the bank",
+                         notes: "Ask about the wire fee", due: nil, priority: 3, done: false)]
+        #else
+        return []
+        #endif
+    }
+
     private static let metadata = #"""
     {"proposals": [{"id": "p1", "kind": "screenshot_titles", "status": "pending",
       "data": {"items": [
