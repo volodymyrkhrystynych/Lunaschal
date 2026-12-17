@@ -1607,6 +1607,14 @@ export interface CodeTask {
   updatedAt: string | null;
   pending: CodeApproval | null;
   running: boolean;
+  /** GitHub issues the agent filed from this task, oldest first. */
+  issues?: CodeIssue[];
+}
+
+export interface CodeIssue {
+  number: number;
+  url: string;
+  title: string;
 }
 
 export interface CodeTaskEvent {

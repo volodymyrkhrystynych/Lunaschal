@@ -121,8 +121,11 @@ export async function register(pi, fetchImpl) {
       label: tool.name,
       description: tool.description,
       parameters: objectOf(tool.parameters, pi.zod),
-      // Top-level, not behind tool discovery; and a read, so it never waits on
-      // an approval the container has nobody to give.
+      // Top-level, not behind tool discovery; and "read", so it never waits on
+      // an approval the container has nobody to give. That includes
+      // github_issue_create, which does write: filing is automatic by the
+      // user's choice, also from ask and plan tasks, where omp's write
+      // permissions are refused. Its limits are the host's (lookups.py).
       loadMode: 'essential',
       approval: 'read',
       async execute(_toolCallId, params, signal) {
