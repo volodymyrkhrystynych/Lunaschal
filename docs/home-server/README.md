@@ -22,6 +22,8 @@ Surface (always on) ──Wake-on-LAN + model calls──▶ Desktop (asleep by 
 | **Desktop**                         | llama-server, transcription, Code agent containers; suspends when idle                                  |
 | **iPhone, iPad, laptop**            | Clients, each with its own certificate. The Watch needs one passed to it                                |
 
+How the data is copied across these machines and to the cloud, and what to do when one is lost: [storage-redundancy.md](storage-redundancy.md).
+
 ## Decisions
 
 **You decided:**
@@ -89,7 +91,7 @@ Chat, transcription, captions, polish, tags, embeddings, AI grading and the over
 - **Transcription** runs inside Flask. Move it to a service on the desktop under the same queue rules. **Built on `feat/surface-server`:** `backend/stt_host.py` on the desktop, `backend/stt_remote.py` on the server.
 - **Desktop-only features** need a small helper there: gaming lock, VRAM view, llama logs, meeting recording, and probably the Code agent. Otherwise the gaming lock would watch the Surface. For the first move they are switched off instead (`LUNASCHAL_DESKTOP_FEATURES=0`, `backend/host.py`).
 - **Storage:** database on the Surface's internal disk, never a network share. **Decided:** the Expansion drive moves to the Surface, mounted at the same path (exFAT, kept as is), and the Surface also serves it as a NAS. Backups, archive collections and torrents go with it. See [surface-setup.md](surface-setup.md#3a-the-external-drive-and-the-surface-as-a-nas).
-- **Backups** move too. Secrets (`.env`, APNs key) must be copied over safely. The wider plan, with encrypted cloud copies and every device holding a copy, is [storage-redundancy.md](storage-redundancy.md).
+- **Backups** move too. Secrets (`.env`, APNs key) must be copied over safely.
 
 ### Hardware notes
 
