@@ -8,6 +8,7 @@ import type {
   JournalNewspaper,
   JournalStudySource,
   JournalLocationDay,
+  JournalTimelapse,
   SpendingEntry,
 } from '../hooks/api';
 
@@ -28,6 +29,7 @@ export type FeedItem =
   | { kind: 'newspaper'; newspaper: JournalNewspaper }
   | { kind: 'study'; study: JournalStudySource }
   | { kind: 'location'; location: JournalLocationDay }
+  | { kind: 'timelapse'; timelapse: JournalTimelapse }
   | { kind: 'spending'; spending: SpendingEntry };
 
 // `undefined` because JournalEntry.createdAt is optional — an optimistically
@@ -53,7 +55,7 @@ function source<T>(
 
 // Merge entries, transcriptions, saved chats, archived papers, food-log
 // entries, task events, archived newspaper issues, filed study sources,
-// location maps and purchases into one feed sorted by time descending (conversations sort by updatedAt,
+// location maps, purchases and monthly timelapses into one feed sorted by time descending (conversations sort by updatedAt,
 // newspapers by the moment the issue was archived, papers and study sources by
 // the moment they were last worked on inside the day they were filed under —
 // see backend/journal_moment.py — location maps by their day's last second, the
@@ -76,7 +78,8 @@ export function buildFeed(
   newspapers: JournalNewspaper[] = [],
   studySources: JournalStudySource[] = [],
   locationDays: JournalLocationDay[] = [],
-  spending: SpendingEntry[] = []
+  spending: SpendingEntry[] = [],
+  timelapses: JournalTimelapse[] = []
 ): FeedItem[] {
   const sources = [
     source(
@@ -128,6 +131,11 @@ export function buildFeed(
       spending,
       p => ms(p.createdAt),
       purchase => ({ kind: 'spending', spending: purchase })
+    ),
+    source(
+      timelapses,
+      t => ms(t.archivedAt),
+      timelapse => ({ kind: 'timelapse', timelapse })
     ),
   ];
   const cursors = sources.map(() => 0);

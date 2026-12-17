@@ -24,7 +24,7 @@ refresh() { mkdir -p "$(dirname "$2")"; cp "$1" "$2"; }
 for f in models.json settings.json extensions/lunaschal.js; do
   refresh "/opt/agent-config/pi/$f" "$HOME/.pi/agent/$f"
 done
-for f in models.yml config.yml; do
+for f in models.yml config.yml extensions/lunaschal.js; do
   refresh "/opt/agent-config/omp/$f" "$HOME/.omp/agent/$f"
 done
 

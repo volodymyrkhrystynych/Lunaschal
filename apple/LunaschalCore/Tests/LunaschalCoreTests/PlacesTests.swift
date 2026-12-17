@@ -149,6 +149,20 @@ final class PlacesTests: XCTestCase {
         XCTAssertEqual(Whereabouts.commuteLine(back), "45m home by car or transit (15 km)")
     }
 
+    func testADayCardCountsEveryKindOfPin() throws {
+        let day = try XCTUnwrap(JSONDecoder().decode([LocationDay].self, from: Data("""
+        [{"date":"2026-07-08","archivedAt":"2026-07-09T07:59:59+00:00","pointCount":3,"placeCount":2,
+          "entryCount":3,"pinCounts":{"journal":3,"food":1,"spending":2,"calendar":1},
+          "imageUrl":"/api/location/days/2026-07-08/map.png?v=abc"}]
+        """.utf8)).first)
+        XCTAssertEqual(day.pinCounts, PinCounts(journal: 3, food: 1, spending: 2, calendar: 1))
+        XCTAssertEqual(day.summary, "2 places · 3 entries · 1 meal · 2 purchases · 1 event")
+        // An older server sends entryCount alone.
+        let old = LocationDay(date: "2026-07-08", archivedAt: "", pointCount: 1, placeCount: 0, entryCount: 1,
+                              imageUrl: "")
+        XCTAssertEqual(old.summary, "1 entry")
+    }
+
     func testTheJournalDaysAndPatternsDecode() throws {
         let days = try JSONDecoder().decode([LocationDay].self, from: Data("""
         [{"date":"2026-07-08","archivedAt":"2026-07-09T07:59:59+00:00","pointCount":3,"placeCount":1,
@@ -158,6 +172,8 @@ final class PlacesTests: XCTestCase {
         """.utf8))
         XCTAssertEqual(days.map(\.id), ["2026-07-08", "2026-07-07"])
         XCTAssertNil(days[1].commutes)
+        XCTAssertNil(days[0].pinCounts)
+        XCTAssertEqual(days[0].summary, "1 place")
         let patterns = try JSONDecoder().decode(LocationPatterns.self, from: Data("""
         {"weeks":[{"weekStart":"2026-07-06","observedDays":2,"officeDays":1,"workSeconds":30600,"homeSeconds":1,
           "avgArrival":"09:00","avgDeparture":"17:30",

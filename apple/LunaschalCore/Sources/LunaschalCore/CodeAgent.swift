@@ -221,18 +221,43 @@ public struct CodeActivity: Equatable, Sendable {
     }
 }
 
-/// What a new task is: a question to answer, or a change to plan and build.
+/// What a new task is: a question to answer, a change to plan first, or a
+/// change made at once. Declared in the server's `tasks.MODES` order; the order
+/// they are offered in is `menuOrder`.
 public enum CodeTaskMode: String, CaseIterable, Sendable {
-    case ask, plan
+    case ask, plan, build
 
-    public var title: String { self == .ask ? "Ask" : "Change" }
-    public var placeholder: String {
-        self == .ask ? "Ask a question about the code…" : "Describe a change for the agent…"
+    /// Do first: it is what the page opens on.
+    public static let menuOrder: [CodeTaskMode] = [.build, .plan, .ask]
+    public static let `default`: CodeTaskMode = .build
+
+    public var title: String {
+        switch self {
+        case .ask: return "Ask"
+        case .plan: return "Plan first"
+        case .build: return "Do"
+        }
     }
-    public var startLabel: String { self == .ask ? "Ask" : "Start planning" }
+    public var placeholder: String {
+        switch self {
+        case .ask: return "Ask a question about the code…"
+        case .plan: return "Describe a change for the agent to plan…"
+        case .build: return "Tell the agent what to do…"
+        }
+    }
+    public var startLabel: String {
+        switch self {
+        case .ask: return "Ask"
+        case .plan: return "Start planning"
+        case .build: return "Run"
+        }
+    }
     public var explanation: String {
-        self == .ask ? "The agent reads the code and answers. It changes nothing, and you can turn the answer into a plan."
-                     : "The agent explores the code and writes a plan first. Nothing changes until you approve it."
+        switch self {
+        case .ask: return "The agent reads the code and answers. It changes nothing, and you can turn the answer into a plan."
+        case .plan: return "The agent explores the code and writes a plan first. Nothing changes until you approve it."
+        case .build: return "The agent starts work at once, with no plan to approve. You review the diff and tests before anything is pushed."
+        }
     }
 }
 

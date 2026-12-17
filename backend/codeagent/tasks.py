@@ -17,9 +17,10 @@ from ulid import ULID
 from backend.db.connection import get_db, row_to_dict
 
 HARNESSES = ('pi', 'omp', 'qwen')
-# What a new task is: a question to answer (phase 'ask') or a change, which
-# starts by planning (phase 'plan').
-MODES = ('ask', 'plan')
+# What a new task is: a question to answer (phase 'ask'), a change, which
+# starts by planning (phase 'plan'), or a change made at once (phase 'build'):
+# no plan to approve, the agent starts working and the result is reviewed.
+MODES = ('ask', 'plan', 'build')
 
 # States a person is waiting to hear about; set_status notifies on entry.
 NOTIFY_STATES = frozenset({'answered', 'awaiting_plan', 'needs_input', 'done', 'error',
@@ -132,7 +133,8 @@ def set_status(task_id: str, status: str, **fields) -> dict:
     db = get_db()
     now = _now()
     extra = dict(fields)
-    if status in ('answering', 'planning') and 'started_at' not in extra:
+    # A Do task has no plan to wait for, so `running` is its first state.
+    if status in ('answering', 'planning', 'running') and 'started_at' not in extra:
         row = db.execute('SELECT started_at FROM agent_tasks WHERE id=?', (task_id,)).fetchone()
         if row and row['started_at'] is None:
             extra['started_at'] = now
@@ -148,6 +150,11 @@ def set_status(task_id: str, status: str, **fields) -> dict:
         f'UPDATE agent_tasks SET status=?, updated_at=?{sets} WHERE id=?',
         (status, now, *extra.values(), task_id),
     )
+    if status in CLOSED_STATES:
+        # A closed task has nobody left to answer its request; left pending it
+        # is counted as "waiting" forever (the Code tab's stuck badge).
+        db.execute("UPDATE agent_approvals SET status='expired', answered_at=? "
+                   "WHERE task_id=? AND status='pending'", (now, task_id))
     db.commit()
     if cur.rowcount == 0:
         raise TaskNotFound(task_id)
@@ -285,5 +292,10 @@ def answer_approval(approval_id: str, status: str, response: str = '') -> None:
 
 
 def waiting_count() -> int:
+    # Only requests whose task is still open: one orphaned by a task that was
+    # discarded or pushed can never be answered, so it must not hold the badge.
+    closed = ','.join('?' * len(CLOSED_STATES))
     return get_db().execute(
-        "SELECT COUNT(*) FROM agent_approvals WHERE status='pending'").fetchone()[0]
+        'SELECT COUNT(*) FROM agent_approvals a JOIN agent_tasks t ON t.id=a.task_id '
+        f"WHERE a.status='pending' AND t.status NOT IN ({closed})",
+        tuple(CLOSED_STATES)).fetchone()[0]

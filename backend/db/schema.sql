@@ -447,6 +447,17 @@ CREATE INDEX IF NOT EXISTS idx_location_points_day ON location_points(day_key, f
 -- coordinates, backend/location/lookup.py) searches by time alone.
 CREATE INDEX IF NOT EXISTS idx_location_points_ts ON location_points(fix_ts);
 
+-- What the user drew on a day's map (backend/location/drawing.py): a JSON
+-- array of strokes whose points are [lat, lon(, pressure)], so the drawing
+-- stays on the places it was drawn around however the map is framed.
+-- `revision` is the compare-and-set token, as newspaper_issues.revision.
+CREATE TABLE IF NOT EXISTS location_drawings (
+    day_key TEXT PRIMARY KEY,
+    strokes TEXT NOT NULL DEFAULT '[]',
+    revision INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+);
+
 -- What backend/location/work_calendar.py wrote to the calendar for one 4am day
 -- of being at work: the occurrence of the recurring work event it moved to the
 -- real arrival/departure, or the one-off event it created when none was
@@ -964,7 +975,11 @@ CREATE TABLE IF NOT EXISTS daily_tasks (
     -- (backend/ai/todo_assessment.py), and the words it judged.
     est_minutes INTEGER,
     assessed_text TEXT,
-    assessed_at INTEGER
+    assessed_at INTEGER,
+    -- Ticked before games can be unlocked on any day (backend/gaming/lock.py):
+    -- an unlock or start card is refused while one of these is open and not
+    -- excused. The override still goes round it, at its usual cost.
+    gaming_required INTEGER NOT NULL DEFAULT 0
 );
 
 -- The review of one 4am day (backend/coach/CLAUDE.md). The rating is computed

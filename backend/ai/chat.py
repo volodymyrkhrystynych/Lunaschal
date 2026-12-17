@@ -333,14 +333,23 @@ def _gaming_lines(db, now: int) -> list[str]:
         return ["Games: today's session is over"
                 + (f" (stop time {current['stopAt']})." if current['overReason'] == 'stop' else ' (time used up).')
                 + (' Call end_workday if they ask for more time.' if current['canExtend'] else ''), '']
-    if not state['workday']:
-        return ['Games: locked until a session is started. Call end_workday when they ask to play and it '
-                'puts a Start gaming card in front of them, where they pick when they will stop.', '']
-    return ['Games: locked until work is closed out. You can unlock them: call end_workday whenever '
+    required = state.get('requiredHabits') or []
+    if required:
+        need = ('Before games unlock, these habits must be ticked (the user marked them as required): '
+                + ', '.join(c['title'] for c in required) + '.')
+        return [_locked_line(state['workday']) + ' ' + need, '']
+    return [_locked_line(state['workday']), '']
+
+
+def _locked_line(workday: bool) -> str:
+    if not workday:
+        return ('Games: locked until a session is started. Call end_workday when they ask to play and it '
+                'puts a Start gaming card in front of them, where they pick when they will stop.')
+    return ('Games: locked until work is closed out. You can unlock them: call end_workday whenever '
             'they say work is done or ask to play or unlock games, even if an earlier card is still '
             'showing, and it puts an Unlock gaming card in front of them. The card asks for a stop time '
             'and one finished to-do from its list. Encourage what is still open, but add no conditions '
-            'of your own.', '']
+            'of your own.')
 
 
 def format_email_context(now: int | None = None) -> str:
