@@ -411,6 +411,33 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertTrue(app.textFields["Name for \(flights)"].exists)
     }
 
+    // Folding an expanded to-do takes its title field away, so an edit still
+    // in the field has to be saved by the fold. With no server, the attempt
+    // shows as the notice a rename gives offline.
+    func testFoldingAChatTodoSavesItsEditedTitle() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-chatFixture")
+        app.launch()
+        selectTab(app, "Chat")
+        let bar = app.buttons["chat-todos"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        bar.tap()
+        // The row is a button while there is more to show, so its text is too.
+        let notes = app.descendants(matching: .any)["Ask about the wire fee"].firstMatch
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        let title = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "value BEGINSWITH %@", "Call the bank")).firstMatch
+        XCTAssertFalse(title.exists, "folded, the title is text")
+        notes.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        app.typeText(" today")
+        XCTAssertFalse(app.staticTexts["Connect to your server to change to-dos."].exists)
+        notes.tap()
+        XCTAssertTrue(app.staticTexts["Connect to your server to change to-dos."].waitForExistence(timeout: 5))
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5), "the row folded")
+    }
+
     func testThePhoneStaysPortraitWhenTurned() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone)
         let app = XCUIApplication()
