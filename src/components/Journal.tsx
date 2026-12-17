@@ -56,6 +56,7 @@ import type {
   JournalEntry,
   JournalNewspaper,
   JournalLocationDay,
+  JournalTimelapse,
   JournalPaper,
   JournalStudySource,
   JournalVoiceDraft,
@@ -337,6 +338,12 @@ export function Journal({
   const { data: journalLocation } = useQuery({
     queryKey: ['location', 'journal'],
     queryFn: () => api.location.journal(),
+    enabled: locationVisible,
+  });
+  // Each finished month's movement as a video (backend/location/timelapse.py).
+  const { data: journalTimelapses } = useQuery({
+    queryKey: ['location', 'timelapses'],
+    queryFn: () => api.location.timelapses(),
     enabled: locationVisible,
   });
 
@@ -684,7 +691,8 @@ export function Journal({
         newspapersVisible ? (journalNewspapers ?? []) : [],
         studyVisible ? (journalStudy ?? []) : [],
         locationVisible ? (journalLocation ?? []) : [],
-        foodVisible ? (journalSpending ?? []) : []
+        foodVisible ? (journalSpending ?? []) : [],
+        locationVisible ? (journalTimelapses ?? []) : []
       ),
     [
       entries,
@@ -705,6 +713,7 @@ export function Journal({
       locationVisible,
       journalLocation,
       journalSpending,
+      journalTimelapses,
     ]
   );
   // Calendar events whose window covers a run of feedItems, rendered as a
@@ -749,6 +758,14 @@ export function Journal({
     if (item.kind === 'spending') {
       return (
         <JournalSpendingItem key={item.spending.id} entry={item.spending} />
+      );
+    }
+    if (item.kind === 'timelapse') {
+      return (
+        <JournalTimelapseItem
+          key={`timelapse-${item.timelapse.month}`}
+          timelapse={item.timelapse}
+        />
       );
     }
     if (item.kind === 'location') {
@@ -2017,6 +2034,37 @@ const JournalNewspaperItem = memo(function JournalNewspaperItem({
 // and its URL changes whenever the day does, so a card for today stays current
 // without anything here having to know. Non-selectable, like the other
 // derived cards.
+const JournalTimelapseItem = memo(function JournalTimelapseItem({
+  timelapse,
+}: {
+  timelapse: JournalTimelapse;
+}) {
+  const label = new Date(`${timelapse.month}-01T12:00:00`).toLocaleDateString(
+    undefined,
+    { month: 'long', year: 'numeric' }
+  );
+  return (
+    <ItemCard
+      title={
+        <div className="mb-2 text-[var(--color-text)] truncate">
+          🎞️ Where you went — {label}
+        </div>
+      }
+      body={
+        <video
+          className="w-full rounded-md max-h-96 bg-black"
+          src={timelapse.videoUrl}
+          poster={timelapse.posterUrl}
+          controls
+          playsInline
+          preload="none"
+          aria-label={`Timelapse of ${label}`}
+        />
+      }
+    />
+  );
+});
+
 const JournalLocationItem = memo(function JournalLocationItem({
   day,
 }: {

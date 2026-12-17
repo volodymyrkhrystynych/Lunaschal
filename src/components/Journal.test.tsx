@@ -71,7 +71,10 @@ vi.mock('../hooks/api', () => ({
     },
     curatedTags: { list: vi.fn().mockResolvedValue([]) },
     newspapers: { journalIssues: vi.fn().mockResolvedValue([]) },
-    location: { journal: vi.fn().mockResolvedValue([]) },
+    location: {
+      journal: vi.fn().mockResolvedValue([]),
+      timelapses: vi.fn().mockResolvedValue([]),
+    },
     study: { journal: vi.fn().mockResolvedValue([]) },
     transcriptions: { list: vi.fn().mockResolvedValue([]), delete: vi.fn() },
     shortcuts: { get: vi.fn().mockResolvedValue({ bindings: {} }) },
@@ -1351,6 +1354,28 @@ describe('archived newspapers in the feed', () => {
       target: { value: 'first' },
     });
     await waitFor(() => expect(screen.queryByText(/not marked up/)).toBeNull());
+  });
+});
+
+describe("a month's timelapse in the feed", () => {
+  it('plays the month in place, with its poster', async () => {
+    vi.mocked(api.location.timelapses).mockResolvedValue([
+      {
+        month: '2026-06',
+        archivedAt: '2026-07-01T07:59:59Z',
+        videoUrl: '/api/location/timelapses/2026-06.mp4?v=abc',
+        posterUrl: '/api/location/timelapses/2026-06.jpg?v=abc',
+      },
+    ]);
+    renderJournal();
+    const video = await screen.findByLabelText(/Timelapse of June 2026/);
+    expect(video.getAttribute('src')).toBe(
+      '/api/location/timelapses/2026-06.mp4?v=abc'
+    );
+    expect(video.getAttribute('poster')).toBe(
+      '/api/location/timelapses/2026-06.jpg?v=abc'
+    );
+    expect(video.getAttribute('preload')).toBe('none');
   });
 });
 
