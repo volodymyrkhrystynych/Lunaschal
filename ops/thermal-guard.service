@@ -1,0 +1,9 @@
+[Unit]
+Description=Lower CPU/GPU limits when they stay hot
+
+[Service]
+ExecStart=/usr/local/bin/thermal-guard
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

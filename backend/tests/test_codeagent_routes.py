@@ -102,7 +102,7 @@ def test_messages(client, repo_id):
 def test_asking_a_question(client, repo_id):
     body = client.post('/api/code/tasks', json={'prompt': 'Where is X?', 'mode': 'ask'}).get_json()
     assert body['phase'] == 'ask' and body['status'] == 'queued'
-    resp = client.post('/api/code/tasks', json={'prompt': 'x', 'mode': 'build'})
+    resp = client.post('/api/code/tasks', json={'prompt': 'x', 'mode': 'yolo'})
     assert resp.status_code == 400
 
 
@@ -320,3 +320,8 @@ def test_a_queued_finish_that_is_dropped_is_a_build_again(client, repo_id, actio
     assert client.post(f"/api/code/tasks/{t['id']}/finish").get_json()['phase'] == 'finish'
     body = client.post(f"/api/code/tasks/{t['id']}/{action}").get_json()
     assert body['phase'] == 'build'
+
+
+def test_a_change_made_at_once_starts_in_the_build_phase(client, repo_id):
+    body = client.post('/api/code/tasks', json={'prompt': 'Fix it', 'mode': 'build'}).get_json()
+    assert body['phase'] == 'build' and body['status'] == 'queued' and body['plan'] in (None, '')

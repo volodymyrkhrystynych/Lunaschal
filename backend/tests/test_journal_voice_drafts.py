@@ -468,3 +468,52 @@ def test_a_merge_that_changed_nothing_leaves_the_body_speech(client, monkeypatch
     clip = entry['attachments'][0]['id']
     assert entry['content'] == 'text from parakeet'
     assert entry['authorship']['content'] == [['s', 18, clip]]
+
+
+# --- the transcription host is not there (server on the Surface) --------------
+
+def test_an_unreachable_transcription_host_is_later_not_an_error(client, monkeypatch):
+    """The desktop asleep is the normal case once the server is the Surface:
+    the draft stays processing and runs again on its own."""
+    from backend.ai.service import InferenceUnreachable
+    calls = {'n': 0}
+
+    def transcribe(*a, **k):
+        calls['n'] += 1
+        if calls['n'] == 1:
+            raise InferenceUnreachable('transcription service unreachable')
+        return _candidates_ok('parakeet')
+
+    monkeypatch.setattr(stt_routes, 'run_multi_backend_transcribe', transcribe)
+    monkeypatch.setattr(voice_drafts, 'merge_voice_draft', lambda c, context=None: 'Merged.')
+    retries = []
+    monkeypatch.setattr(voice_drafts, '_retry_later', retries.append)
+
+    _post_draft(client)
+    assert _settled()['status'] == 'processing'
+    assert _settled()['error'] is None
+    assert retries == [DEFAULT_DRAFT_ID]
+
+    voice_drafts._process_draft(DEFAULT_DRAFT_ID)   # what the timer runs
+    assert _settled()['status'] == 'done'
+    assert _settled()['entryId'] is not None
+
+
+def test_the_retry_waits_at_least_as_long_as_the_hosts_backoff(monkeypatch):
+    from backend import stt_remote
+    started = []
+
+    class FakeTimer:
+        def __init__(self, delay, fn):
+            started.append(delay)
+            self.daemon = False
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(voice_drafts.threading, 'Timer', FakeTimer)
+    monkeypatch.setattr(stt_remote, 'state', lambda: {'retryIn': 120.0})
+    voice_drafts._retry_later('x')
+    monkeypatch.setattr(stt_remote, 'state', lambda: None)
+    voice_drafts._retry_later('x')
+    assert started == [120.0, voice_drafts.RETRY_DELAY_MIN]

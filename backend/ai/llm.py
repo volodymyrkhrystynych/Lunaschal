@@ -25,7 +25,7 @@ import threading
 from contextlib import contextmanager
 
 from backend.ai import service
-from backend.ai.provider import get_llama_client, get_model, get_provider_config
+from backend.ai.provider import get_llama_client, get_model, get_provider_config, request_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -431,7 +431,7 @@ def _complete(*, messages: list[dict], label: str, model: str | None = None,
     extra = {'tools': tools} if tools else {}
     with service.slot(lane=service.lane_for(alias), label=label) as cancel:
         stream = client.chat.completions.create(
-            model=alias, messages=messages, stream=True, timeout=timeout,
+            model=alias, messages=messages, stream=True, timeout=request_timeout(timeout),
             **extra, **request_kwargs,
         )
         return _collect(stream, cancel)
@@ -549,7 +549,7 @@ def chat_stream_events(messages: list[dict]):
     # the lane instead of holding it until the TTL sweep.
     with service.slot(lane=service.lane_for(alias), label='chat_stream') as cancel:
         stream = client.chat.completions.create(
-            model=alias, messages=messages, stream=True, timeout=_TIMEOUT,
+            model=alias, messages=messages, stream=True, timeout=request_timeout(_TIMEOUT),
             **_request_kwargs(**default_generation_opts(), model=alias),
         )
         for chunk in _iter_stream(stream, cancel):

@@ -13,7 +13,13 @@ grading gate silently disable.
 from backend.ai import service
 from backend.ai.provider import (
     EMBED_MODEL, get_llama_client, get_provider_config, is_ai_configured,
+    request_timeout,
 )
+
+# One embedding of one short answer. Generous, since [embed] shares CPU threads
+# with the chat model's experts; it had no timeout at all before, which with the
+# SDK's default meant ten minutes per attempt against a server that was gone.
+EMBED_TIMEOUT = 120.0
 
 
 def generate_embedding(text: str) -> list[float]:
@@ -26,7 +32,8 @@ def generate_embedding(text: str) -> list[float]:
     # working — which is the point, since Learning's dedup gate runs while a
     # card is on screen.
     with service.slot(lane=service.lane_for(EMBED_MODEL), label='embedding'):
-        result = client.embeddings.create(model=EMBED_MODEL, input=text)
+        result = client.embeddings.create(model=EMBED_MODEL, input=text,
+                                          timeout=request_timeout(EMBED_TIMEOUT))
     return result.data[0].embedding
 
 

@@ -36,6 +36,7 @@ import time
 from types import SimpleNamespace
 
 from backend.ai.llm import chat_tool_turn
+from backend.ai.service import InferencePaused
 from backend.ai.mcp_client import serialize_tool_calls
 from backend.research import web, wiki
 
@@ -275,6 +276,12 @@ def _loop(
         turns += 1
         try:
             msg, finish_reason = chat_tool_turn(messages, tools, max_tokens=TURN_MAX_TOKENS)
+        except InferencePaused:
+            # Paused, or the model server is not there: every later turn and
+            # the answer after it would hit the same wall — against a machine
+            # that hangs rather than refuses, one connect timeout each. Let the
+            # caller's own "later" handling see it now.
+            raise
         except Exception as e:
             logger.warning('Research tool turn failed: %s', e)
             steps.append({'tool': None, 'ok': False, 'error': str(e)})

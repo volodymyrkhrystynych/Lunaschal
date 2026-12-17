@@ -13,6 +13,7 @@ extension JournalAPI: TodoTransport, TodoRecordingTransport {
         case let .addTask(id, title): try await addDailyTask(id: id, title)
         case let .renameTask(id, title): try await renameDailyTask(id, to: title)
         case let .setTaskCue(id, cue): try await setDailyTaskCue(id, cue)
+        case let .setTaskGamingRequired(id, required): try await setDailyTaskGamingRequired(id, required)
         case let .reorderTasks(order): try await reorderDailyTasks(order)
         case let .deleteTask(id): try await deleteDailyTask(id, at: capturedAt)
         case let .tickTask(id, day, done): try await setDailyTask(id, day: day, done: done, at: capturedAt)
@@ -64,6 +65,11 @@ extension JournalAPI: TodoTransport, TodoRecordingTransport {
             try c.encode(cue, forKey: .cue)
         }
         enum CodingKeys: String, CodingKey { case cue }
+    }
+
+    /// Whether games stay locked until the habit is ticked today.
+    public func setDailyTaskGamingRequired(_ id: String, _ required: Bool) async throws {
+        try await todoCall("api/tasks/\(try Self.pathID(id))", method: "PATCH", ["gamingRequired": required])
     }
 
     public func reorderDailyTasks(_ order: [String]) async throws {

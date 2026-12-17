@@ -15,7 +15,7 @@ from backend.day_boundary import day_key_for
 from backend.geo import coord_pair
 from backend.imaging import HEIC_EXTS, transcode_to_jpeg
 from backend.ai import jobs
-from backend.ai.service import InferencePaused, PAUSED_MESSAGE, Preempted
+from backend.ai.service import InferencePaused, Preempted, refusal
 from backend.ai.provider import chat_vision_enabled, is_ai_configured
 from backend.ai.chat_title import generate_conversation_title
 from backend.delegate import chat as delegate_chat
@@ -58,8 +58,15 @@ def get_today():
     msgs = db.execute(
         'SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at', (conv['id'],)
     ).fetchall()
-    conv['messages'] = _enrich_with_attachments(db, [row_to_dict(m) for m in msgs])
+    conv['messages'] = _refresh_gaming_cards(db, _enrich_with_attachments(db, [row_to_dict(m) for m in msgs]))
     return jsonify(conv)
+
+
+def _refresh_gaming_cards(db, messages: list[dict]) -> list[dict]:
+    """Pending unlock/start cards show today's required habits as they are
+    now, not as they were when the card was staged (backend/gaming/session.py)."""
+    from backend.gaming.session import refresh_required
+    return refresh_required(db, messages, day_key_for())
 
 
 @bp.get('/journal-conversations')
@@ -94,7 +101,7 @@ def get_conversation(id):
     msgs = db.execute(
         'SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at', (id,)
     ).fetchall()
-    conv['messages'] = _enrich_with_attachments(db, [row_to_dict(m) for m in msgs])
+    conv['messages'] = _refresh_gaming_cards(db, _enrich_with_attachments(db, [row_to_dict(m) for m in msgs]))
     return jsonify(conv)
 
 
@@ -1600,11 +1607,12 @@ def stream():
             ):
                 yield _format_event(kind, payload)
             yield 'data: [DONE]\n\n'
-        except InferencePaused:
+        except InferencePaused as e:
             # The SSE response is already 200 by the time this can happen, so a
             # 503 is not available — the flag on the frame is what lets the
             # client show the Resume banner instead of a red error.
-            yield f'data: {json.dumps({"error": PAUSED_MESSAGE, "inferencePaused": True})}\n\n'
+            message, flags = refusal(e)
+            yield f'data: {json.dumps({"error": message, **flags})}\n\n'
         except Exception as e:
             yield f'data: {json.dumps({"error": str(e)})}\n\n'
 

@@ -2436,6 +2436,8 @@ def _ensure_coach_columns(db: sqlite3.Connection) -> None:
     cols = {r[1] for r in db.execute('PRAGMA table_info(daily_tasks)')}
     if 'cue' not in cols:
         db.execute('ALTER TABLE daily_tasks ADD COLUMN cue TEXT')
+    if 'gaming_required' not in cols:
+        db.execute('ALTER TABLE daily_tasks ADD COLUMN gaming_required INTEGER NOT NULL DEFAULT 0')
     cols = {r[1] for r in db.execute('PRAGMA table_info(settings)')}
     for name, definition in (
         ('coach_checkin_enabled', 'INTEGER NOT NULL DEFAULT 0'),

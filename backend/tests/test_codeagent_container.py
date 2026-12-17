@@ -251,7 +251,7 @@ def test_entrypoint_refreshes_the_files_that_are_ours():
     for f in ('models.json', 'settings.json', 'extensions/lunaschal.js'):
         assert f in entry
         assert (_root() / 'agent/config/pi' / f).is_file()
-    for f in ('models.yml', 'config.yml'):
+    for f in ('models.yml', 'config.yml', 'extensions/lunaschal.js'):
         assert f in entry
         assert (_root() / 'agent/config/omp' / f).is_file()
 
@@ -259,8 +259,9 @@ def test_entrypoint_refreshes_the_files_that_are_ours():
 def test_nothing_but_extensions_sits_in_the_extensions_folder():
     """pi loads every file in it — a test file there would be loaded as an
     extension and fail on its vitest import."""
-    folder = _root() / 'agent/config/pi/extensions'
-    assert [p.name for p in folder.iterdir()] == ['lunaschal.js']
+    for agent in ('pi', 'omp'):
+        folder = _root() / 'agent/config' / agent / 'extensions'
+        assert [p.name for p in folder.iterdir()] == ['lunaschal.js']
 
 
 def test_vite_can_write_its_temp_files_on_the_read_only_root():

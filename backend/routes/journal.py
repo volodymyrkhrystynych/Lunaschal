@@ -22,7 +22,7 @@ from backend.ai.journal import (
     generate_fic_commentary_metadata,
 )
 from backend.ai import jobs
-from backend.ai.service import InferencePaused, PAUSED_MESSAGE, Preempted
+from backend.ai.service import InferencePaused, Preempted, refusal
 from backend.journal import archive, context_prompts, playable, storage, voice_drafts, web_archive, youtube_import
 from backend.journal import location as entry_location
 from backend.journal import refile
@@ -694,8 +694,11 @@ def polish_entry(id):
         # Both are 503, but a *paused* GPU is a state the user can fix from
         # Settings, so it is flagged for the banner rather than reported as
         # another way the model is broken.
+        # An unreachable server raises a subclass of the pause, so it lands here
+        # too; `refusal` gives it its own wording rather than "press Resume".
         if getattr(e, 'paused', False):
-            return jsonify({'error': PAUSED_MESSAGE, 'inferencePaused': True}), 503
+            message, flags = refusal(e.__cause__)
+            return jsonify({'error': message, **flags}), 503
         return jsonify({'error': f'Polish unavailable: {e}'}), 503
     db = get_db()
     db.execute(

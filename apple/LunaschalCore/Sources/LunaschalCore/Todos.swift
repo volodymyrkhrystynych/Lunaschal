@@ -23,19 +23,23 @@ public struct DailyTask: Codable, Equatable, Identifiable {
     public var excused: [String]
     /// The if-then half of the habit: "after coffee" for "weigh in".
     public var cue: String?
+    /// Games stay locked until this is ticked (or excused) today
+    /// (backend/gaming/lock.py). The override still goes round it.
+    public var gamingRequired: Bool
 
     /// Mirrors MAX_TASKS in backend/routes/tasks.py.
     public static let limit = 10
 
     public init(id: String, title: String, position: Int, done: Bool, history: [String] = [],
-                serverStreak: Int = 0, longestStreak: Int = 0, excused: [String] = [], cue: String? = nil) {
+                serverStreak: Int = 0, longestStreak: Int = 0, excused: [String] = [], cue: String? = nil,
+                gamingRequired: Bool = false) {
         self.id = id; self.title = title; self.position = position; self.done = done
         self.history = history; self.serverStreak = serverStreak; self.longestStreak = longestStreak
-        self.excused = excused; self.cue = cue
+        self.excused = excused; self.cue = cue; self.gamingRequired = gamingRequired
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, position, done, history, longestStreak, excused, cue
+        case id, title, position, done, history, longestStreak, excused, cue, gamingRequired
         case serverStreak = "streak"
     }
 
@@ -53,6 +57,8 @@ public struct DailyTask: Codable, Equatable, Identifiable {
         longestStreak = try c.decodeIfPresent(Int.self, forKey: .longestStreak) ?? 0
         excused = try c.decodeIfPresent([String].self, forKey: .excused) ?? []
         cue = try c.decodeIfPresent(String.self, forKey: .cue)
+        // Absent from a server, or a cache, from before the flag.
+        gamingRequired = try c.decodeIfPresent(Bool.self, forKey: .gamingRequired) ?? false
     }
 
     /// Whether it was ticked on a 4am day.

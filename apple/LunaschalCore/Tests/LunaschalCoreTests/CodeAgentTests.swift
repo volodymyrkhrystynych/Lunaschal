@@ -129,7 +129,12 @@ final class CodeAgentTests: XCTestCase {
     }
 
     func testModesSayWhatHappensNext() {
-        XCTAssertEqual(CodeTaskMode.allCases.map(\.rawValue), ["ask", "plan"], "the server's tasks.MODES")
+        XCTAssertEqual(CodeTaskMode.allCases.map(\.rawValue), ["ask", "plan", "build"], "the server's tasks.MODES")
+        XCTAssertEqual(CodeTaskMode.default, .build)
+        XCTAssertEqual(CodeTaskMode.menuOrder.first, .build)
+        XCTAssertEqual(Set(CodeTaskMode.menuOrder), Set(CodeTaskMode.allCases))
+        XCTAssertEqual(CodeTaskMode.build.startLabel, "Run")
+        XCTAssertTrue(CodeTaskMode.build.explanation.contains("no plan to approve"))
         XCTAssertEqual(CodeTaskMode.ask.startLabel, "Ask")
         XCTAssertEqual(CodeTaskMode.plan.startLabel, "Start planning")
         XCTAssertTrue(CodeTaskMode.ask.explanation.contains("changes nothing"))

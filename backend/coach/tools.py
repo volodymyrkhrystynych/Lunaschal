@@ -186,6 +186,9 @@ def answer_note(proposals: list[dict], conversation_id: str | None = None,
                            f'want to play, tell them to tap {waiting} on it.')
         if state['session'] is not None:
             return note + "Today's game time is used up; if they ask for more, tell them to ask again."
+        if state.get('requiredHabits'):
+            note += ('These habits, which they marked as required before gaming, must be ticked first: '
+                     + ', '.join(c['title'] for c in state['requiredHabits']) + '. ')
         if not state['workday']:
             return note + 'If they want to play, ask them to tell you so.'
         return note + 'If they want to play, ask them to tell you when work is done.'
@@ -195,7 +198,11 @@ def answer_note(proposals: list[dict], conversation_id: str | None = None,
     done = ', '.join(c.get('title', '') for c in choices if c.get('done'))
     from backend.gaming.session import label as said
     todos = ', '.join(said(c) for c in choices if not c.get('done'))
-    if done:
+    required = ', '.join(c.get('title', '') for c in (data.get('required') or [])
+                         if isinstance(c, dict) and not c.get('done')) if card['kind'] != 'extend_gaming' else ''
+    if done and required:
+        todo_line = (f' They already finished {done}, which pays the to-do part.')
+    elif done:
         todo_line = (f' They already finished {done}, which pays for it: the card works as it is. Say so, '
                      'and do not ask them to finish anything else first.')
     elif todos:
@@ -203,6 +210,10 @@ def answer_note(proposals: list[dict], conversation_id: str | None = None,
                      'rough times, suggest the quickest, and say that ticking one off is what makes the card work.')
     else:
         todo_line = ''
+    if required:
+        # Their own rule, not a condition of the agent's: the card refuses until these are ticked.
+        todo_line += (f' First, these habits they marked as required before gaming must be ticked: {required}. '
+                      'Say that the card will not work until they are, and name them.')
     paid = bool(done)
     stop_line = (' The card asks when they will stop playing; they pick that on the card.'
                  if card['kind'] != 'extend_gaming' else '')
@@ -214,7 +225,7 @@ def answer_note(proposals: list[dict], conversation_id: str | None = None,
                 f'{todo_line} Tell them to tap {label} {when}. {rules}')
     if card['kind'] == 'start_gaming':
         return (f'\n\nA {label} card is showing under this reply. It opens a session of two hours, '
-                f'and more hours can be bought with to-dos later.{stop_line} Tell them to tap {label} '
+                f'and more hours can be bought with to-dos later.{todo_line}{stop_line} Tell them to tap {label} '
                 f'when ready. {rules}')
     rating = f"{data['rating']}/5" if data.get('rating') else 'no rating yet'
     still_open = ', '.join(data.get('open') or []) or 'nothing'
@@ -315,19 +326,33 @@ def end_workday(event: dict, now: int | None = None):
         event['title'] = 'Another hour'
         event['proposal'] = {'kind': 'extend_gaming', 'data': {'day': day, 'choices': choices, 'stagedAt': now}}
         return json.dumps(result), event
+    open_required = state.get('requiredHabits') or []
+    if open_required:
+        result['requiredHabits'] = [c['title'] for c in open_required]
+    from backend.gaming import session as gaming_session
+    required = gaming_session.required_list(db, day) if open_required else []
     if state['workday']:
         result['gaming'] = 'An Unlock gaming card is now in front of the user. Nothing is unlocked until they accept it.'
         event['title'] = 'Unlock gaming'
         event['proposal'] = {'kind': 'unlock_gaming', 'data': {
             'day': day, 'rating': today['rating'], 'done': today['done'], 'missed': today['missed'],
             'open': result['openItems'][:10], 'workEnd': state['workEnd'], 'pauseInference': True,
-            'choices': lock.card_choices(db, day), 'stagedAt': now, 'stopAt': None}}
+            'choices': lock.card_choices(db, day), 'required': required, 'stagedAt': now, 'stopAt': None}}
+        if open_required:
+            result['gaming'] += _required_note(open_required)
         return json.dumps(result), event
     result['gaming'] = 'A Start gaming card is now in front of the user. Nothing is unlocked until they accept it.'
+    if open_required:
+        result['gaming'] += _required_note(open_required)
     event['title'] = 'Start gaming'
     event['proposal'] = {'kind': 'start_gaming', 'data': {
-        'day': day, 'pauseInference': True, 'stagedAt': now, 'stopAt': None}}
+        'day': day, 'pauseInference': True, 'required': required, 'stagedAt': now, 'stopAt': None}}
     return json.dumps(result), event
+
+
+def _required_note(required: list[dict]) -> str:
+    return (' The card will not unlock until these habits, which the user marked as required before gaming,'
+            ' are ticked: ' + ', '.join(c['title'] for c in required) + '. Tell them which are left.')
 
 
 def set_cue(task_id: str, cue: str | None) -> None:

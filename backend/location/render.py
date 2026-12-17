@@ -1,4 +1,4 @@
-"""Draw one day's trail and journal pins over map tiles, as a PNG.
+"""Draw one day's trail and its pins (backend/location/pins.py) over map tiles, as a PNG.
 
 Web Mercator throughout, the projection every slippy-map tile is cut in, so a
 point's pixel is the same arithmetic the tile grid uses. The tile source is a
@@ -15,6 +15,7 @@ from typing import Callable
 
 from PIL import Image, ImageDraw, ImageFont
 
+from backend.location.pins import Pin
 from backend.location.trail import Fix, Segment
 
 TILE = 256
@@ -25,6 +26,10 @@ SS = 2  # overlay supersampling
 
 ROUTE = (37, 99, 235)
 ENTRY = (234, 88, 12)
+# One colour per pin kind; journal keeps the orange it always had. Mirrored by
+# the phone's map (apple/App) and the web caption, so a kind reads the same.
+PIN_COLOURS = {'journal': ENTRY, 'food': (219, 39, 119), 'spending': (202, 138, 4),
+               'calendar': (13, 148, 136)}
 # Visits at a Home or Work place (backend/place_roles.py), told apart from
 # the route's blue and the entries' orange.
 PLACE_COLOURS = {'home': (22, 163, 74), 'work': (147, 51, 234)}
@@ -74,6 +79,36 @@ def _dot(draw: ImageDraw.ImageDraw, p, r, fill, ring=3) -> None:
     draw.ellipse([p[0] - r, p[1] - r, p[0] + r, p[1] + r], fill=fill)
 
 
+def _square(draw: ImageDraw.ImageDraw, p, r, fill, ring=3) -> None:
+    r, ring, c = r * SS, ring * SS, 3 * SS
+    draw.rounded_rectangle([p[0] - r - ring, p[1] - r - ring, p[0] + r + ring, p[1] + r + ring],
+                           radius=c + ring, fill=WHITE)
+    draw.rounded_rectangle([p[0] - r, p[1] - r, p[0] + r, p[1] + r], radius=c, fill=fill)
+
+
+def _strokes(overlay: Image.Image, strokes: list[dict], px) -> None:
+    """The user's drawing. Each highlight goes on a layer of its own, so where
+    one crosses itself it is still one even wash rather than darker knots."""
+    for stroke in strokes:
+        colour = tuple(int(stroke['color'][i:i + 2], 16) for i in (1, 3, 5))
+        highlight = stroke['tool'] == 'highlight'
+        # Widths are screen points on the phone; the picture is about three
+        # phone-widths across, so a point is drawn as roughly 1.5px.
+        width = max(1, round(stroke['width'] * 1.5 * SS))
+        layer = Image.new('RGBA', overlay.size, (0, 0, 0, 0)) if highlight else overlay
+        draw = ImageDraw.Draw(layer)
+        fill = (*colour, 255)
+        pts = [px(p[0], p[1]) for p in stroke['points']]
+        if len(pts) > 1:
+            draw.line(pts, fill=fill, width=width, joint='curve')
+        r = width / 2
+        for p in (pts[0], pts[-1]):
+            draw.ellipse([p[0] - r, p[1] - r, p[0] + r, p[1] + r], fill=fill)
+        if highlight:
+            layer.putalpha(layer.getchannel('A').point(lambda a: a * 90 // 255))
+            overlay.alpha_composite(layer)
+
+
 def _font(size: int):
     try:
         return ImageFont.load_default(size=size)
@@ -81,19 +116,16 @@ def _font(size: int):
         return ImageFont.load_default()
 
 
-def render(fixes: list[Fix], segments: list[Segment], places: list[Fix],
-           pins: list[tuple[float, float]], fetch_tile: TileFetcher, size=SIZE,
-           place_roles: list[str | None] | None = None) -> bytes:
-    """`place_roles`, parallel to `places`, colours a visit by the role of the
-    place it was at; None (or no list) keeps the route colour."""
-    coords = [(f.lat, f.lon) for f in fixes] + list(pins)
-    if not coords:
-        raise ValueError('nothing to draw')
-    z = fit_zoom(coords, size)
+def frame(coords: list[tuple[float, float]], size=SIZE, pad=PAD) -> tuple[int, float, float]:
+    """(zoom, left, top): the zoom that fits `coords` and the world pixel of
+    the picture's top-left corner, centred on their bounding box."""
+    z = fit_zoom(coords, size, pad)
     xs, ys = zip(*(world_px(lat, lon, z) for lat, lon in coords))
-    left = (min(xs) + max(xs)) / 2 - size[0] / 2
-    top = (min(ys) + max(ys)) / 2 - size[1] / 2
+    return z, (min(xs) + max(xs)) / 2 - size[0] / 2, (min(ys) + max(ys)) / 2 - size[1] / 2
 
+
+def tile_base(z: int, left: float, top: float, size, fetch_tile: TileFetcher) -> Image.Image:
+    """The washed-out map under everything, as an RGB image of `size`."""
     base = Image.new('RGB', size, BACKGROUND)
     tiles = 2 ** z
     wash = Image.new('RGB', (TILE, TILE), WHITE)
@@ -105,6 +137,34 @@ def render(fixes: list[Fix], segments: list[Segment], places: list[Fix],
             if tile is not None:
                 tile = Image.blend(tile.convert('RGB').resize((TILE, TILE)), wash, TILE_WASH)
                 base.paste(tile, (round(tx * TILE - left), round(ty * TILE - top)))
+    return base
+
+
+def attribution(image: Image.Image) -> None:
+    """The tile licence's credit, bottom right. Draws on an RGBA image."""
+    label = ImageDraw.Draw(image)
+    font = _font(14)
+    box = label.textbbox((0, 0), ATTRIBUTION, font=font)
+    tw, th = box[2] - box[0], box[3] - box[1]
+    x, y = image.size[0] - tw - 10, image.size[1] - th - 10
+    label.rectangle([x - 5, y - 4, x + tw + 5, y + th + 6], fill=(255, 255, 255, 210))
+    label.text((x, y - box[1]), ATTRIBUTION, fill=(60, 60, 60), font=font)
+
+
+def render(fixes: list[Fix], segments: list[Segment], places: list[Fix],
+           pins: list[Pin], fetch_tile: TileFetcher, size=SIZE,
+           place_roles: list[str | None] | None = None,
+           strokes: list[dict] | None = None) -> bytes:
+    """`place_roles`, parallel to `places`, colours a visit by the role of the
+    place it was at; None (or no list) keeps the route colour. `strokes` is
+    what the user drew (drawing.py), painted over everything else."""
+    strokes = strokes or []
+    coords = ([(f.lat, f.lon) for f in fixes] + [p.coord for p in pins]
+              + [(pt[0], pt[1]) for s in strokes for pt in s['points']])
+    if not coords:
+        raise ValueError('nothing to draw')
+    z, left, top = frame(coords, size)
+    base = tile_base(z, left, top, size, fetch_tile)
 
     overlay = Image.new('RGBA', (size[0] * SS, size[1] * SS), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
@@ -131,18 +191,16 @@ def render(fixes: list[Fix], segments: list[Segment], places: list[Fix],
     if not segments and fixes:
         for f in fixes:
             _dot(draw, px(f.lat, f.lon), 5, ROUTE, ring=2)
-    for lat, lon in pins:
-        _dot(draw, px(lat, lon), 9, ENTRY)
+    # A calendar event is a square: it is a span the user planned, not a
+    # moment they recorded, and should not read as one more entry.
+    for pin in pins:
+        shape = _square if pin.kind == 'calendar' else _dot
+        shape(draw, px(pin.lat, pin.lon), 9 if pin.kind != 'calendar' else 8, PIN_COLOURS.get(pin.kind, ENTRY))
+    _strokes(overlay, strokes, px)
 
     base = base.convert('RGBA')
     base.alpha_composite(overlay.resize(size, Image.LANCZOS))
-    label = ImageDraw.Draw(base)
-    font = _font(14)
-    box = label.textbbox((0, 0), ATTRIBUTION, font=font)
-    tw, th = box[2] - box[0], box[3] - box[1]
-    x, y = size[0] - tw - 10, size[1] - th - 10
-    label.rectangle([x - 5, y - 4, x + tw + 5, y + th + 6], fill=(255, 255, 255, 210))
-    label.text((x, y - box[1]), ATTRIBUTION, fill=(60, 60, 60), font=font)
+    attribution(base)
 
     out = io.BytesIO()
     base.convert('RGB').save(out, 'PNG', optimize=True)

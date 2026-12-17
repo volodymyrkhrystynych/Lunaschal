@@ -52,7 +52,13 @@ DIST_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', 'dist'
 _EXEMPT_PATHS = {'/api/health', '/api/auth/status', '/api/auth/login', '/api/auth/logout',
                  # The OAuth provider redirects a browser here that may hold no session
                  # (the phone's sign-in sheet). Its single-use state is the guard.
-                 '/api/email/oauth/callback'}
+                 '/api/email/oauth/callback',
+                 # A machine reporting a power problem; HOST_ALERT_TOKEN is its
+                 # guard, checked in the route (backend/push/host_alerts.py).
+                 '/api/push/host-alert',
+                 # The wall dashboard's read-only payload; WALL_TOKEN is its guard,
+                 # checked in the route (backend/routes/wall.py).
+                 '/api/wall'}
 
 
 def create_app():
@@ -69,7 +75,7 @@ def create_app():
     from backend.db.connection import init_db
     init_db()
 
-    from backend.ai.service import InferencePaused, PAUSED_MESSAGE
+    from backend.ai.service import InferencePaused, refusal
 
     @app.errorhandler(InferencePaused)
     def _inference_paused(e):
@@ -80,11 +86,13 @@ def create_app():
         what lets the UI offer Resume instead of showing a stack trace. Nothing
         the user typed is lost on this path — the entry, transcript, idea or
         message is written before the model is ever consulted.
+
+        `InferenceUnreachable` (llama-server asleep, restarting or loading) is
+        a subclass and lands here too, with its own wording and flag: nothing
+        in Settings fixes it, so it must not offer Resume.
         """
-        return jsonify({
-            'error': PAUSED_MESSAGE,
-            'inferencePaused': True,
-        }), 503
+        message, flags = refusal(e)
+        return jsonify({'error': message, **flags}), 503
 
     from backend.auth import NETWORK_MODE, COOKIE_NAME, is_localhost, decode_token
     from backend.routes import journal, calendar, learning, settings, chat, files, writing, stt, tasks, curated_tags, shortcuts, transcriptions, cookbook, food, spending, fanfic, newspapers, meetings, notebook, paper, lifestyle, ideas, practice, memory, email, notes, weather, jobs, backup, logs, repos, life_wiki, piano, torrent, knowledge, study, apple_health, location
@@ -115,6 +123,8 @@ def create_app():
     from backend.routes import activity_state as activity_state_routes
     app.register_blueprint(activity_state_routes.bp)
     app.register_blueprint(gaming.bp)
+    from backend.routes import wall as wall_routes
+    app.register_blueprint(wall_routes.bp)
     for bp in (auth_routes.bp, journal.bp, calendar.bp, learning.bp, settings.bp, chat.bp, files.bp, writing.bp, stt.bp, tasks.bp, curated_tags.bp, shortcuts.bp, transcriptions.bp, cookbook.bp, food.bp, spending.bp, fanfic.bp, newspapers.bp, meetings.bp, notebook.files_bp, notebook.bp, paper.bp, lifestyle.bp, ideas.bp, practice.bp, memory.bp, email.bp, notes.bp, weather.bp, jobs.bp, backup.bp, logs.bp, repos.bp, life_wiki.bp, piano.bp, torrent.bp, knowledge.bp, study.bp, apple_health.bp, location.bp):
         app.register_blueprint(bp)
 
@@ -159,6 +169,13 @@ def create_app():
     # than retried — so an unregistered registry fails quietly and for good.
     from backend.ai import job_handlers  # noqa: F401
 
+    if os.environ.get('LUNASCHAL_NO_SCHEDULERS') and os.environ.get('LUNASCHAL_JOB_WORKER'):
+        # A second server trialled beside the real one (docs/home-server/
+        # surface-setup.md): the queue its own captures add to must drain, but
+        # nothing nightly, no email, no forum fetches and no reminders, which
+        # the first server already does against the same accounts.
+        from backend.ai.jobs import start_job_worker
+        start_job_worker()
     if not os.environ.get('LUNASCHAL_NO_SCHEDULERS'):
         from backend.fanfic.collections import start_scans
         from backend.fanfic.pacing import start_scheduler
@@ -197,6 +214,10 @@ def create_app():
         # stack isn't running, which is a normal state.
         from backend.torrent.scheduler import start_torrent_scheduler
         start_torrent_scheduler()
+        # Last month's movement as a video, 09:00–10:00 (after the torrent
+        # purge). Pillow + ffmpeg, no model (backend/location/timelapse.py).
+        from backend.location.timelapse_scheduler import start_timelapse_scheduler
+        start_timelapse_scheduler()
         # Weather onto new journal and food entries: a network call per entry,
         # no model, woken by each save (backend/weather/entry.py).
         from backend.weather.entry import start_entry_weather_scheduler
@@ -210,12 +231,17 @@ def create_app():
         # The Code tab's agent runs one task phase at a time in a container.
         # Idle (one indexed SELECT every 30s) until a task is queued, so it
         # costs nothing on a machine without Docker until someone uses it.
-        from backend.codeagent.worker import start as start_code_agent
-        start_code_agent(Path(__file__).resolve().parent.parent)
+        # Both act on the machine this process runs on, so neither starts on a
+        # server that is not the desktop (backend/host.py).
+        from backend.host import desktop_features
+        if desktop_features():
+            from backend.codeagent.worker import start as start_code_agent
+            start_code_agent(Path(__file__).resolve().parent.parent)
         from backend.coach.scheduler import start_scheduler as start_coach_scheduler
         start_coach_scheduler()
         # Closes game launchers while today is locked; one /proc scan every
         # few seconds, and a no-op until the lock is switched on.
-        from backend.gaming.enforcer import start as start_gaming_lock
-        start_gaming_lock()
+        if desktop_features():
+            from backend.gaming.enforcer import start as start_gaming_lock
+            start_gaming_lock()
     return app

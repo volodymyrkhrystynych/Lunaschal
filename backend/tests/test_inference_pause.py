@@ -466,10 +466,12 @@ def test_nothing_the_user_wrote_is_lost_when_a_call_is_refused(client, router,
 
 def test_the_refusal_wording_is_shared_with_the_sse_frames(client):
     """Two places say this; they must not drift into saying different things."""
-    from backend.routes.chat import PAUSED_MESSAGE as chat_message
-    from backend.routes.ideas import PAUSED_MESSAGE as ideas_message
+    from backend.routes.chat import refusal as chat_refusal
+    from backend.routes.ideas import refusal as ideas_refusal
 
-    assert chat_message == ideas_message == service.PAUSED_MESSAGE
+    assert chat_refusal is ideas_refusal is service.refusal
+    assert service.refusal(service.InferencePaused('x')) == (
+        service.PAUSED_MESSAGE, {'inferencePaused': True})
 
 
 def test_a_paused_polish_is_flagged_while_a_broken_one_is_not(client, router,

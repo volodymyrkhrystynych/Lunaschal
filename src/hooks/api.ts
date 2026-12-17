@@ -1874,6 +1874,8 @@ export interface DailyTask {
   atRisk?: boolean;
   /** The if-then half: "after coffee" for "weigh in". */
   cue?: string | null;
+  /** Must be ticked (or excused) before games can be unlocked today. */
+  gamingRequired?: boolean;
 }
 
 export type TaskEventKind =
@@ -2025,13 +2027,33 @@ export interface JournalLocationDay {
   archivedAt: string;
   pointCount: number;
   placeCount: number;
+  /** Journal entries alone; `pinCounts` has every kind. */
   entryCount: number;
+  /** What the map pins, each placed where the phone was at that moment
+   *  (backend/location/pins.py). Absent from older servers. */
+  pinCounts?: PinCounts;
   imageUrl: string;
   /** Time at the Home and Work in force that day, or null when no visit was
    *  at one (backend/location/whereabouts.py). */
   whereabouts?: Whereabouts | null;
   /** Home↔Work trips read off the trail (backend/location/commute.py). */
   commutes?: Commute[];
+}
+
+/** A month of movement as a video (backend/location/timelapse.py), filed at
+ *  the last second of the month's last day. Both URLs carry a version. */
+export interface JournalTimelapse {
+  month: string;
+  archivedAt: string;
+  videoUrl: string;
+  posterUrl: string;
+}
+
+export interface PinCounts {
+  journal: number;
+  food: number;
+  spending: number;
+  calendar: number;
 }
 
 export interface Commute {
@@ -3703,6 +3725,9 @@ export interface GamingStatus {
   workEnd: string | null;
   session?: GamingSession | null;
   choices?: GamingChoice[];
+  /** Habits marked required that are still open today: the unlock or start
+   *  card is refused until every one is ticked or excused. */
+  requiredHabits?: GamingChoice[];
   settings: { enabled: boolean; days: number[]; patterns: string[] };
 }
 
@@ -5387,7 +5412,7 @@ export const api = {
     create: (data: {
       repoId?: string;
       prompt: string;
-      mode?: 'ask' | 'plan';
+      mode?: 'ask' | 'plan' | 'build';
       harness?: string;
     }) => post<CodeTask>('/api/code/tasks', data),
     // An answered question becomes a change; empty text = the change the
@@ -5683,6 +5708,8 @@ export const api = {
       patch<{ success: boolean }>(`/api/tasks/${id}`, { title }),
     setCue: (id: string, cue: string) =>
       patch<{ success: boolean }>(`/api/tasks/${id}`, { cue }),
+    setGamingRequired: (id: string, gamingRequired: boolean) =>
+      patch<{ success: boolean }>(`/api/tasks/${id}`, { gamingRequired }),
     reorder: (order: string[]) =>
       post<{ success: boolean }>('/api/tasks/reorder', { order }),
     remove: (id: string) => del<{ success: boolean }>(`/api/tasks/${id}`),
@@ -5812,6 +5839,7 @@ export const api = {
 
   location: {
     journal: () => get<JournalLocationDay[]>('/api/location/journal'),
+    timelapses: () => get<JournalTimelapse[]>('/api/location/timelapses'),
     patterns: (days = 56) =>
       get<LocationPatterns>(`/api/location/patterns?days=${days}`),
   },
