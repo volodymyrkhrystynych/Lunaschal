@@ -1850,7 +1850,7 @@ final class OfflineCaptureTests: XCTestCase {
 
         let ask = app.segmentedControls["code-new-mode"].buttons["Ask"]
         XCTAssertTrue(ask.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Start planning"].exists, "a change is still the default")
+        XCTAssertTrue(app.buttons["Run"].exists, "Do is the default")
         ask.tap()
         let prompt = app.textFields["code-new-prompt"]
         prompt.tap()

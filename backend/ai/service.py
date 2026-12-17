@@ -332,11 +332,23 @@ def _unreachable_cause(exc: BaseException) -> str | None:
     import requests
     from urllib3.exceptions import ProtocolError, ReadTimeoutError
 
+    connect_failed = (httpx.ConnectError, httpx.ConnectTimeout)
+    # openai 3.x moved to a fork of httpx published as `httpx2`, whose errors
+    # share no class with httpx's. requirements.txt pins openai below 3, but a
+    # fresh install that ignored the pin once recorded every job attempted with
+    # the model server down as a permanent error, so both are recognised.
+    try:
+        import httpx2
+    except ImportError:
+        pass
+    else:
+        connect_failed += (httpx2.ConnectError, httpx2.ConnectTimeout)
+
     seen = set()
     e = exc
     while e is not None and id(e) not in seen:
         seen.add(id(e))
-        if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
+        if isinstance(e, connect_failed):
             return f'connect failed: {e}'[:200]
         if isinstance(e, requests.ConnectionError):
             if any(isinstance(a, (ProtocolError, ReadTimeoutError)) for a in e.args):

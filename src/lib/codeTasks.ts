@@ -70,8 +70,12 @@ export const canPlanFromAnswer = (t: CodeTask) =>
   !!t.summary &&
   ['answered', 'error', 'interrupted'].includes(t.status);
 
-/** What a new task is: a question to answer, or a change to plan and build. */
-export type CodeTaskMode = 'ask' | 'plan';
+/** What a new task is: a question to answer, a change to plan first, or a
+ * change made at once (no plan to approve). */
+export type CodeTaskMode = 'ask' | 'plan' | 'build';
+/** The order they are offered in; Do is what the page opens on. */
+export const MODE_ORDER: CodeTaskMode[] = ['build', 'plan', 'ask'];
+export const DEFAULT_MODE: CodeTaskMode = 'build';
 export const MODES: Record<
   CodeTaskMode,
   { title: string; placeholder: string; start: string; explanation: string }
@@ -84,11 +88,18 @@ export const MODES: Record<
       'The agent reads the code and answers. It changes nothing, and you can turn the answer into a plan.',
   },
   plan: {
-    title: 'Change',
-    placeholder: 'Describe a change for the agent…',
+    title: 'Plan first',
+    placeholder: 'Describe a change for the agent to plan…',
     start: 'Start planning',
     explanation:
       'The agent explores the code and writes a plan first. Nothing changes until you approve it.',
+  },
+  build: {
+    title: 'Do',
+    placeholder: 'Tell the agent what to do…',
+    start: 'Run',
+    explanation:
+      'The agent starts work at once, with no plan to approve. You review the diff and tests before anything is pushed.',
   },
 };
 export const canPush = (t: CodeTask) =>

@@ -32,6 +32,10 @@ ACP, with its model calls routed through the app's model service. Design record 
   dirty anyway. A task is either a question (`phase='ask'`, ends `answered`) or a change (starts at
   `plan`); `worker.plan_from_answer` turns an answered question into a plan in the same session, and
   `driver._from_answer` (a summary but no plan yet) is how the prompt knows it grew out of one.
+- **A third mode, `build` ("Do"), skips the plan gate**: the task starts in `phase='build'` with no `plan`,
+  and `driver._prompt_for` answers a plan-less build with `DIRECT_PROMPT` (the task is the whole brief).
+  Everything after the turn is the ordinary build path — export, the driver's own test run, `done`,
+  review, push — and follow-ups stay builds. The clients open on it; Ask and Plan first remain.
 - **Tests are run by the driver after the agent finishes**; `test_exit` is ours, not the agent's claim.
   So the agent is told that command up front and gets that run's result (failures first, from
   `testreport.py`, since the kept tail loses them) at the start of its next follow-up, and the

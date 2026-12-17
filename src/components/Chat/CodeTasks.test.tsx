@@ -6,7 +6,9 @@ import { api, type CodeTask, type CodeTaskEvent } from '@/hooks/api';
 import { CodeTasks } from './CodeTasks';
 
 vi.mock('@/hooks/api', () => ({
-  api: { code: { list: vi.fn(), get: vi.fn(), diff: vi.fn() } },
+  api: {
+    code: { list: vi.fn(), get: vi.fn(), diff: vi.fn(), create: vi.fn() },
+  },
 }));
 vi.mock('@/hooks/useRecorder', () => ({
   useRecorder: () => ({ status: 'idle', starting: false, error: null }),
@@ -107,4 +109,36 @@ it('links each issue the agent filed', async () => {
   fireEvent.click(await screen.findByText('Voice to-do'));
   const link = await screen.findByText('Issue #31');
   expect(link.getAttribute('href')).toBe('https://github.com/me/r/issues/31');
+});
+
+it('opens on Do and runs the prompt line with Enter, as a build with no plan', async () => {
+  vi.mocked(api.code.list).mockResolvedValue({ tasks: [] } as never);
+  vi.mocked(api.code.create).mockResolvedValue(task('queued') as never);
+  vi.mocked(api.code.get).mockResolvedValue({
+    task: task('queued'),
+    events: [],
+  } as never);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <CodeTasks />
+    </QueryClientProvider>
+  );
+  expect(
+    screen.getByRole('radio', { name: 'Do' }).getAttribute('aria-checked')
+  ).toBe('true');
+  const box = screen.getByLabelText('Prompt');
+  fireEvent.change(box, { target: { value: 'Rename foo to bar' } });
+  // Shift+Enter is a newline, not a send.
+  fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+  expect(api.code.create).not.toHaveBeenCalled();
+  fireEvent.keyDown(box, { key: 'Enter' });
+  await waitFor(() =>
+    expect(api.code.create).toHaveBeenCalledWith({
+      prompt: 'Rename foo to bar',
+      mode: 'build',
+    })
+  );
 });

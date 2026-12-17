@@ -109,7 +109,16 @@ def test_a_question_starts_in_the_ask_phase():
     assert t['phase'] == 'ask' and t['status'] == 'queued'
     assert tasks.create('r', 'Change it')['phase'] == 'plan'
     with pytest.raises(ValueError):
-        tasks.create('r', 'x', mode='build')
+        tasks.create('r', 'x', mode='yolo')
+
+
+def test_a_do_task_starts_when_it_runs(monkeypatch):
+    # It has no plan, so `running` is the first state that is work.
+    t = tasks.create('r', 'Fix it', mode='build')
+    assert t['startedAt'] is None
+    started = tasks.set_status(t['id'], 'running')['startedAt']
+    assert started is not None
+    assert tasks.set_status(t['id'], 'running')['startedAt'] == started
 
 
 def test_answering_is_in_flight_and_answered_waits(monkeypatch):
@@ -168,3 +177,20 @@ def test_an_older_table_is_rebuilt_to_accept_questions_and_finishing(tmp_path):
     assert {'summary', 'session_id', 'pending_input'} <= cols
     indexes = {r[1] for r in db.execute("PRAGMA index_list('agent_tasks')")}
     assert {'idx_agent_tasks_status', 'idx_agent_tasks_updated'} <= indexes
+
+
+@pytest.mark.parametrize('closing', ['discarded', 'pushed', 'cancelled', 'finished'])
+def test_closing_a_task_clears_its_waiting_badge(task, closing):
+    tasks.open_approval(task['id'], 'plan', {'plan': 'a'})
+    assert tasks.waiting_count() == 1
+    tasks.set_status(task['id'], closing)
+    assert tasks.pending_approval(task['id']) is None
+    assert tasks.waiting_count() == 0
+
+
+def test_waiting_count_ignores_requests_orphaned_before_the_fix(task):
+    """A pending row left behind on an already-closed task (as older builds did)."""
+    tasks.open_approval(task['id'], 'plan', {'plan': 'a'})
+    get_db().execute("UPDATE agent_tasks SET status='discarded' WHERE id=?", (task['id'],))
+    get_db().commit()
+    assert tasks.waiting_count() == 0

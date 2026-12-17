@@ -123,7 +123,7 @@ final class CodeModel: ObservableObject {
 
     // MARK: Actions
 
-    func create(prompt: String, repoID: String?, mode: CodeTaskMode = .plan) async -> Bool {
+    func create(prompt: String, repoID: String?, mode: CodeTaskMode = .default) async -> Bool {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
         if var fixture {

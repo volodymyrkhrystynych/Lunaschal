@@ -83,7 +83,9 @@ is `cache-ram` / `ctx-checkpoints` in `llama/presets.ini`.
 
 The container has no network, so the agent's lookups go to the host through its model socket:
 `GET/POST /lunaschal/tools[/<name>]` on the proxy, called by a pi extension
-(`agent/config/pi/extensions/lunaschal.js`). The host runs them with the app's own toolboxes
+(`agent/config/pi/extensions/lunaschal.js`) and an omp one (`agent/config/omp/extensions/lunaschal.js`, same
+endpoint; it converts the host's JSON Schemas to omp's Zod builder and registers the tools `essential`/`read`).
+Qwen Code has neither, so it has no lookups. The host runs them with the app's own toolboxes
 (`backend/codeagent/lookups.py`):
 
 | Tool                                  | Backed by                                                                                  | Offered when                                                        |

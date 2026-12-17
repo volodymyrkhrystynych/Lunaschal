@@ -52,7 +52,13 @@ DIST_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', 'dist'
 _EXEMPT_PATHS = {'/api/health', '/api/auth/status', '/api/auth/login', '/api/auth/logout',
                  # The OAuth provider redirects a browser here that may hold no session
                  # (the phone's sign-in sheet). Its single-use state is the guard.
-                 '/api/email/oauth/callback'}
+                 '/api/email/oauth/callback',
+                 # A machine reporting a power problem; HOST_ALERT_TOKEN is its
+                 # guard, checked in the route (backend/push/host_alerts.py).
+                 '/api/push/host-alert',
+                 # The wall dashboard's read-only payload; WALL_TOKEN is its guard,
+                 # checked in the route (backend/routes/wall.py).
+                 '/api/wall'}
 
 
 def create_app():
@@ -117,6 +123,8 @@ def create_app():
     from backend.routes import activity_state as activity_state_routes
     app.register_blueprint(activity_state_routes.bp)
     app.register_blueprint(gaming.bp)
+    from backend.routes import wall as wall_routes
+    app.register_blueprint(wall_routes.bp)
     for bp in (auth_routes.bp, journal.bp, calendar.bp, learning.bp, settings.bp, chat.bp, files.bp, writing.bp, stt.bp, tasks.bp, curated_tags.bp, shortcuts.bp, transcriptions.bp, cookbook.bp, food.bp, spending.bp, fanfic.bp, newspapers.bp, meetings.bp, notebook.files_bp, notebook.bp, paper.bp, lifestyle.bp, ideas.bp, practice.bp, memory.bp, email.bp, notes.bp, weather.bp, jobs.bp, backup.bp, logs.bp, repos.bp, life_wiki.bp, piano.bp, torrent.bp, knowledge.bp, study.bp, apple_health.bp, location.bp):
         app.register_blueprint(bp)
 

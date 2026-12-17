@@ -93,7 +93,9 @@ and leave `lunaschal.service` in a restart loop. Each deploy now:
    `create_app()` from a throwaway `git worktree` of the target against a
    SQLite backup of the live DB, so the `_ensure_*` migrations meet real data
    on the copy first. A commit that can't start is never pulled and production
-   stays where it was.
+   stays where it was. The copy is the whole database, so the unit points
+   `TMPDIR` at `~/.cache/lunaschal-deploy-tmp` rather than `/tmp`, which is
+   often a RAM disk far smaller than the DB.
 2. **Pulls, installs changed deps, and builds into `dist.next/`**, swapping it
    for `dist/` only once the build succeeds — Vite empties its output directory
    first, so building in place served a missing page for the length of every

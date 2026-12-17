@@ -65,6 +65,59 @@ def test_an_absent_server_becomes_unreachable_which_is_also_a_pause(raiser):
     assert service.is_unreachable()
 
 
+@pytest.fixture
+def fake_httpx2(monkeypatch):
+    """openai 3.x raises errors from `httpx2`, a fork that shares no class with
+    httpx. Not installed here (requirements pin openai below 3), so a stand-in
+    with the same names is put where `import httpx2` finds it."""
+    import sys
+    import types
+    mod = types.ModuleType('httpx2')
+    mod.ConnectError = type('ConnectError', (Exception,), {})
+    mod.ConnectTimeout = type('ConnectTimeout', (Exception,), {})
+    mod.ReadError = type('ReadError', (Exception,), {})
+    monkeypatch.setitem(sys.modules, 'httpx2', mod)
+    return mod
+
+
+def _wrapped(cause):
+    def raiser():
+        try:
+            raise cause
+        except Exception as e:
+            raise openai.APIConnectionError(request=REQ) from e
+    return raiser
+
+
+@pytest.mark.parametrize('name', ['ConnectError', 'ConnectTimeout'])
+def test_openai_3s_httpx2_connect_failure_is_unreachable(fake_httpx2, name):
+    cause = getattr(fake_httpx2, name)('[Errno 111] Connection refused')
+    with pytest.raises(service.InferenceUnreachable):
+        call(_wrapped(cause), priority=service.Priority.BACKGROUND)
+    assert service.deferred_reason() == 'unreachable'
+
+
+def test_openai_3s_httpx2_drop_mid_reply_stays_an_error(fake_httpx2):
+    with pytest.raises(openai.APIConnectionError):
+        call(_wrapped(fake_httpx2.ReadError('reset')),
+             priority=service.Priority.BACKGROUND)
+    assert not service.is_unreachable()
+
+
+def test_requirements_keep_openai_below_3():
+    """The pin is what keeps a fresh install on the httpx the rest of the
+    backend imports; the httpx2 branch above is only the fallback."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    for name in ('requirements.txt', 'requirements-agent.txt'):
+        specs = [l.split('#', 1)[0].strip()
+                 for l in (root / name).read_text().splitlines()]
+        specs = [s for s in specs if re.match(r'openai\s*[<>=~!]', s)]
+        assert len(specs) == 1, f'{name}: expected one openai line, got {specs}'
+        assert re.search(r'<\s*3(\.0)*(,|$)', specs[0]), f'{name}: {specs[0]}'
+
+
 def _dropped_mid_reply():
     try:
         raise httpx.RemoteProtocolError('peer closed connection without sending'
