@@ -163,6 +163,8 @@ def status(db, now: int | None = None) -> dict:
         'workEnd': work_end(db, day),
         'session': current,
         'choices': next_choices(db, day, row) if wants else [],
+        # Habits still to tick before today's unlock or start card will take.
+        'requiredHabits': session.required_open(db, day) if on and row is None else [],
         'settings': settings(db),
     }
 
@@ -238,12 +240,22 @@ def lift(db, method: str, *, reason: str | None = None, stop_at: str | None = No
         stop_at = session.parse_stop(stop_at)
         if session.stop_moment(day, stop_at) <= now:
             raise ValueError('Pick a stop time later than now')
+        if unlock_row(db, day) is None:
+            check_required(db, day)
     rating = review.draft(day, now)['rating'] if method == 'review' else None
     row = unlock(db, day, method, reason=reason, rating=rating, stop_at=stop_at,
                  earned_by=earned_by, now=now)
     if row['method'] == 'override':
         review.revise(day, now)
     return status(db, now)
+
+
+def check_required(db, day: str) -> None:
+    """ValueError naming the required habits still open on `day`: the habits
+    the user marked as needed before games, ticked or excused first."""
+    left = session.required_open(db, day)
+    if left:
+        raise ValueError('Do these habits before gaming: ' + ', '.join(c['title'] for c in left))
 
 
 def extend(db, earned_by: dict, now: int | None = None) -> dict:
@@ -341,6 +353,8 @@ def accept_card(db, kind: str, data: dict, now: int | None = None) -> dict:
     day = day_key_for(now)
     if data.get('day') != day:
         raise ValueError('this card was for another day — ask me again')
+    if kind in ('unlock_gaming', 'start_gaming') and unlock_row(db, day) is None:
+        check_required(db, day)
     if kind == 'unlock_gaming':
         stop_at = session.parse_stop(data.get('stopAt'))
         return lift(db, 'review', stop_at=stop_at, earned_by=earned_for(db, day, data, now), now=now)

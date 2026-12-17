@@ -3143,6 +3143,8 @@ def seed_coach(db):
 
     stretch = db.execute("SELECT id FROM daily_tasks WHERE title='Stretch'").fetchone()['id']
     db.execute("UPDATE daily_tasks SET cue='after brushing my teeth' WHERE id=?", (stretch,))
+    # Stretch has to be ticked before games unlock (backend/gaming/lock.py).
+    db.execute('UPDATE daily_tasks SET gaming_required=1 WHERE id=?', (stretch,))
     for days_ago, reason in ((5, 'Late meeting ran over'), (4, 'Ran late, skipped it'),
                              (0, 'Late meetings again')):
         db.execute('INSERT INTO day_excuses (id,day,target_kind,target_id,target_title,reason,kind,obstacle,'
