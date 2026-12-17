@@ -12,6 +12,8 @@ import {
   finishExplanation,
   isActive,
   MODES,
+  MODE_ORDER,
+  DEFAULT_MODE,
   needsYou,
   eventLabel,
   isDetail,
@@ -152,7 +154,11 @@ describe('codeTasks', () => {
     // The same words as CodeAgentTests.testModesSayWhatHappensNext.
     expect(MODES.ask.start).toBe('Ask');
     expect(MODES.plan.start).toBe('Start planning');
+    expect(MODES.build.start).toBe('Run');
     expect(MODES.ask.explanation).toContain('changes nothing');
+    expect(MODES.build.explanation).toContain('no plan to approve');
+    expect(DEFAULT_MODE).toBe('build');
+    expect([...MODE_ORDER].sort()).toEqual(Object.keys(MODES).sort());
   });
 
   it('labels model calls with what was prefilled and what was cached', () => {

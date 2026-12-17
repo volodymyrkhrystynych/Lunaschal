@@ -129,6 +129,23 @@ stop and end your reply with one line that starts with QUESTION: and asks it.
 
 {check}"""
 
+# A change asked for outright: there is no plan to approve, so the task is the
+# whole brief.
+DIRECT_PROMPT = """You are working in the git repository at /work, on the branch {branch}. \
+Read the repository's own instructions first (CLAUDE.md or AGENTS.md at the root, if present). \
+For how a library or API works, use library_search first if you have it, and web_research only \
+when the library does not answer.
+
+The user asks:
+{prompt}
+
+Do it in /work. Run the relevant tests and fix what fails. When you are done, commit your work \
+with git (clear commit messages) and finish with a short summary of what changed and how the \
+tests went. If you are blocked on a decision only the user can make, stop and end your reply \
+with one line that starts with QUESTION: and asks it.
+
+{check}"""
+
 FOLLOWUP_PROMPT = """{last_check}{text}
 
 When you are done, commit any changes and finish with a short summary. If you need a \
@@ -448,8 +465,11 @@ class Driver:
             followup = FOLLOWUP_PROMPT.format(text=pending, check=check,
                                               last_check=_last_check(task))
             return (context + followup) if fresh else followup
-        return BUILD_PROMPT.format(context=context, plan=task.get('plan') or '(no plan recorded)',
-                                   check=check)
+        if not task.get('plan'):
+            # A build with no plan is a direct one: the task is the whole brief.
+            return DIRECT_PROMPT.format(branch=mirror.branch_for(task['id']),
+                                        prompt=_task_text(task, thread), check=check)
+        return BUILD_PROMPT.format(context=context, plan=task.get('plan'), check=check)
 
     def _prompt(self, client: AcpClient, session_id: str, text: str,
                 cancel: threading.Event) -> str:
