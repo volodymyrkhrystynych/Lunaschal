@@ -145,12 +145,121 @@ def test_a_failed_push_does_not_fail_the_filing(repo_id, task_id, filed, monkeyp
 
 
 def test_the_task_payload_carries_its_issues(client, repo_id, task_id):
-    tasks.record_issue(task_id, 7, 'https://github.com/me/Lunaschal/issues/7', 'Seven')
+    tasks.confirm_issue(tasks.begin_issue(task_id, 'Seven'), 7,
+                        'https://github.com/me/Lunaschal/issues/7')
+    tasks.begin_issue(task_id, 'Not confirmed yet')  # clients never see this one
     body = client.get(f'/api/code/tasks/{task_id}').get_json()
     assert body['task']['issues'] == [
         {'number': 7, 'url': 'https://github.com/me/Lunaschal/issues/7', 'title': 'Seven'}]
     [listed] = client.get('/api/code/tasks').get_json()['tasks']
     assert listed['issues'][0]['number'] == 7
+
+
+# --------------------------------------------------- when the answer is lost
+
+class LossyGitHub:
+    """Creates the issue, then loses the answer, the way a read timeout does."""
+
+    def __init__(self, creates=True, lists=True):
+        self.creates, self.lists = creates, lists
+        self.issues, self.posts = [], 0
+
+    def post(self, url, headers, timeout, json):
+        self.posts += 1
+        if self.creates:
+            n = 50 + len(self.issues)
+            self.issues.append({'number': n, 'html_url': f'https://github.com/me/Lunaschal/issues/{n}',
+                                **json})
+        raise requests.ReadTimeout('read timed out')
+
+    def get(self, url, headers, timeout, params):
+        if not self.lists:
+            raise requests.ConnectionError('down')
+        return FakeResponse(200, list(self.issues))
+
+
+@pytest.fixture
+def lossy(monkeypatch):
+    def install(**kw):
+        gh = LossyGitHub(**kw)
+        monkeypatch.setattr(requests, 'post', gh.post)
+        monkeypatch.setattr(requests, 'get', gh.get)
+        monkeypatch.setattr(notify, 'issue_filed', lambda task_id, issue: None)
+        return gh
+    return install
+
+
+def file(repo_id, task_id, title='T'):
+    return make(repo_id, task_id).call('github_issue_create', {'title': title, 'body': 'B'})[1]
+
+
+def age(task_id, seconds):
+    get_db().execute('UPDATE agent_task_issues SET created_at = created_at - ? WHERE task_id=?',
+                     (seconds, task_id))
+    get_db().commit()
+
+
+def test_an_issue_whose_answer_was_lost_is_found_at_once(repo_id, task_id, lossy):
+    gh = lossy()
+    result = file(repo_id, task_id)
+    assert result['ok'] is True and 'Filed issue #50' in result['text']
+    assert [i['number'] for i in tasks.issues_for(task_id)] == [50] and gh.posts == 1
+
+
+def test_retries_never_send_twice_while_github_cannot_be_checked(repo_id, task_id, lossy):
+    gh = lossy(lists=False)
+    for _ in range(5):
+        result = file(repo_id, task_id)
+        assert result['ok'] is False and 'may or may not exist' in result['text']
+    assert gh.posts == 1 and tasks.issues_for(task_id) == []
+    age(task_id, 3600)  # old enough to settle, but GitHub still cannot say
+    file(repo_id, task_id)
+    assert gh.posts == 1
+
+    gh.lists = True
+    result = file(repo_id, task_id)
+    assert result['ok'] is True and 'Already filed as #50' in result['text']
+    assert gh.posts == 1 and len(tasks.issues_for(task_id)) == 1
+
+
+def test_it_is_sent_again_only_once_github_has_had_time_to_create_it(repo_id, task_id, lossy):
+    gh = lossy(creates=False)
+    file(repo_id, task_id)
+    assert file(repo_id, task_id)['ok'] is False and gh.posts == 1
+    age(task_id, lk.ISSUE_SETTLE_SECONDS)
+    gh.creates = True
+    assert file(repo_id, task_id)['ok'] is True
+    assert gh.posts == 2 and len(gh.issues) == 1 and len(tasks.issue_rows(task_id)) == 1
+
+
+def test_unconfirmed_issues_count_toward_the_cap(repo_id, task_id, lossy):
+    gh = lossy(lists=False)
+    for title in ('One', 'Two', 'Three', 'Four', 'Five'):
+        result = file(repo_id, task_id, title)
+    assert gh.posts == lk.MAX_ISSUES and 'the most it may' in result['text']
+
+
+def test_another_issue_by_the_same_task_is_not_mistaken_for_it(monkeypatch):
+    other = {'number': 1, 'html_url': 'u', 'body': github.issue_footer('task', 'other-row')}
+    monkeypatch.setattr(requests, 'get', lambda *a, **k: FakeResponse(200, [other, {'body': None}]))
+    assert github.find_issue('tok', 'o', 'r', 'this-row', 0) is None
+
+
+def test_a_full_list_is_not_read_as_no_such_issue(monkeypatch):
+    monkeypatch.setattr(requests, 'get', lambda *a, **k: FakeResponse(200, [{'body': ''}] * 100))
+    with pytest.raises(github.GitHubError, match='Too many'):
+        github.find_issue('tok', 'o', 'r', 'row', 0)
+
+
+# --------------------------------------------------------------- mentions
+
+def test_an_issue_cannot_mention_anyone(repo_id, task_id, filed):
+    make(repo_id, task_id).call('github_issue_create', {
+        'title': 'Ask @alice', 'body': 'cc @bob, `@org/team`\n```\n@app.route\n```\nme@example.com'})
+    [call] = filed
+    assert call['title'] == 'Ask @\u200balice'
+    assert call['body'].startswith(
+        'cc @\u200bbob, `@\u200borg/team`\n```\n@\u200bapp.route\n```\nme@example.com')
 
 
 # ------------------------------------------------------------- open_issue
@@ -188,8 +297,39 @@ def test_open_issue_names_the_missing_permission(monkeypatch):
 
 def test_open_issue_when_github_is_unreachable(monkeypatch):
     def down(*a, **k):
-        raise requests.ConnectionError('no route')
+        raise requests.ConnectTimeout('no route')
 
     monkeypatch.setattr(requests, 'post', down)
     with pytest.raises(github.GitHubError, match='unreachable'):
         github.open_issue('tok', 'o', 'r', title='T', body='B')
+
+
+def test_a_connection_that_was_never_made_is_definite(monkeypatch):
+    from urllib3.exceptions import MaxRetryError, NewConnectionError
+
+    for error in (requests.ConnectTimeout('slow'), requests.ConnectionError(
+            MaxRetryError(None, '/', NewConnectionError(None, 'refused')))):
+        def down(*a, _e=error, **k):
+            raise _e
+        monkeypatch.setattr(requests, 'post', down)
+        with pytest.raises(github.GitHubError) as caught:
+            github.open_issue('tok', 'o', 'r', title='T', body='B')
+        assert not isinstance(caught.value, github.GitHubUnconfirmed)
+
+
+@pytest.mark.parametrize('response', [FakeResponse(502, None, 'bad gateway'), FakeResponse(201, {})])
+def test_an_unclear_answer_is_unconfirmed(monkeypatch, response):
+    monkeypatch.setattr(requests, 'post', lambda *a, **k: response)
+    with pytest.raises(github.GitHubUnconfirmed):
+        github.open_issue('tok', 'o', 'r', title='T', body='B')
+
+
+def test_a_malformed_token_never_reaches_the_agent_or_the_log(repo_id, task_id, caplog):
+    """`requests` quotes the whole header in its error. This one is the real
+    library refusing to build the request, so nothing is sent."""
+    settings = {**GH, 'github_token': 'ghp_SECRET\nrest'}
+    _, result = make(repo_id, task_id, settings=settings).call(
+        'github_issue_create', {'title': 'T', 'body': 'B'})
+    assert result['ok'] is False and 'token' in result['text']
+    assert 'SECRET' not in result['text'] and 'SECRET' not in caplog.text
+    assert tasks.issue_rows(task_id) == []

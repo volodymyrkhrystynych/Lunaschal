@@ -293,24 +293,46 @@ def answer_approval(approval_id: str, status: str, response: str = '') -> None:
 
 # ----------------------------------------------------------------- issues
 
-def record_issue(task_id: str, number: int, url: str, title: str) -> dict:
+def begin_issue(task_id: str, title: str) -> str:
+    """Record an issue about to be sent, and return the row's id. Before the
+    request, not after it: GitHub can create the issue and the answer still get
+    lost, and only a row written first remembers that one may exist."""
     issue_id = str(ULID())
     db = get_db()
-    db.execute(
-        'INSERT INTO agent_task_issues (id, task_id, number, url, title, created_at) '
-        'VALUES (?,?,?,?,?,?)', (issue_id, task_id, int(number), url, title, _now()),
-    )
+    db.execute('INSERT INTO agent_task_issues (id, task_id, title, created_at) VALUES (?,?,?,?)',
+               (issue_id, task_id, title, _now()))
     db.commit()
+    return issue_id
+
+
+def confirm_issue(issue_id: str, number: int, url: str) -> dict:
+    db = get_db()
+    db.execute('UPDATE agent_task_issues SET number=?, url=? WHERE id=?',
+               (int(number), url, issue_id))
+    db.commit()
+    title = db.execute('SELECT title FROM agent_task_issues WHERE id=?', (issue_id,)).fetchone()[0]
     return {'number': int(number), 'url': url, 'title': title}
+
+
+def drop_issue(issue_id: str) -> None:
+    """GitHub definitely did not create it, so it costs the task nothing."""
+    db = get_db()
+    db.execute('DELETE FROM agent_task_issues WHERE id=? AND number IS NULL', (issue_id,))
+    db.commit()
+
+
+def issue_rows(task_id: str) -> list[dict]:
+    """Every issue this task filed or may have filed: what the cap counts. An
+    unconfirmed one has no number."""
+    return [dict(r) for r in get_db().execute(
+        'SELECT id, number, url, title, created_at FROM agent_task_issues WHERE task_id=? '
+        'ORDER BY created_at, id', (task_id,)).fetchall()]
 
 
 def issues_for(task_id: str) -> list[dict]:
     """The issues a task filed, oldest first — what the clients link to."""
-    rows = get_db().execute(
-        'SELECT number, url, title FROM agent_task_issues WHERE task_id=? '
-        'ORDER BY created_at, id', (task_id,),
-    ).fetchall()
-    return [{'number': r['number'], 'url': r['url'], 'title': r['title']} for r in rows]
+    return [{'number': r['number'], 'url': r['url'], 'title': r['title']}
+            for r in issue_rows(task_id) if r['number'] is not None]
 
 
 def waiting_count() -> int:

@@ -111,9 +111,15 @@ Rules:
   host: at most **3 issues per task, counted from `agent_task_issues`** (so a resumed session or a
   restarted server cannot earn a fresh allowance), a repeat of a title this task already filed
   returns that issue instead of a duplicate, title and body are clipped, and every body ends with a
-  footer naming the task. The token stays on the host; the agent supplies only the title and body.
+  footer naming the task. **The row is written before the request**: if GitHub's answer is lost (a
+  timeout, a dropped connection, a 5xx), the issue may exist, so the row stays unconfirmed, counts
+  toward the cap, and a retry first looks for the row's hidden marker in the repository's issues. It
+  files again only once GitHub has listed none at least a minute later. Every `@name` gets a
+  zero-width space after the `@`, code included, so text the agent picked up somewhere cannot
+  notify people; code copied out of an issue can carry that invisible character. The token stays on the host; the agent supplies only the title and body.
   Each filing is a row (the clients link it beside the PR), a `proxy` lookup event (the terminal
-  line), and a push. Only pi has lookups, so only pi tasks can file issues.
+  line), and a push. pi and omp tasks can file issues, in any mode; Qwen Code has
+  no lookups, so it cannot.
 - **Tavily is selected per call stack** (`web.search_override`), so the app's Brave/SearXNG quota is
   neither spent nor needed. Pages are still fetched by the host's SSRF-guarded fetcher. The search
   circuit breaker is shared with the app's provider, so a Tavily outage also pauses the app's search

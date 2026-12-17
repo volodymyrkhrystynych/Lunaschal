@@ -3305,12 +3305,16 @@ CREATE INDEX IF NOT EXISTS idx_agent_approvals_pending
 -- GitHub issues the agent filed through its `github_issue_create` lookup
 -- (backend/codeagent/lookups.py). A row, not only an event, because the
 -- per-task cap is counted from here: a resumed session or a restarted server
--- must not get a fresh allowance. `number` and `url` are GitHub's.
+-- must not get a fresh allowance. The row is written BEFORE the request is
+-- sent, with `number` and `url` (GitHub's) still NULL: if the answer is lost,
+-- the issue may exist, so the row stays, counts toward the cap, and is settled
+-- by looking for its id in the repository's issues. A definite refusal deletes
+-- it. Clients only ever see confirmed rows.
 CREATE TABLE IF NOT EXISTS agent_task_issues (
     id TEXT PRIMARY KEY,
     task_id TEXT NOT NULL REFERENCES agent_tasks(id) ON DELETE CASCADE,
-    number INTEGER NOT NULL,
-    url TEXT NOT NULL,
+    number INTEGER,
+    url TEXT,
     title TEXT NOT NULL,
     created_at INTEGER NOT NULL
 );

@@ -43,6 +43,9 @@ MAX_ARG_CHARS = 500
 MAX_ISSUES = 3
 MAX_ISSUE_TITLE = 256
 MAX_ISSUE_BODY = 60_000  # GitHub's limit is 65,536; the footer needs room
+# How long after a request whose answer was lost GitHub's "no such issue" is
+# believed: it may still have been working on it.
+ISSUE_SETTLE_SECONDS = 60
 
 EventFn = Callable[[str, dict], None]
 
@@ -114,7 +117,8 @@ TOOLS: dict[str, dict] = {
             'research is done: an issue is public and cannot be taken back from here. '
             'Write it to stand on its own for someone who never saw this conversation: '
             'the problem, the evidence (files and line numbers, what you looked up), '
-            'and a proposed direction. Markdown is fine. Returns the issue URL; give '
+            'and a proposed direction. Leave out anything personal about the user. '
+            'Markdown is fine. Returns the issue URL; give '
             'it to the user. Filing the same title twice returns the first issue.'
         ),
         'parameters': {
@@ -181,6 +185,9 @@ class Lookups:
         self.lookups = 0
         self.web_runs = 0
         self._lock = threading.Lock()
+        # Its own lock: it is held across GitHub requests, and `_lock` guards
+        # every other lookup's budget.
+        self._issue_lock = threading.Lock()
         self.names = self._available()
 
     # ------------------------------------------------------------ offering
@@ -321,8 +328,9 @@ class Lookups:
 
     def _issue(self, args: dict) -> tuple[str, dict]:
         from backend.codeagent import github, tasks
-        title = ' '.join(str(args.get('title') or '').split())[:MAX_ISSUE_TITLE]
-        body = str(args.get('body') or '').strip()[:MAX_ISSUE_BODY]
+        title = github.without_mentions(
+            ' '.join(str(args.get('title') or '').split()))[:MAX_ISSUE_TITLE]
+        body = github.without_mentions(str(args.get('body') or '').strip())[:MAX_ISSUE_BODY]
         if not title:
             return 'github_issue_create needs a title.', {'ok': False}
         if not body:
@@ -330,24 +338,69 @@ class Lookups:
         target = self._github()
         if target is None:
             return 'Filing issues is not available for this repository.', {'ok': False, 'arg': title}
-        # Under the lock from check to insert: two concurrent calls must not both
-        # pass the cap, or both file the same title.
-        with self._lock:
-            filed = tasks.issues_for(self.task_id)
-            for issue in filed:
-                if issue['title'].casefold() == title.casefold():
+        # Under the lock from check to confirmation: two concurrent calls must
+        # not both pass the cap, or both file the same title.
+        with self._issue_lock:
+            rows = tasks.issue_rows(self.task_id)
+            same = next((r for r in rows if r['title'].casefold() == title.casefold()), None)
+            if same and same['number'] is not None:
+                issue = {k: same[k] for k in ('number', 'url', 'title')}
+                return (f"Already filed as #{issue['number']}: {issue['url']}",
+                        {'ok': True, 'arg': title, 'issue': issue})
+            if same:
+                # An earlier request's answer was lost. Never send a second one
+                # until GitHub has said the first created nothing.
+                issue = self._settle(same, target)
+                if issue is None:
+                    return self._unconfirmed(title)
+                if issue:
+                    _announce(self.task_id, issue)
                     return (f"Already filed as #{issue['number']}: {issue['url']}",
                             {'ok': True, 'arg': title, 'issue': issue})
-            if len(filed) >= MAX_ISSUES:
+                tasks.drop_issue(same['id'])
+                rows.remove(same)
+            if len(rows) >= MAX_ISSUES:
                 return (f'This task has already filed {MAX_ISSUES} issues, the most it may. '
                         'Tell the user what else you would file instead.',
                         {'ok': False, 'arg': title})
-            number, url = github.open_issue(
-                self.settings['github_token'], *target, title=title,
-                body=body + github.issue_footer(self.task_id))
-            issue = tasks.record_issue(self.task_id, number, url, title)
+            row_id = tasks.begin_issue(self.task_id, title)
+            try:
+                number, url = github.open_issue(
+                    self.settings['github_token'], *target, title=title,
+                    body=body + github.issue_footer(self.task_id, row_id))
+            except github.GitHubUnconfirmed:
+                row = next(r for r in tasks.issue_rows(self.task_id) if r['id'] == row_id)
+                issue = self._settle(row, target)
+                if not issue:
+                    return self._unconfirmed(title)
+            except github.GitHubError:
+                tasks.drop_issue(row_id)
+                raise
+            else:
+                issue = tasks.confirm_issue(row_id, number, url)
         _announce(self.task_id, issue)
-        return f'Filed issue #{number}: {url}', {'ok': True, 'arg': title, 'issue': issue}
+        return (f"Filed issue #{issue['number']}: {issue['url']}",
+                {'ok': True, 'arg': title, 'issue': issue})
+
+    def _settle(self, row: dict, target: tuple[str, str]) -> dict | None:
+        """What became of an unconfirmed issue: the issue, {} when GitHub
+        created none, None when it is too early or impossible to say."""
+        from backend.codeagent import github, tasks
+        try:
+            found = github.find_issue(self.settings['github_token'], *target, row['id'],
+                                      since=row['created_at'] - 300)
+        except github.GitHubError:
+            return None
+        if found:
+            return tasks.confirm_issue(row['id'], *found)
+        return {} if time.time() - row['created_at'] >= ISSUE_SETTLE_SECONDS else None
+
+    @staticmethod
+    def _unconfirmed(title: str) -> tuple[str, dict]:
+        return ('GitHub did not confirm this issue, so it may or may not exist. Do not file it '
+                'under another title. Call again with the same title in a minute or more: that '
+                'looks for it first and cannot create a duplicate. If it still is not confirmed, '
+                'tell the user to check the repository.', {'ok': False, 'arg': title})
 
 
 def _announce(task_id: str, issue: dict) -> None:
