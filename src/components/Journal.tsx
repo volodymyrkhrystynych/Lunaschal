@@ -1,4 +1,10 @@
 import { RecordingButton } from './RecordingButton';
+import { WatchedVideos } from './WatchedVideos';
+import {
+  queueJournalLink,
+  subscribeQueuedJournalLinks,
+  takeQueuedJournalLinks,
+} from '../lib/journalLinkInbox';
 import { TagPill } from './TagPill';
 import {
   useState,
@@ -154,6 +160,7 @@ export function Journal({
     string | null
   >(null);
   const [showTranscriptions, setShowTranscriptions] = useState(false);
+  const [showWatched, setShowWatched] = useState(false);
   const [copiedTranscriptionId, setCopiedTranscriptionId] = useState<
     string | null
   >(null);
@@ -1098,6 +1105,18 @@ export function Journal({
             🗑
           </button>
           <button
+            onClick={() => setShowWatched(!showWatched)}
+            title="Videos from your YouTube watch history"
+            aria-pressed={showWatched}
+            className={`px-4 py-2 border rounded-lg transition-colors ${
+              showWatched
+                ? 'border-[var(--color-primary)] text-[var(--color-primary)] bg-[var(--color-primary)]/10'
+                : 'border-white/20 text-[var(--color-text-muted)] hover:bg-white/10'
+            }`}
+          >
+            ▶ Watched
+          </button>
+          <button
             onClick={() => setShowNewEntry(!showNewEntry)}
             className="px-4 py-2 bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary)]/80 transition-colors"
           >
@@ -1156,6 +1175,16 @@ export function Journal({
 
       {voiceDrafts && voiceDrafts.length > 0 && (
         <VoiceDraftsPanel drafts={voiceDrafts} />
+      )}
+
+      {showWatched && (
+        <WatchedVideos
+          onJournal={video => {
+            queueJournalLink(video.url);
+            setShowNewEntry(true);
+            setShowWatched(false);
+          }}
+        />
       )}
 
       {showNewEntry && (
@@ -1288,6 +1317,20 @@ function NewEntryComposer({
   // Staged rather than posted immediately for the same reason files are: the
   // entry they hang off is not there yet.
   const [links, setLinks] = useState<string[]>([]);
+  // Videos chosen from the watch-history list arrive through the inbox: now if
+  // the composer is already open, or at mount if choosing one is what opened it.
+  useEffect(() => {
+    const take = () => {
+      const incoming = takeQueuedJournalLinks();
+      if (incoming.length)
+        setLinks(current => [
+          ...current,
+          ...incoming.filter(url => !current.includes(url)),
+        ]);
+    };
+    take();
+    return subscribeQueuedJournalLinks(take);
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [recorderNotice, setRecorderNotice] = useState('');
 

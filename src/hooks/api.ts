@@ -11,6 +11,7 @@ import { runAlertRefresh } from '../lib/alertRefresh';
 // The shape is defined next to the geometry that consumes it, so the payload
 // and the band math can't drift apart.
 import type { SleepDay } from '../lib/sleep';
+import type { WatchedHistory } from '../lib/youtubeHistory';
 import type { ReadingSpan } from '../lib/readingSpans';
 // Same reasoning: the log-entry shape lives next to the filtering logic that
 // consumes it, and the API client just re-exports it.
@@ -5850,6 +5851,22 @@ export const api = {
     timelapses: () => get<JournalTimelapse[]>('/api/location/timelapses'),
     patterns: (days = 56) =>
       get<LocationPatterns>(`/api/location/patterns?days=${days}`),
+  },
+  youtubeHistory: {
+    list: (
+      opts: { limit?: number; offset?: number; hideJournaled?: boolean } = {}
+    ) => {
+      const q = new URLSearchParams();
+      if (opts.limit) q.set('limit', String(opts.limit));
+      if (opts.offset) q.set('offset', String(opts.offset));
+      if (opts.hideJournaled) q.set('journaled', '0');
+      const qs = q.toString();
+      return get<WatchedHistory>(`/api/youtube-history${qs ? `?${qs}` : ''}`);
+    },
+    dismiss: (id: string) =>
+      post<{ ok: true }>(`/api/youtube-history/${id}/dismiss`),
+    restore: (id: string) =>
+      post<{ ok: true }>(`/api/youtube-history/${id}/restore`),
   },
   newspapers: {
     pressreader: () => get<PressReaderStatus>('/api/newspapers/pressreader'),
