@@ -50,6 +50,7 @@ final class ChatModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         cacheURL = capture.chatRecordings.root.appendingPathComponent("today.cache")
         super.init()
         conversation = fixture ?? (try? JSONDecoder().decode(ChatConversation.self, from: Data(contentsOf: cacheURL)))
+        todos = ChatFixture.todosIfAsked()
         NotificationCenter.default.addObserver(self, selector: #selector(interrupted),
             name: AVAudioSession.interruptionNotification, object: nil)
     }

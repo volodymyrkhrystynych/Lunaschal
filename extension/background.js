@@ -8,9 +8,10 @@
  * `host_permissions` is exempt. The content script therefore owns no URLs and
  * no credentials — it asks over `chrome.runtime.sendMessage` and gets data.
  *
- * Auth is usually a non-event: `backend/auth.py`'s `is_localhost` keys off the
- * Host header, so `http://localhost:5000` skips the middleware entirely. The
- * password is only for a backend reached over Tailscale.
+ * Auth is usually a non-event: `backend/auth.py`'s `is_localhost` lets a
+ * connection from this machine skip the middleware, so `http://localhost:5000`
+ * needs nothing. The password is only for a backend on another machine, or one
+ * run with `LUNASCHAL_LOCAL_BYPASS=0`.
  */
 import { downloadFilename } from './lib/filename.js';
 

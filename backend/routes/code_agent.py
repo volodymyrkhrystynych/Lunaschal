@@ -18,6 +18,7 @@ bp = Blueprint('code_agent', __name__, url_prefix='/api/code')
 def _task_payload(task: dict) -> dict:
     task['pending'] = tasks.pending_approval(task['id'])
     task['running'] = worker.current_task() == task['id']
+    task['issues'] = tasks.issues_for(task['id'])
     return task
 
 

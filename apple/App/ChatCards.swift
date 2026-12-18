@@ -71,7 +71,8 @@ private struct PendingCard: View {
             }
             ProposalForm(kind: proposal.kind, data: $data, reconstructed: proposal.reconstructionDay != nil)
             if proposal.isGamingCard {
-                GamingCardFields(resolver: resolver, kind: proposal.kind, choices: proposal.gamingChoices, data: $data)
+                GamingCardFields(resolver: resolver, kind: proposal.kind, choices: proposal.gamingChoices,
+                                 required: proposal.gamingRequired, data: $data)
             }
             HStack {
                 Spacer()
@@ -353,6 +354,9 @@ private struct GamingCardFields: View {
     let resolver: ProposalResolver
     let kind: String
     let choices: [GamingChoice]
+    /// Habits the user marked as required before gaming, still open when the
+    /// card was staged: every one must be ticked before it unlocks.
+    var required: [GamingChoice] = []
     @Binding var data: [String: JSONValue]
     @State private var finished: Set<String> = []
     @State private var working: String?
@@ -368,24 +372,30 @@ private struct GamingCardFields: View {
                  : "Two hours of play, then an hour per to-do.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        if !required.isEmpty && kind != "extend_gaming" {
+            Text("Do these habits before gaming:").font(.caption.weight(.medium))
+            ForEach(required) { tick($0, id: "gaming-required") }
+        }
         if !choices.isEmpty {
             Text(kind == "extend_gaming" ? "Finish one of these for another hour:" : "Finish one of these first:")
                 .font(.caption.weight(.medium))
-            ForEach(choices) { choice in
-                let done = choice.isDone || finished.contains(choice.id)
-                Button {
-                    Task { await finish(choice) }
-                } label: {
-                    Label(choice.label, systemImage: done ? "checkmark.circle.fill" : "circle")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.borderless)
-                .disabled(done || working != nil)
-                .foregroundStyle(done ? .secondary : .primary)
-                .accessibilityIdentifier("gaming-choice")
-            }
-            if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
+            ForEach(choices) { tick($0, id: "gaming-choice") }
         }
+        if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
+    }
+
+    private func tick(_ choice: GamingChoice, id: String) -> some View {
+        let done = choice.isDone || finished.contains(choice.id)
+        return Button {
+            Task { await finish(choice) }
+        } label: {
+            Label(choice.label, systemImage: done ? "checkmark.circle.fill" : "circle")
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.borderless)
+        .disabled(done || working != nil)
+        .foregroundStyle(done ? .secondary : .primary)
+        .accessibilityIdentifier(id)
     }
 
     private func finish(_ choice: GamingChoice) async {
@@ -483,6 +493,7 @@ private struct TodoRow: View {
     let todo: ChatTodo
     let promote: () -> Void
     @State private var title = ""
+    @State private var open = false
     @FocusState private var editing: Bool
 
     var body: some View {
@@ -493,21 +504,49 @@ private struct TodoRow: View {
             .buttonStyle(.borderless)
             .accessibilityLabel(todo.done ? "Mark not done" : "Mark done")
             VStack(alignment: .leading, spacing: 2) {
-                TextField("Title", text: $title)
-                    .focused($editing)
-                    .strikethrough(todo.done)
-                    .foregroundStyle(todo.done ? Color.secondary : (todo.authoredTitle?.fieldColor ?? .primary))
-                    .submitLabel(.done)
-                    .onSubmit { Task { await chat.rename(todo, to: title) } }
-                    .onChange(of: editing) { _, now in if !now { Task { await chat.rename(todo, to: title) } } }
+                // A row with more to read shows its title as text until it is
+                // opened, so a tap anywhere on it expands rather than starting
+                // an edit; open, the title is the editable field. A short row
+                // with nothing more keeps the field, so a tap still renames.
+                if todo.hasMoreToShow && !open {
+                    Text(todo.title).lineLimit(2).multilineTextAlignment(.leading)
+                        .strikethrough(todo.done)
+                        .foregroundStyle(todo.done ? Color.secondary : (todo.authoredTitle?.fieldColor ?? .primary))
+                } else {
+                    TextField("Title", text: $title, axis: .vertical)
+                        .focused($editing)
+                        .strikethrough(todo.done)
+                        .foregroundStyle(todo.done ? Color.secondary : (todo.authoredTitle?.fieldColor ?? .primary))
+                        .submitLabel(.done)
+                        .onSubmit { Task { await chat.rename(todo, to: title) } }
+                        .onChange(of: editing) { _, now in if !now { Task { await chat.rename(todo, to: title) } } }
+                        // A vertical field takes Return as a new line; a title is one line.
+                        .onChange(of: title) { _, value in
+                            if value.contains("\n") {
+                                title = value.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+                                editing = false
+                            }
+                        }
+                }
                 if let notes = todo.notes, !notes.isEmpty {
-                    Text(notes).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(notes).font(.caption).foregroundStyle(.secondary).lineLimit(open ? nil : 1)
                 }
                 if !todo.why.isEmpty {
-                    Text(todo.why).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(todo.why).font(.caption).foregroundStyle(.secondary).lineLimit(open ? nil : 1)
                         .accessibilityIdentifier("chat-todo-why")
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard todo.hasMoreToShow else { return }
+                // Folding removes the title field, and its save on losing focus
+                // with it, so a title being edited is saved here.
+                if open { Task { await chat.rename(todo, to: title) } }
+                withAnimation { open.toggle() }
+            }
+            .accessibilityAddTraits(todo.hasMoreToShow ? .isButton : [])
+            .accessibilityHint(todo.hasMoreToShow ? (open ? "Collapses the to-do" : "Shows the whole to-do") : "")
             // A row tied to a to-do or habit already is one; sending it would
             // make a second copy.
             if !todo.isLinked {

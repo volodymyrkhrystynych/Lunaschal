@@ -258,6 +258,9 @@ public struct ChatProposal: Equatable, Identifiable {
     /// The to-dos a gaming card offers, one of which must be finished first.
     public var gamingChoices: [GamingChoice] { GamingChoice.list(data["choices"]) }
 
+    /// The habits an unlock or start card waits on: every one ticked first.
+    public var gamingRequired: [GamingChoice] { GamingChoice.list(data["required"]) }
+
     /// Whether this is one of the three gaming cards.
     public var isGamingCard: Bool { ["unlock_gaming", "start_gaming", "extend_gaming"].contains(kind) }
 
@@ -526,6 +529,15 @@ public struct ChatTodo: Codable, Equatable, Identifiable {
     /// The line under the title: where it came from and why.
     public var why: String {
         [sourceLabel, reason ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// A title longer than this is cut to a line or two in the bar.
+    public static let longTitle = 36
+
+    /// Whether the row has something the bar's one-line view cuts off: notes,
+    /// a reason, or a title too long to fit. Only those rows expand on a tap.
+    public var hasMoreToShow: Bool {
+        !(notes ?? "").isEmpty || !why.isEmpty || title.count > Self.longTitle
     }
 
     public static let priorities = [1: "Very unimportant", 2: "Unimportant", 3: "Normal", 4: "Important", 5: "Very important"]

@@ -411,6 +411,33 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertTrue(app.textFields["Name for \(flights)"].exists)
     }
 
+    // Folding an expanded to-do takes its title field away, so an edit still
+    // in the field has to be saved by the fold. With no server, the attempt
+    // shows as the notice a rename gives offline.
+    func testFoldingAChatTodoSavesItsEditedTitle() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-chatFixture")
+        app.launch()
+        selectTab(app, "Chat")
+        let bar = app.buttons["chat-todos"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        bar.tap()
+        // The row is a button while there is more to show, so its text is too.
+        let notes = app.descendants(matching: .any)["Ask about the wire fee"].firstMatch
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        let title = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "value BEGINSWITH %@", "Call the bank")).firstMatch
+        XCTAssertFalse(title.exists, "folded, the title is text")
+        notes.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        app.typeText(" today")
+        XCTAssertFalse(app.staticTexts["Connect to your server to change to-dos."].exists)
+        notes.tap()
+        XCTAssertTrue(app.staticTexts["Connect to your server to change to-dos."].waitForExistence(timeout: 5))
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5), "the row folded")
+    }
+
     func testThePhoneStaysPortraitWhenTurned() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone)
         let app = XCUIApplication()
@@ -1795,7 +1822,7 @@ final class OfflineCaptureTests: XCTestCase {
     }
 
     // A book with the systems off shows no roll sections until they are
-    // switched on in its details.
+    // switched on in its settings.
     func testWritingRollSectionsFollowTheBooksSettings() {
         let app = XCUIApplication()
         app.launchArguments.append("-writingFixture")
@@ -1810,7 +1837,7 @@ final class OfflineCaptureTests: XCTestCase {
 
         XCTAssertTrue(keeper.waitForExistence(timeout: 5))
         keeper.swipeLeft()
-        app.buttons["Rename"].firstMatch.tap()
+        app.buttons["writing-book-settings"].firstMatch.tap()
         let toggle = app.switches["writing-gacha-toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
@@ -1822,6 +1849,23 @@ final class OfflineCaptureTests: XCTestCase {
 
     // A question rather than a change: asked from the composer, and an
     // answered one turned into a plan without starting over.
+    func testCodeAnswerLinksTheIssueTheAgentFiled() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-codeFixture")
+        app.launch()
+        selectTab(app, "Chat")
+        let code = app.segmentedControls.buttons.element(boundBy: 1)
+        XCTAssertTrue(code.waitForExistence(timeout: 5))
+        code.tap()
+
+        let answered = app.staticTexts["Where do Code-tab notifications come from?"]
+        for _ in 0..<4 where !answered.waitForExistence(timeout: 2) { app.swipeDown() }
+        answered.tap()
+        let issue = app.descendants(matching: .any)["code-issue-31"]
+        XCTAssertTrue(issue.waitForExistence(timeout: 5))
+        XCTAssertEqual(issue.label, "Issue #31")
+    }
+
     func testCodeQuestionIsAskedAndBecomesAPlan() {
         let app = XCUIApplication()
         app.launchArguments.append("-codeFixture")
@@ -1833,7 +1877,7 @@ final class OfflineCaptureTests: XCTestCase {
 
         let ask = app.segmentedControls["code-new-mode"].buttons["Ask"]
         XCTAssertTrue(ask.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Start planning"].exists, "a change is still the default")
+        XCTAssertTrue(app.buttons["Run"].exists, "Do is the default")
         ask.tap()
         let prompt = app.textFields["code-new-prompt"]
         prompt.tap()
