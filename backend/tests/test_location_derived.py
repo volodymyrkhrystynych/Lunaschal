@@ -256,6 +256,50 @@ def test_an_edit_by_the_user_releases_the_day_for_good(client, places):
     assert get_db().execute('SELECT released FROM work_attendance').fetchone()[0] == 1
 
 
+def switches():
+    return [(r['state'], r['at']) for r in
+            get_db().execute('SELECT state, at FROM activity_states ORDER BY at').fetchall()]
+
+
+def test_the_first_arrival_sets_work_and_the_first_departure_leisure(client, places):
+    workday(client, arrive='09:12', leave='17:41')
+    assert switches() == [('work', int(at('09:12'))), ('leisure', int(at('17:41')))]
+
+
+def test_while_still_at_work_only_work_is_set_and_the_exit_adds_leisure(client, places):
+    workday(client, arrive='09:12', leave=None)
+    assert switches() == [('work', int(at('09:12')))]
+    client.post('/api/location/points', json={'points': [
+        region('region-office', 'PLACE-OFFICE', at('09:12'), at('18:02'), OFFICE)]})
+    assert switches() == [('work', int(at('09:12'))), ('leisure', int(at('18:02')))]
+
+
+def test_a_replay_does_not_add_switches(client, places):
+    workday(client, arrive='09:12', leave='17:41')
+    workday(client, arrive='09:12', leave='17:41')
+    assert len(switches()) == 2
+
+
+def test_only_the_first_visit_counts(client, places):
+    workday(client, arrive='09:00', leave='12:00', home_again='12:30')
+    client.post('/api/location/points', json={'points': [
+        region('region-office-pm', 'PLACE-OFFICE', at('13:15'), at('17:30'), OFFICE)]})
+    assert switches() == [('work', int(at('09:00'))), ('leisure', int(at('12:00')))]
+
+
+def test_a_short_visit_to_the_office_sets_no_state(client, places):
+    workday(client, arrive='09:00', leave='09:10')
+    assert switches() == []
+
+
+def test_the_automatic_switch_overrides_a_hand_switch(client, places):
+    get_db().execute("INSERT INTO activity_states(id, state, at, source, created_at)"
+                     " VALUES ('MANUAL','mix',?, 'phone', 0)", (int(at('09:30')),))
+    get_db().commit()
+    workday(client, arrive='09:12', leave='17:41')
+    assert ('work', int(at('09:12'))) in switches()
+
+
 def test_an_occurrence_the_user_already_moved_is_theirs(client, places):
     work_series()
     client.patch(f'/api/calendar/WORK/occurrence/{DAY}', json={'newTime': '11:00', 'newEndTime': '15:00'})
