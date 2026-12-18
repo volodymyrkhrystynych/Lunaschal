@@ -540,6 +540,26 @@ public final class ReplicaStore {
         }
     }
 
+    /// The `title` of each live record among `ids`, read from its payload only:
+    /// a chapter's text lives in `body`, and a feed that labels commentaries by
+    /// chapter must not decode whole chapters to do it. Ids not on this device
+    /// are simply absent.
+    public func titles(collection: String, ids: [String]) throws -> [String: String] {
+        let wanted = Array(Set(ids))
+        var found: [String: String] = [:]
+        // Chunked to stay well under SQLite's bound-parameter limit.
+        for start in stride(from: 0, to: wanted.count, by: 500) {
+            let chunk = Array(wanted[start..<min(start + 500, wanted.count)])
+            let marks = Array(repeating: "?", count: chunk.count).joined(separator: ",")
+            let sql = "SELECT id,COALESCE(json_extract(payload,'$.title'),'') FROM replica_records "
+                + "WHERE collection=? AND deleted=0 AND id IN (\(marks))"
+            for row in try rows(sql, [collection] + chunk) where !row[1].isEmpty {
+                found[row[0]] = row[1]
+            }
+        }
+        return found
+    }
+
     public func resumePoint(bookID: String) throws -> (chapter: SyncChange, fraction: Double?)? {
         guard ULID.isValid(bookID) else { throw ReplicaError.invalidEdit }
         let outline = try chapterOutline(bookID: bookID)

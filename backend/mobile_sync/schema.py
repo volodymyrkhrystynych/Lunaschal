@@ -93,6 +93,19 @@ def ensure(db):
                     WHERE source.id={prefix}.row_id AND {included(table, 'source')};
                 END
             """)
+    # A commentary's fic link is written after its entry (a recording is linked
+    # once it lands), so the link re-sends the entry it belongs to.
+    for event in ('INSERT', 'UPDATE', 'DELETE'):
+        prefix = 'OLD' if event == 'DELETE' else 'NEW'
+        db.execute(f"""
+            CREATE TRIGGER IF NOT EXISTS mobile_sync_journal_fic_refs_{event.lower()}
+            AFTER {event} ON journal_entry_fic_refs
+            BEGIN
+                INSERT INTO mobile_sync_changes(collection,record_id,payload)
+                SELECT 'journal_entries',source.id,{payload('journal_entries', 'source')} FROM journal_entries source
+                WHERE source.id={prefix}.journal_entry_id;
+            END
+        """)
     # A site's first complete pass over a list that counts is what lets its
     # fics count as Backlog at all, and only some lists count (a forum's
     # bookmarks don't), so the first pass over each (site, list) re-sends the

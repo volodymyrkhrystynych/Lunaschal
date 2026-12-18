@@ -63,6 +63,18 @@ final class ReplicaUpkeepTests: XCTestCase {
         }
     }
 
+    func testTitlesReadOnlyThePayloadAndSkipWhatIsNotHere() throws {
+        let store = try ReplicaStore(url: url)
+        let fic = ULID.make()
+        let saved = chapter(fic: fic, text: String(repeating: "Dragons. ", count: 400))
+        let gone = SyncChange(revision: 2, collection: "fic_chapters", id: ULID.make(), deleted: true, data: nil)
+        try apply([saved, gone], to: store, collections: ["fic_chapters"])
+        XCTAssertEqual(try store.titles(collection: "fic_chapters", ids: [saved.id, saved.id, gone.id, ULID.make()]),
+                       [saved.id: "Chapter"])
+        XCTAssertEqual(try store.titles(collection: "fic_chapters", ids: []), [:])
+        XCTAssertEqual(try store.titles(collection: "fics", ids: [saved.id]), [:], "scoped to its collection")
+    }
+
     func testAChaptersTextIsKeptOutOfItsPayloadAndOutOfTheSearchIndex() throws {
         let store = try ReplicaStore(url: url)
         let fic = ULID.make()

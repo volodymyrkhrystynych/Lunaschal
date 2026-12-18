@@ -57,7 +57,7 @@ AUTHORED = ('journal_entries', 'food_entries', 'spending_logs', 'messages', 'cal
 
 def key(table: str) -> str:
     return KEYS.get(table, 'id')
-SCHEMA_HASH = hashlib.sha256(json.dumps([COLLECTIONS, KEYS, 'book-metadata-v6', 'authorship-v2'], sort_keys=True).encode()).hexdigest()
+SCHEMA_HASH = hashlib.sha256(json.dumps([COLLECTIONS, KEYS, 'book-metadata-v6', 'authorship-v2', 'fic-refs-v1'], sort_keys=True).encode()).hexdigest()
 
 
 def payload(table: str, prefix: str) -> str:
@@ -90,6 +90,15 @@ def payload(table: str, prefix: str) -> str:
         fields += f""",
             'has_thumb',({prefix}.thumb_path IS NOT NULL AND {prefix}.thumb_path != ''),
             'has_motion',({prefix}.motion_path IS NOT NULL AND {prefix}.motion_path != '')
+        """
+    if table == 'journal_entries':
+        # Which fic and chapter a commentary was spoken or typed over. Ids
+        # only: the phone resolves the titles from its own copy of the library,
+        # so a renamed fic or chapter never leaves a stale label in history.
+        fields += f""",
+            'fic_refs',json((SELECT json_group_array(json_object('ficId',fic_id,'chapterId',chapter_id))
+                FROM (SELECT fic_id, chapter_id FROM journal_entry_fic_refs
+                      WHERE journal_entry_id={prefix}.id ORDER BY created_at, id)))
         """
     if table in AUTHORED:
         fields += f",'authorship',json({authorship.sql_object(table, prefix)})"

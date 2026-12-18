@@ -27,6 +27,8 @@ final class CaptureModel: ObservableObject {
     @Published private(set) var journalCount = 0
     /// Each loaded journal entry's attachments, in the server's order.
     @Published private(set) var journalAttachments: [String: [JournalAttachmentItem]] = [:]
+    /// "Fic › Chapter" for each entry that is commentary on one, by entry id.
+    @Published private(set) var journalFicLabels: [String: [String]] = [:]
     /// The food log's meals in the feed, and each one's media.
     @Published private(set) var foodRecords: [SyncChange] = []
     @Published private(set) var foodMedia: [String: [JournalAttachmentItem]] = [:]
@@ -452,7 +454,19 @@ final class CaptureModel: ObservableObject {
                 let records = try store.newestRecords(collection: "journal_entries", query: query, limit: limit)
                 let meals = try store.newestRecords(collection: "food_entries", query: query, limit: limit)
                 let purchases = try store.newestRecords(collection: "spending_logs", query: query, limit: limit)
+                // Titles only, in two queries for the whole page: a chapter's
+                // record carries its text, and this runs on every keystroke.
+                let refs = records.map { ($0.id, FicCommentaryRef.refs(in: $0.data)) }.filter { !$0.1.isEmpty }
+                let all = refs.flatMap(\.1)
+                let ficTitles = (try? store.titles(collection: "fics", ids: all.map(\.ficID))) ?? [:]
+                let chapterTitles = (try? store.titles(collection: "fic_chapters", ids: all.compactMap(\.chapterID))) ?? [:]
+                var labels: [String: [String]] = [:]
+                for (id, entryRefs) in refs {
+                    let found = FicCommentaryRef.labels(for: entryRefs, ficTitles: ficTitles, chapterTitles: chapterTitles)
+                    if !found.isEmpty { labels[id] = found }
+                }
                 return JournalFeedRead(
+                    ficLabels: labels,
                     records: records, count: try store.count(collection: "journal_entries", query: query),
                     attachments: try store.relatedRecords(collection: "journal_attachments", field: "entryId", values: records.map(\.id)),
                     meals: meals,
@@ -464,6 +478,7 @@ final class CaptureModel: ObservableObject {
             }
             guard load == journalLoads else { return }
             journalRecords = feed.records
+            journalFicLabels = feed.ficLabels
             journalCount = feed.count
             journalAttachments = JournalAttachmentItem.grouped(feed.attachments)
             foodRecords = feed.meals
@@ -2260,6 +2275,7 @@ struct SyncChanges: Equatable {
 
 /// One read of the Journal feed, taken off the main thread.
 private struct JournalFeedRead {
+    let ficLabels: [String: [String]]
     let records: [SyncChange]
     let count: Int
     let attachments: [SyncChange]
