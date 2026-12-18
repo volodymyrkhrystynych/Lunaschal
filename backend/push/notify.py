@@ -125,6 +125,18 @@ def send_all(title: str, body: str, data: dict, *, collapse_id: str = '', client
     return send(message, collapse_id=collapse_id or None, client=client)['pushed']
 
 
+def issue_filed(task_id: str, issue: dict) -> None:
+    """The agent filed a GitHub issue. Not a status change, so it has no
+    `_MESSAGES` entry; same thread and payload kind as the task's other pushes,
+    so tapping it opens the task."""
+    if not apns.configured():
+        return
+    title = (issue.get('title') or '')[:120]
+    data = {'kind': 'code_task', 'taskId': task_id, 'status': 'issue'}
+    threading.Thread(target=send_all, args=(f"Issue #{issue['number']} filed", title), kwargs={
+        'data': data}, daemon=True, name='apns-send').start()
+
+
 def task_changed(task: dict, status: str) -> None:
     msg = message_for(task, status)
     if msg is None or not apns.configured():

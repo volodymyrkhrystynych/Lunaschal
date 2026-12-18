@@ -94,6 +94,7 @@ Qwen Code has neither, so it has no lookups. The host runs them with the app's o
 | `web_research`                        | the Chat tab's research delegate, searching through **Tavily on the code agent's own key** | Settings → Research → Code agent is on (default) and a key is saved |
 | `repo_wiki_search` / `repo_wiki_read` | the repo's nightly code-wiki notes plus research notes                                     | the repo has notes                                                  |
 | `code_map`                            | the repo's graphify graph (of the mirror, so main, not the agent's edits)                  | the repo has a graph                                                |
+| `github_issue_create`                 | GitHub's issues API, called by the host as the machine account                             | a `github_agent_token` is saved and the repo's remote is on GitHub  |
 
 Rules:
 
@@ -104,6 +105,21 @@ Rules:
   gate holds across the whole task: the web is refused until the library has been searched (and read,
   if it found anything). An inherently current question can skip it (`current: true`).
 - **The web researcher's own model turns run at P2** and yield to chat like the agent's.
+- **`github_issue_create` is the one lookup that writes, and it writes outside the clone.** It exists
+  so a question can end in an issue: talk the problem through in an ask task, then tell the agent to
+  file it. There is no review card — the agent files it directly, which is why the guards sit on the
+  host: at most **3 issues per task, counted from `agent_task_issues`** (so a resumed session or a
+  restarted server cannot earn a fresh allowance), a repeat of a title this task already filed
+  returns that issue instead of a duplicate, title and body are clipped, and every body ends with a
+  footer naming the task. **The row is written before the request**: if GitHub's answer is lost (a
+  timeout, a dropped connection, a 5xx), the issue may exist, so the row stays unconfirmed, counts
+  toward the cap, and a retry first looks for the row's hidden marker in the repository's issues. It
+  files again only once GitHub has listed none at least a minute later. Every `@name` gets a
+  zero-width space after the `@`, code included, so text the agent picked up somewhere cannot
+  notify people; code copied out of an issue can carry that invisible character. The token stays on the host; the agent supplies only the title and body.
+  Each filing is a row (the clients link it beside the PR), a `proxy` lookup event (the terminal
+  line), and a push. pi and omp tasks can file issues, in any mode; Qwen Code has
+  no lookups, so it cannot.
 - **Tavily is selected per call stack** (`web.search_override`), so the app's Brave/SearXNG quota is
   neither spent nor needed. Pages are still fetched by the host's SSRF-guarded fetcher. The search
   circuit breaker is shared with the app's provider, so a Tavily outage also pauses the app's search
@@ -269,7 +285,8 @@ A one-off check, also on the server: `python -m backend.codeagent.run --repo lun
 
 1. **Machine account**: create a second GitHub account, invite it to the repo with write access, create
    a _classic_ PAT with `public_repo` (a fine-grained token cannot act on another user's repo), and
-   store it in `settings.github_agent_token`.
+   store it in `settings.github_agent_token`. The same scope lets the agent file issues
+   (`github_issue_create`); a private repository needs `repo` instead.
 2. **Ruleset** on `main`: require a pull request, block force pushes, block deletion; bypass list = you.
 3. **Docker** on the server (already there for the torrent stack). The worker builds the image on first
    use, or build it by hand: `docker build -t lunaschal-agent -f agent/Dockerfile .`

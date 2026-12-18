@@ -83,6 +83,30 @@ final class CodeAgentTests: XCTestCase {
                        "Wiki: 2 notes for \u{2018}proxy\u{2019}")
         XCTAssertEqual(look(["tool": .string("code_map"), "arg": .string("slot"), "ok": .bool(true)]),
                        "Code map: \u{2018}slot\u{2019}")
+        XCTAssertEqual(look(["tool": .string("github_issue_create"), "arg": .string("Feed is slow"),
+                             "ok": .bool(true),
+                             "issue": .object(["number": .number(41), "url": .string("u"),
+                                               "title": .string("Feed is slow")])]),
+                       "Filed issue #41: \u{2018}Feed is slow\u{2019}")
+        XCTAssertEqual(look(["tool": .string("github_issue_create"), "arg": .string("Feed is slow"),
+                             "ok": .bool(false)]),
+                       "Couldn't file the issue \u{2018}Feed is slow\u{2019}")
+    }
+
+    func testIssuesTheAgentFiledDecode() throws {
+        let old = try JSONDecoder().decode(CodeTaskDetail.self, from: Data(detailJSON.utf8)).task
+        XCTAssertEqual(old.filedIssues, [], "a server that predates issues still decodes")
+
+        let json = """
+        {"id": "T", "repoId": "R", "title": "t", "prompt": "p", "harness": "pi", "status": "answered",
+         "phase": "ask", "plan": null, "summary": "s", "diffStat": null, "headSha": null, "testExit": null,
+         "testOutput": null, "prUrl": null, "error": null, "createdAt": null, "updatedAt": null,
+         "running": false, "pending": null,
+         "issues": [{"number": 31, "url": "https://github.com/me/r/issues/31", "title": "Feed is slow"}]}
+        """
+        let task = try JSONDecoder().decode(CodeTask.self, from: Data(json.utf8))
+        XCTAssertEqual(task.filedIssues,
+                       [CodeIssue(number: 31, url: "https://github.com/me/r/issues/31", title: "Feed is slow")])
     }
 
     func testPendingQuestionAndStateRules() throws {
