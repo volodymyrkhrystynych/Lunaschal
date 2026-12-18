@@ -571,7 +571,7 @@ touches only `resume_versions` and `applications`, and a test pins that.
 | file               | role                                                                     |
 | ------------------ | ------------------------------------------------------------------------ |
 | `linkage.py`       | pure scoring + status advance. No DB, no network, no model               |
-| `keywords.py`      | pure JD↔profile keyword gap — also the feed's match score               |
+| `keywords.py`      | pure JD↔profile keyword gap — also the feed's match score                |
 | `distance.py`      | pure: km from the commute anchor. Declines rather than guesses           |
 | `retention.py`     | pure date policy + the purge executor                                    |
 | `archive.py`       | week-old expiry, dismissal stamps, the Archive listing and its search    |
@@ -672,6 +672,65 @@ agent that sends applications on its own is a different and much riskier
 product, and the review step is the only thing standing between a model's
 wording and an employer.
 
-**No Firefox build**, though MV3 keeps it close. **No iOS**: Chrome on Android
-and iOS have no extensions, which is exactly why the phone's job is triage and
-the desktop's is applying, and why the Answer Kit stays.
+**No Firefox build**, though MV3 keeps it close. iOS has one now, as a Safari
+extension inside the app (see `extension/README.md`); Android still has none.
+
+## What a fill may say
+
+`answers.py` resolves profile → saved answers → model, and the rules around the
+first two matter more than the model's prompt, because "Fill visible" sends
+`mode: 'facts'` and never reaches the model at all:
+
+- **The field's own `autocomplete` is read before its label.** `postal-code`
+  was written on purpose; a label is whatever was above the box.
+- **A yes/no question is not a contact field.** "Are you willing to work at
+  this location?" contains `location`; `_YES_NO_QUESTION` keeps it from getting
+  your city. The rule covers `_CONTACT_SLUGS` only — the screening answers
+  (work authorization, relocation…) exist _for_ yes/no questions.
+  A short lead-in ("If hired, are you…", "Q3. Do you…") still makes it a
+  question. `_NOT_A_PROFILE_FIELD` catches the rest of the false matches a
+  probe of real labels found ("How did you hear… (Company website)", "salary
+  history", "current salary"); a role already held blocks only the start date
+  ("Start date of your most recent role"), not "Notice period at your current
+  job". "Salary" alone is still the salary field.
+- **A pattern that doesn't apply passes to the next one** (`_candidate_slugs`).
+  "Are you legally authorized to work in this country?" names a country but is
+  the work-authorization question; returning nothing at the first match made
+  it a regression. The screening patterns (work authorization, relocation)
+  also sit before the address parts, and `state` counts only as a field's
+  name, never the verb ("Please state your expected salary").
+- **A dropdown gets one of its own options or nothing** (`_matching_option`),
+  matched by whole words, and only an option that says yes or no the same way:
+  "Not currently authorized" is the `Not authorized` option, never
+  `Authorized`.
+- **Sensitive questions are never drafted** (`_SENSITIVE`: demographics and
+  legal screening). They take your profile or saved answer, else come back
+  `unanswered` with `sensitive: true` so the client can say why. Three more
+  rules keep those answers yours: a sensitive question **never gets a contact
+  fact** ("Country of citizenship" is not where you live); a saved answer is
+  reused only if its question is **about the same subject**, both ways (a
+  criminal-record answer never fills a disability question, and a disability
+  answer never fills "Do you have a driver's license?", though each pair shares
+  most of its words); and an EEO answer written as parts ("Gender: …;
+  Disability: …", even just one) gives the **part the question asks about**, or
+  nothing.
+- **`LABEL_TABLE` in `test_jobs_answers.py` is the contract.** Every label a
+  review found filling something false is there, beside the ordinary fields
+  those fixes must not break. Add a row for any new case rather than a
+  one-off test, so a pattern change is checked against all of them.
+- **Only a person's words are reused.** `recorded_answer_bank` reads
+  `application_answers` rows whose source is `profile`, `bank`, `edited` or
+  `typed`; an untouched `generated` draft would otherwise come back next time as
+  a "saved answer" nobody gave. The extension decides `edited`/`typed` at save time
+  (`lib/fill.js`'s `sourceToRecord`): a dropdown is compared by its option's
+  text, never its value (often a code), and a field Lunaschal never filled is
+  recorded only if it changed after the fill first saw it — what an ATS
+  parsed from the resume or preselected is not the candidate's words. A
+  dropdown back on its placeholder is empty, and Undo forgets the fill it took
+  back (and records it as unanswered), so the restored value is never called
+  an edit.
+
+The address the address fields need is five `job_profile` columns
+(`street_address`, `city`, `region`, `postal_code`, `country`); `location` stays
+the one-line "Toronto, ON" the feed's distance reads, and is the fallback for a
+City field on a profile that predates them.

@@ -1173,12 +1173,14 @@ def seed_jobs(db, email_ids):
     # init_db()'s migrations already seed a default job_profile row (id=1,
     # same singleton idiom as `settings`) — fill it in rather than insert.
     db.execute(
-        'UPDATE job_profile SET full_name = ?, email = ?, phone = ?, location = ?, links = ?, '
+        'UPDATE job_profile SET full_name = ?, email = ?, phone = ?, location = ?, '
+        'street_address = ?, city = ?, region = ?, postal_code = ?, country = ?, links = ?, '
         'headline = ?, summary = ?, work_authorization = ?, salary_expectation = ?, '
         'notice_period = ?, availability_date = ?, relocation_willingness = ?, '
         'allowed_locations = ?, remote_only = ?, soft_salary_floor = ?, max_distance_km = ?, '
         'max_posting_age_days = ?, soft_preferences = ?, updated_at = ?, edited_at = ? WHERE id = 1',
         ('Jordan Rivera', 'jordan.rivera@example.com', '555-0100', 'Toronto, ON',
+         '100 Example Street', 'Toronto', 'Ontario', 'M5V 0A1', 'Canada',
          '["https://example.com/jordan", "https://github.com/example"]',
          'Backend engineer', 'Backend engineer with 6 years building data-heavy web services.',
          'Canadian citizen', '$140,000 CAD', '2 weeks', 'Immediately', 'Not willing to relocate',

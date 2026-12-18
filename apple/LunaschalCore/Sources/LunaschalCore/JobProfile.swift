@@ -58,6 +58,11 @@ public struct JobProfile: Codable, Equatable {
         public var email = ""
         public var phone = ""
         public var location = ""
+        public var streetAddress = ""
+        public var city = ""
+        public var region = ""
+        public var postalCode = ""
+        public var country = ""
         public var headline = ""
         public var summary = ""
         public var links: [Link] = []
@@ -73,7 +78,8 @@ public struct JobProfile: Codable, Equatable {
         public init() {}
 
         enum CodingKeys: String, CodingKey {
-            case fullName, email, phone, location, headline, summary, links, workAuthorization,
+            case fullName, email, phone, location, streetAddress, city, region, postalCode, country,
+                 headline, summary, links, workAuthorization,
                  salaryExpectation, noticePeriod, availabilityDate, relocationWillingness,
                  securityClearance, eeoAnswers, editedAt
         }
@@ -82,6 +88,8 @@ public struct JobProfile: Codable, Equatable {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             fullName = c.text(.fullName); email = c.text(.email); phone = c.text(.phone)
             location = c.text(.location); headline = c.text(.headline); summary = c.text(.summary)
+            streetAddress = c.text(.streetAddress); city = c.text(.city); region = c.text(.region)
+            postalCode = c.text(.postalCode); country = c.text(.country)
             links = (try? c.decodeIfPresent([Link].self, forKey: .links)) ?? []
             workAuthorization = c.text(.workAuthorization)
             salaryExpectation = c.text(.salaryExpectation)
@@ -101,6 +109,8 @@ public struct JobProfile: Codable, Equatable {
             let pairs: [(String, KeyPath<Contact, String>)] = [
                 ("fullName", \.fullName), ("email", \.email), ("phone", \.phone),
                 ("location", \.location), ("headline", \.headline), ("summary", \.summary),
+                ("streetAddress", \.streetAddress), ("city", \.city), ("region", \.region),
+                ("postalCode", \.postalCode), ("country", \.country),
                 ("workAuthorization", \.workAuthorization), ("salaryExpectation", \.salaryExpectation),
                 ("noticePeriod", \.noticePeriod), ("availabilityDate", \.availabilityDate),
                 ("relocationWillingness", \.relocationWillingness),

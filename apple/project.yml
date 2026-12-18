@@ -26,6 +26,8 @@ targets:
         embed: true
       - target: LunaschalWidgets
         embed: true
+      - target: LunaschalSafari
+        embed: true
       - sdk: HealthKit.framework
     entitlements:
       path: App/Lunaschal.entitlements
@@ -210,6 +212,59 @@ targets:
               NSExtensionActivationSupportsWebPageWithMaxCount: 1
               NSExtensionActivationSupportsText: true
               NSExtensionActivationSupportsImageWithMaxCount: 20
+  LunaschalSafari:
+    # Safari on iOS: fills job applications on the job's own site. The web
+    # half is the desktop extension's (extension/), copied in below so both
+    # browsers run the same form-reading and filling code; the native half
+    # (Safari/SafariWebExtensionHandler.swift) makes each request with the
+    # app's sign-in from the App Group, through Core's ApplyBridge.
+    type: app-extension
+    platform: iOS
+    sources: [Safari/SafariWebExtensionHandler.swift, Safari/PrivacyInfo.xcprivacy, Shared/SharedSignIn.swift]
+    dependencies:
+      - package: LunaschalCore
+    entitlements:
+      path: Generated/Safari.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.lunaschal.mobile]
+    postCompileScripts:
+      - name: Copy the extension's web files
+        # A folder reference would nest everything under Resources/, and a
+        # group would flatten lib/ — the scripts import lib/*.js by path.
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          out="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+          mkdir -p "$out/lib"
+          cp "$SRCROOT/Safari/Resources/manifest.json" "$SRCROOT/Safari/Resources/background.js" "$out/"
+          cp "$SRCROOT/../extension/content.js" "$SRCROOT/../extension/content.css" "$out/"
+          for name in fields filename fill overlay apply; do
+            cp "$SRCROOT/../extension/lib/$name.js" "$out/lib/"
+          done
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lunaschal.mobile.safari
+        PRODUCT_NAME: LunaschalSafari
+        CURRENT_PROJECT_VERSION: 4
+        MARKETING_VERSION: '1'
+        # The copy script reads extension/, outside this project's folder.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+      configs:
+        Release:
+          CODE_SIGN_STYLE: Manual
+          DEVELOPMENT_TEAM: $(APPLE_TEAM_ID)
+          CODE_SIGN_IDENTITY: $(APPLE_SIGNING_IDENTITY)
+          PROVISIONING_PROFILE_SPECIFIER: $(LUNASCHAL_SAFARI_PROFILE_UUID)
+    info:
+      path: Generated/Safari-Info.plist
+      properties:
+        CFBundleDisplayName: Lunaschal
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.Safari.web-extension
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SafariWebExtensionHandler
   LunaschalWidgets:
     type: app-extension
     platform: iOS

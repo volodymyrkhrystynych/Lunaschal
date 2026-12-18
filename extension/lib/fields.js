@@ -147,6 +147,7 @@ export function humanizeName(name) {
  */
 export function deriveLabel(el) {
   if (!el) return '';
+  if (isRadio(el)) return groupLabel(el);
   return (
     labelledByText(el) ||
     attr(el, 'aria-label') ||
@@ -156,6 +157,75 @@ export function deriveLabel(el) {
     attr(el, 'placeholder') ||
     humanizeName(el.getAttribute?.('name') || '')
   );
+}
+
+function isRadio(el) {
+  return (el.getAttribute?.('type') || '').toLowerCase() === 'radio';
+}
+
+/** Every button of the group `el` belongs to, in page order. */
+export function radioGroup(el) {
+  const scope = el.form || el.ownerDocument;
+  if (!el.name || !scope) return [el];
+  return Array.from(scope.querySelectorAll('input[type="radio"]')).filter(
+    r => r.name === el.name
+  );
+}
+
+/**
+ * What a radio group is asking. Never one of its buttons' own labels: those
+ * are the answers, and "Male" sent as the question is one the server cannot
+ * tell is about gender.
+ */
+function groupLabel(el) {
+  const first = radioGroup(el)[0] || el;
+  const group = first.closest('[role="radiogroup"], [role="group"]');
+  const named = group && (labelledByText(group) || attr(group, 'aria-label'));
+  if (named) return named;
+  const legend = first.closest('fieldset')?.querySelector('legend');
+  if (legend && clean(textOf(legend))) return clean(textOf(legend));
+  // Otherwise the text before the first button, looked for from just inside
+  // whatever holds the whole group, so no button's label is in the way.
+  const buttons = radioGroup(el);
+  let branch = first;
+  while (
+    branch.parentElement &&
+    !buttons.every(b => branch.parentElement.contains(b))
+  ) {
+    branch = branch.parentElement;
+  }
+  if (buttons.length === 1) branch = first.closest('label') || first;
+  return precedingText(branch) || humanizeName(first.name);
+}
+
+/** What one radio button says, as offered to the server and matched on return. */
+export function radioOption(el) {
+  const after =
+    el.nextSibling?.nodeType === 3
+      ? el.nextSibling.textContent
+      : el.nextElementSibling?.matches?.('input')
+        ? ''
+        : textOf(el.nextElementSibling);
+  return (
+    labelledByText(el) ||
+    attr(el, 'aria-label') ||
+    explicitLabelText(el) ||
+    wrappingLabelText(el) ||
+    clean(after || '') ||
+    el.value ||
+    ''
+  );
+}
+
+/**
+ * The index of the option an answer names, or -1. Exact, never "contains":
+ * the server already chose from these very options, so anything short of equal
+ * is a guess, and "male" is inside "female".
+ */
+export function matchOption(texts, answer) {
+  const wanted = clean(String(answer)).toLowerCase();
+  if (!wanted) return -1;
+  return texts.findIndex(t => clean(String(t)).toLowerCase() === wanted);
 }
 
 /** The question type, in the vocabulary `backend/jobs/answers.py` accepts. */
@@ -185,21 +255,7 @@ export function optionsFor(el) {
       .map(o => clean(o.textContent || o.value))
       .filter(Boolean);
   }
-  const type = (el.getAttribute?.('type') || '').toLowerCase();
-  if (type === 'radio' && el.name) {
-    const form = el.form || el.ownerDocument;
-    let escaped = el.name;
-    if (globalThis.CSS?.escape) escaped = globalThis.CSS.escape(el.name);
-    let group = [];
-    try {
-      group = Array.from(
-        form.querySelectorAll(`input[type="radio"][name="${escaped}"]`)
-      );
-    } catch {
-      group = [];
-    }
-    return group.map(r => deriveLabel(r) || r.value).filter(Boolean);
-  }
+  if (isRadio(el)) return radioGroup(el).map(radioOption).filter(Boolean);
   return [];
 }
 
@@ -226,6 +282,57 @@ function isHidden(el) {
   }
   // An ancestor may be the thing that is hidden — a collapsed accordion step.
   return Boolean(el.closest?.('[hidden], [aria-hidden="true"]'));
+}
+
+/**
+ * The field's HTML `autocomplete` hint, minus the values that say nothing
+ * (`on`, `off`). Sent with the label because an author who wrote
+ * `postal-code` meant it, and the server reads it first.
+ */
+export function autocompleteOf(el) {
+  const value = (el.getAttribute?.('autocomplete') || '').trim().toLowerCase();
+  return value === 'on' || value === 'off' ? '' : value;
+}
+
+/**
+ * Whether the control already holds something. A fill never overwrites one:
+ * the candidate typed it, or the ATS filled it from the uploaded resume. A
+ * select still on its placeholder ("Select…", an empty value) counts as empty.
+ */
+export function hasValue(el) {
+  const tag = el.tagName?.toLowerCase();
+  const type = (el.getAttribute?.('type') || '').toLowerCase();
+  if (type === 'checkbox') return Boolean(el.checked);
+  if (type === 'radio') return radioGroup(el).some(r => r.checked);
+  if (tag === 'select') {
+    const option = el.options?.[el.selectedIndex];
+    if (!option) return false;
+    if (!option.value) return false;
+    return !/^\s*(select|choose|please|--|—)/i.test(option.textContent || '');
+  }
+  return String(el.value ?? '').trim() !== '';
+}
+
+/**
+ * Whether any of the control is inside the visible viewport — what "Fill
+ * visible" means, so a long form fills as it is scrolled through rather than
+ * all at once out of sight.
+ */
+export function isInViewport(el, viewport) {
+  const rect = el.getBoundingClientRect?.();
+  if (!rect) return false;
+  if (rect.width === 0 && rect.height === 0) return false;
+  // The visual viewport can sit below and right of the layout viewport's
+  // origin: the iPhone keyboard pushes it down, zooming moves it. Rects are
+  // in layout coordinates, so the visible band starts at its offset.
+  const top = viewport.top || 0;
+  const left = viewport.left || 0;
+  return (
+    rect.bottom > top &&
+    rect.right > left &&
+    rect.top < top + viewport.height &&
+    rect.left < left + viewport.width
+  );
 }
 
 /** True when this control is one we should offer to fill. */
@@ -277,6 +384,8 @@ export function collectFields(root) {
       label,
       type: classify(el),
       options: optionsFor(el),
+      autocomplete: autocompleteOf(el),
+      filled: hasValue(el),
     });
   }
 

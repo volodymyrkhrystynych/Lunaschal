@@ -172,7 +172,7 @@ assessed:
 | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `<iframe>` the job site                                              | Dead on arrival. `X-Frame-Options: DENY` on every major board.                                                                                                                                                                   |
 | Reverse-proxy through Flask, strip frame headers, inject the overlay | Workable on ATS portals (Greenhouse, Lever, Workable, Ashby, Workday) — simple server-rendered forms, permissive CSP. Unreliable on logged-in LinkedIn/Indeed: strict CSP, `SameSite` cookies, service workers, fraud detection. |
-| Browser extension                                                    | Best desktop UX, no proxy fragility. Impossible on iOS Safari.                                                                                                                                                                   |
+| Browser extension                                                    | Best desktop UX, no proxy fragility. On iOS, a Safari extension inside the app (built later; see `extension/README.md`).                                                                                                         |
 | Bookmarklet                                                          | Blocked by CSP on exactly the strict-CSP sites that need it most.                                                                                                                                                                |
 | Server-side Playwright, streamed                                     | Heavy — competes with the 35B model for the machine — and driving a remote browser from a phone is miserable.                                                                                                                    |
 
@@ -460,9 +460,10 @@ privilege and strictly more capable than a match-pattern list — it works on a 
 embedded in a company's own domain, which no fixed list could enumerate.
 
 The catch remains: **Chrome on Android has no extension support and never has.** Firefox for Android
-does, from the same WebExtension source; Safari on iOS requires an Xcode build and a paid Apple
-account, which is closed from Arch. So on iOS the Answer Kit remains the path, which is why it
-shipped first.
+does, from the same WebExtension source. Safari on iOS needed an Xcode build and a paid Apple
+account, which was closed from Arch; once a Mac and the team were available it was built, as
+`LunaschalSafari` inside the app, sharing this extension's form code (see `extension/README.md`).
+The Answer Kit stays for anything the extension cannot reach.
 
 The three pieces that belonged with it are done: `application_answers` for the captured Q&A, an
 edit-and-re-render route (`PATCH /resumes/<id>`, which refuses once the application has been sent),
