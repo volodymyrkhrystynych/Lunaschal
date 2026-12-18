@@ -48,6 +48,21 @@ closed. Chrome shows a "started debugging this browser" bar while that
 happens. A page that is a wall even here is not printed: the journal shows
 it as needing a login, and Retry on the card re-queues it after you sign in.
 
+## YouTube watch history
+
+Toolbar → **YouTube watch history** opens a control tab that keeps
+`youtube.com/feed/history` open in a pinned background tab, reloads it every
+ten minutes, scrolls it (far on the first sync, a few screens after that) and
+posts the videos on it to Lunaschal (`lib/ytHistory.js`). The page is
+account-wide, so videos watched on the phone or the TV are included. It only
+**reads** — nothing on YouTube is clicked or changed. Reading needs a host
+permission for youtube.com, asked for by a button on the control tab
+(`optional_host_permissions`), not held by default. YouTube's history page has
+section headings ("Today", "Dec 15") and no clock times, so a video is
+recorded with the day, and ordered by the page's order. Shorts are skipped.
+The Journal then lists the history and turns a video into an entry, which also
+downloads it (the ordinary journal link import).
+
 ## Crawling canon wikis
 
 Toolbar → **Canon wiki crawl** opens a control tab that reads Fandom wikis for
@@ -68,17 +83,19 @@ is on the server, and the crawl resumes when the tab reconnects.
 
 ## How it is put together
 
-| file                      | role                                                         |
-| ------------------------- | ------------------------------------------------------------ |
-| `background.js`           | service worker: the only thing that talks to Lunaschal       |
-| `content.js`              | injected on demand; reads and fills the page                 |
-| `lib/fields.js`           | pure: label derivation, field classification. Vitest-covered |
-| `lib/filename.js`         | pure: mirrors `backend/jobs/render.py`'s sanitizer           |
-| `lib/archive.js`          | journal link archive: wall classifier + print runner, tested |
-| `archive.html` / `.js`    | the archive control tab that owns the poll timer             |
-| `lib/canon.js`            | canon wiki crawl: URL check, batch fetch, runner, tested     |
-| `canon.html` / `.js`      | the canon control tab: poll timer, permission, Retry         |
-| `popup.js` / `options.js` | extension pages                                              |
+| file                      | role                                                             |
+| ------------------------- | ---------------------------------------------------------------- |
+| `background.js`           | service worker: the only thing that talks to Lunaschal           |
+| `content.js`              | injected on demand; reads and fills the page                     |
+| `lib/fields.js`           | pure: label derivation, field classification. Vitest-covered     |
+| `lib/filename.js`         | pure: mirrors `backend/jobs/render.py`'s sanitizer               |
+| `lib/archive.js`          | journal link archive: wall classifier + print runner, tested     |
+| `archive.html` / `.js`    | the archive control tab that owns the poll timer                 |
+| `lib/ytHistory.js`        | YouTube history: heading→date, page scraper, sync runner, tested |
+| `youtube.html` / `.js`    | the YouTube history control tab that owns the sync timer         |
+| `lib/canon.js`            | canon wiki crawl: URL check, batch fetch, runner, tested         |
+| `canon.html` / `.js`      | the canon control tab: poll timer, permission, Retry             |
+| `popup.js` / `options.js` | extension pages                                                  |
 
 Three constraints shaped all of it:
 

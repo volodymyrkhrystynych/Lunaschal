@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Lunaschal — YouTube watch history</title>
+    <link rel="stylesheet" href="ffn.css" />
+  </head>
+  <body>
+    <main>
+      <h1>YouTube watch history</h1>
+      <p>
+        This tab keeps youtube.com/feed/history open in a pinned background tab,
+        reloads it every ten minutes and sends the videos on it to Lunaschal,
+        where you can pick one from the Journal and write about it — which also
+        downloads it. Leave this tab open (it reconnects on load).
+      </p>
+      <p>
+        It only reads the page: nothing is clicked or changed on YouTube. Sign
+        in to YouTube in this browser first. The history is your whole
+        account’s, so videos watched on your phone or TV are included.
+      </p>
+      <button id="settings">Settings</button>
+      <button id="allow" hidden>Allow reading YouTube</button>
+      <button id="sync">Sync now</button>
+      <button id="deep">Read further back</button>
+      <p id="status" role="status">Not connected.</p>
+      <p id="last"></p>
+      <p id="error" role="alert"></p>
+    </main>
+    <script type="module" src="youtube.js"></script>
+  </body>
+</html>

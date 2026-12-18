@@ -23,6 +23,7 @@ from backend.ai.journal import (
 )
 from backend.ai import jobs
 from backend.ai.service import InferencePaused, Preempted, refusal
+from backend import youtube_history
 from backend.journal import archive, context_prompts, playable, storage, voice_drafts, web_archive, youtube_import
 from backend.journal import location as entry_location
 from backend.journal import refile
@@ -2020,6 +2021,9 @@ def attach_link(entry_id):
         db.commit()
         _notify_subscribers(entry_id)
         if is_video:
+            # Whatever the link's route in — the history list, a paste, the
+            # share sheet — the watch is now written about.
+            youtube_history.mark_journaled(youtube.parse_video_id(url), entry_id)
             youtube_import.start_progress(attachment_id, 'queued')
             youtube_import.start_import_bg(attachment_id, entry_id, url)
     return jsonify(_attachment_dict(_load_attachment(attachment_id))), 201
