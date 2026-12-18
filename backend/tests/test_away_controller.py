@@ -1,5 +1,7 @@
 """The away profile's state machine, with a fake desktop, a fake router and a
 scripted phone — no hyprctl, no llama-server, no clock."""
+from contextlib import contextmanager
+
 import pytest
 
 from backend.away import controller, profile
@@ -52,12 +54,26 @@ class Rig:
         self.load_error = None
         self.seen = Presence('home', 'test')
         self.quiet = True
+        self.holds, self.held = [], False
+        self.hold_error = None
         profile.update_settings(self.db, {'enabled': True, 'awayModel': 'qwen4-away', 'afterMinutes': 20})
 
     def get_model(self):
         return self.model
 
+    @contextmanager
+    def hold(self, label):
+        if self.hold_error:
+            raise self.hold_error
+        self.holds.append(label)
+        self.held = True
+        try:
+            yield
+        finally:
+            self.held = False
+
     def switch(self, alias):
+        assert self.held, 'the model is only ever swapped with the GPU lane held'
         previous, self.model = self.model, alias
         self.switches.append(alias)
         return previous
@@ -74,7 +90,8 @@ class Rig:
     def tick(self, now):
         return controller.tick(self.db, now, desktop=self.desktop, switch_model=self.switch,
                                get_model=self.get_model, read_presence=lambda db, n: self.seen,
-                               check_model=self.check, load_model=self.load, is_quiet=lambda: self.quiet)
+                               check_model=self.check, load_model=self.load, is_quiet=lambda: self.quiet,
+                               hold_gpu=self.hold)
 
     def away(self, reason='left'):
         self.seen = Presence('away', reason)
@@ -454,16 +471,43 @@ def test_a_busy_chat_defers_the_departure_until_it_goes_quiet(rig):
     assert rig.tick(T0 + 22 * MIN)['action'] == 'went_away'
 
 
-def test_a_busy_chat_defers_the_return_too(rig):
+def test_a_busy_gpu_does_not_hold_up_the_return(rig):
+    """Found in review: a steady stream of background jobs kept the return
+    waiting indefinitely, with the apps closed and the roomy model on the card.
+    The swap is safe without waiting (it holds the lane), so coming home doesn't."""
     rig.away()
     rig.tick(T0)
     rig.tick(T0 + 20 * MIN)
     rig.home()
     rig.quiet = False
-    assert rig.tick(T0 + 3600)['action'] == 'deferred'
-    assert rig.model == 'qwen4-away'
-    rig.quiet = True
-    assert rig.tick(T0 + 3660)['action'] == 'went_home'
+    assert rig.tick(T0 + 3600)['action'] == 'went_home'
+    assert rig.model == 'qwen4' and rig.desktop.open.keys() == {'discord', 'steam'}
+
+
+def test_every_swap_holds_the_gpu_lane(rig):
+    rig.away()
+    rig.tick(T0)
+    rig.tick(T0 + 20 * MIN)
+    rig.home()
+    rig.tick(T0 + 3600)
+    assert rig.switches == ['qwen4-away', 'qwen4']
+    assert rig.holds == ['away profile: switching to qwen4-away',
+                         'away profile: switching back to qwen4']
+
+
+def test_a_lane_that_stays_busy_leaves_the_model_and_retries_the_return(rig):
+    from backend.ai.service import LaneBusy
+    rig.away()
+    rig.tick(T0)
+    rig.tick(T0 + 20 * MIN)
+    rig.home()
+    rig.hold_error = LaneBusy('gpu lane still busy after 120s: chat_stream')
+    result = rig.tick(T0 + 3600)
+    assert rig.model == 'qwen4-away' and 'still busy' in result['errors'][0]
+    assert rig.desktop.open.keys() == {'discord', 'steam'}        # the apps come back regardless
+    rig.hold_error = None
+    rig.tick(T0 + 3660)
+    assert rig.model == 'qwen4'
 
 
 def test_a_busy_chat_does_not_stop_a_manual_override(rig):

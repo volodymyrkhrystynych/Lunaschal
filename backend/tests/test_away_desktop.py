@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from backend.away import desktop
-from backend.away.desktop import DesktopError, Hyprland, lua_str
+from backend.away.desktop import DesktopError, Hyprland, lua_str, program_of
 
 ME = 200            # "this server"; its parent chain is protected
 
@@ -415,6 +415,53 @@ def test_the_family_climb_stops_at_the_user_session(world):
     with pytest.raises(DesktopError):
         world.hypr().close(snap)
     assert {100, ME, 1}.isdisjoint({pid for pid, _ in world.signals})
+
+
+@pytest.mark.parametrize('parent', [
+    ['kitty', '-e', 'steam'],                    # launched from a terminal
+    ['tmux', 'new-session', '-s', 'steam'],      # a tmux session named after it
+    ['/usr/bin/foot', '--working-directory', '/home/u/.local/share/Steam'],
+])
+def test_the_family_climb_never_takes_a_terminal_whose_command_mentions_steam(world, parent):
+    """Found in review: the climb once matched "steam" anywhere in the parent's
+    command line, so `kitty -e steam` was SIGKILLed with every shell in it."""
+    world.proc_add(600, 1, parent[0].rsplit('/', 1)[-1], parent)
+    world.proc_add(603, 600, 'zsh', ['-zsh'])                  # another tab, unrelated
+    world.proc_add(400, 600, 'steam', ['/usr/lib/steam/steam'])
+    world.proc_add(401, 400, 'steamwebhelper', ['./steamwebhelper', '-nocrashdialog'])
+    snap = [e for e in world.hypr().snapshot() if e['name'] == 'steam']
+    world.steam_shutdown_works = False
+    world.term_works = world.kill_works = False
+    with pytest.raises(DesktopError):
+        world.hypr().close(snap)
+    signalled = {pid for pid, _ in world.signals}
+    assert {400, 401} <= signalled
+    assert {600, 603}.isdisjoint(signalled)
+
+
+def test_the_family_climb_goes_through_steams_own_launcher_scripts(world):
+    world.proc_add(398, 1, 'bash', ['/bin/bash', '/usr/bin/steam'])
+    world.proc_add(399, 398, 'steam.sh', ['/bin/bash', '/home/u/.local/share/Steam/steam.sh'])
+    world.proc_add(400, 399, 'steam', ['/home/u/.local/share/Steam/ubuntu12_32/steam'])
+    world.proc_add(401, 400, 'steamwebhelper', ['./steamwebhelper', '-nocrashdialog'])
+    snap = [e for e in world.hypr().snapshot() if e['name'] == 'steam']
+    world.steam_shutdown_works = False
+    world.term_works = world.kill_works = False
+    with pytest.raises(DesktopError):
+        world.hypr().close(snap)
+    assert 398 in {pid for pid, _ in world.signals}
+
+
+@pytest.mark.parametrize('argv, program', [
+    (['/usr/lib/steam/steam'], 'steam'),
+    (['/bin/bash', '/usr/bin/steam'], 'steam'),
+    (['bash', '-e', '/x/steam.sh', '-silent'], 'steam.sh'),
+    (['kitty', '-e', 'steam'], 'kitty'),
+    (['tmux', 'new', '-s', 'steam'], 'tmux'),
+    ([], ''),
+])
+def test_program_of(argv, program):
+    assert program_of(argv) == program
 
 
 def test_a_window_that_maps_late_on_the_wrong_workspace_is_still_moved(world):

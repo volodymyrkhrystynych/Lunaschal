@@ -27,11 +27,17 @@ no phone. Rules the tests pin:
 * `unknown` presence holds the current profile; it never flips anything.
 * Switching it off puts the machine home, so turning the feature off cannot
   strand it away.
-* Automatic changes wait for the GPU to go quiet, background work included: an
-  unload would end a briefing mid-sentence, recorded as a failure. "Away" is exactly when the
-  phone is the one talking to this server, and a model swap takes a minute — it
-  must not land in the middle of a reply. A manual override does not wait: it
-  was asked for.
+* Every model swap happens inside `service.exclusive()`: admission stops, the
+  background calls in flight are handed back (their jobs stay `pending`, never
+  `error`), and a reply being streamed is waited for, so an unload can never
+  land in the middle of one. A quiet check alone could not promise that: a chat
+  could start between the check and the unload. Calls that queued meanwhile
+  name the new alias once admitted (`backend/ai/llm.py`).
+* Going away also waits for the GPU to go quiet first, background work
+  included, as a courtesy: nobody is waiting for the card, and a briefing
+  interrupted call by call makes little progress. Coming home does not wait —
+  somebody is back and wants their apps, and the swap is safe either way. A
+  manual override never waits: it was asked for.
 """
 import logging
 import time
@@ -45,6 +51,8 @@ logger = logging.getLogger(__name__)
 MAX_REOPEN_TRIES = 3
 # How long the chat must have been silent before the model may be swapped.
 QUIET_SECONDS = 120
+# How long a swap waits for a reply being streamed before giving up this tick.
+HOLD_TIMEOUT_S = 120
 
 
 AWAY_SUFFIX = '-away'
@@ -141,23 +149,26 @@ def _enter_model(db, target: str, cleared: bool, seams) -> None:
     if target.endswith(AWAY_SUFFIX) and current != target.removesuffix(AWAY_SUFFIX):
         logger.info('away profile: keeping %s, %s is not its away preset', current, target)
         return
-    seams['check_model'](target)
-    profile.save_state(db, home_model=current, applied_model=target)
-    seams['switch_model'](target)
-    try:
-        seams['load_model'](target)
-    except Exception:
-        # Only if nobody picked another one while it was loading.
-        if seams['get_model']() == target:
-            seams['switch_model'](current)
-        profile.save_state(db, home_model=None, applied_model=None)
-        raise
+    with seams['hold_gpu']('away profile: switching to ' + target):
+        seams['check_model'](target)
+        profile.save_state(db, home_model=current, applied_model=target)
+        seams['switch_model'](target)
+        try:
+            seams['load_model'](target)
+        except Exception:
+            # Only if nobody picked another one while it was loading.
+            if seams['get_model']() == target:
+                seams['switch_model'](current)
+            profile.save_state(db, home_model=None, applied_model=None)
+            raise
 
 
 def _restore_model(db, st, seams) -> None:
     """Put the remembered alias back, and forget it only once that worked."""
     if st['home_model'] and st['applied_model'] and seams['get_model']() == st['applied_model']:
-        seams['switch_model'](st['home_model'])
+        with seams['hold_gpu']('away profile: switching back to ' + st['home_model']):
+            if seams['get_model']() == st['applied_model']:
+                seams['switch_model'](st['home_model'])
     if st['home_model'] or st['applied_model']:
         profile.save_state(db, home_model=None, applied_model=None)
 
@@ -207,22 +218,30 @@ def _unfinished(st: dict) -> bool:
     return bool(st['snapshot'] or st['home_model'])
 
 
+def hold_gpu(label: str):
+    """The GPU lane to ourselves while the model is swapped (see the module doc)."""
+    from backend.ai import service
+    return service.exclusive(lane=service.GPU, label=label, timeout=HOLD_TIMEOUT_S)
+
+
 def tick(db, now: int | None = None, *, desktop: Desktop, switch_model, get_model,
          check_model=lambda alias: None, load_model=lambda alias: None,
-         read_presence=presence_mod.read, is_quiet=gpu_quiet) -> dict:
+         read_presence=presence_mod.read, is_quiet=gpu_quiet, hold_gpu=hold_gpu) -> dict:
     """`check_model` raises if the alias cannot be used now; `load_model` blocks
-    until the router has it loaded, and raises if it does not load."""
+    until the router has it loaded, and raises if it does not load; `hold_gpu`
+    is a context manager that keeps every other call off the GPU lane, raising
+    if it cannot have it in time."""
     now = int(time.time() if now is None else now)
     cfg = profile.settings(db)
     st = profile.state(db)
     want, why = _want(db, cfg, st, read_presence, now)
     st = profile.state(db)
     seams = {'switch_model': switch_model, 'get_model': get_model, 'check_model': check_model,
-             'load_model': load_model, 'is_quiet': is_quiet}
+             'load_model': load_model, 'is_quiet': is_quiet, 'hold_gpu': hold_gpu}
     deferred = {'action': 'deferred', 'applied': st['applied'],
                 'reason': f'{why}; waiting for the GPU to go quiet', 'errors': []}
-    if (want is not None and cfg['enabled'] and cfg['mode'] == 'auto'
-            and (want != st['applied'] or (want == 'home' and _unfinished(st))) and not is_quiet()):
+    if (want == 'away' and cfg['enabled'] and cfg['mode'] == 'auto'
+            and st['applied'] != 'away' and not is_quiet()):
         return deferred
     if want == 'away' and st['applied'] != 'away':
         errors = _go_away(db, cfg, st, now, desktop, seams)

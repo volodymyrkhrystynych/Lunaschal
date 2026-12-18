@@ -147,6 +147,8 @@ class _Lane:
         self.released_at = 0.0
         # When the last call of either priority finished. Feeds `quiet_seconds`.
         self.finished_at = 0.0
+        # Label of an `exclusive()` holder. While set, nothing is admitted.
+        self.exclusive: str | None = None
 
 
 _cond = threading.Condition()
@@ -539,7 +541,7 @@ def _live(lane: _Lane, now: float) -> list[_Entry]:
 
 def _next_admissible(lane: _Lane, now: float) -> _Entry | None:
     """The one waiter that may start, or None. Caller holds `_cond`."""
-    if not lane.waiting:
+    if not lane.waiting or lane.exclusive is not None:
         return None
     lane.waiting.sort(key=lambda e: (e.priority, e.seq))
     candidate = lane.waiting[0]
@@ -736,6 +738,50 @@ def idle_seconds(lane: str = GPU) -> float:
         return now - state.released_at
 
 
+class LaneBusy(RuntimeError):
+    """`exclusive()` gave up waiting for the calls in flight to finish."""
+
+
+@contextmanager
+def exclusive(*, lane: str = GPU, label: str, timeout: float = 120.0):
+    """Hold `lane` with nothing else running on it, for swapping its model.
+
+    Admission stops at once, so nothing new starts against the model about to
+    be unloaded; preemptible background calls in flight are cancelled the way
+    an interactive call cancels them (their jobs go back to `pending`, not
+    `error`); everything else in flight — a reply being streamed, a job that
+    has escalated to non-preemptible — is waited for, up to `timeout`, after
+    which this raises `LaneBusy` and admission resumes unchanged. Callers that
+    queued meanwhile are admitted once the holder lets go.
+    """
+    deadline = time.monotonic() + timeout
+    with _cond:
+        state = _lanes[lane]
+        while state.exclusive is not None:
+            if not _cond.wait(max(0.0, deadline - time.monotonic())) and time.monotonic() >= deadline:
+                raise LaneBusy(f'{lane} lane is held by {state.exclusive}')
+        state.exclusive = label
+        try:
+            _preempt_locked(state, label)
+            while _live(state, time.monotonic()):
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise LaneBusy(f'{lane} lane still busy after {timeout:.0f}s: '
+                                   + ', '.join(e.label for e in state.running))
+                _cond.wait(min(1.0, left))
+        except BaseException:
+            state.exclusive = None
+            _cond.notify_all()
+            raise
+    _record('exclusive', lane=lane, label=label, priority=int(Priority.INTERACTIVE))
+    try:
+        yield
+    finally:
+        with _cond:
+            state.exclusive = None
+            _cond.notify_all()
+
+
 def quiet_seconds(lane: str = GPU) -> float:
     """Seconds since *any* call on `lane` finished, background ones included.
 
@@ -786,6 +832,7 @@ def reset() -> None:
             lane.waiting.clear()
             lane.released_at = 0.0
             lane.finished_at = 0.0
+            lane.exclusive = None
         _next_seq = 1
         _cond.notify_all()
     with _events_lock:

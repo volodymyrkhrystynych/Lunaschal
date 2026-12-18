@@ -45,7 +45,11 @@ class AppSpec:
     launch: Callable[[list[str]], list[str]]       # cmdline argv -> argv to relaunch
     keep_cwd: bool = False
     shutdown: tuple[str, ...] | None = None        # a polite way out before signals
-    family: str | None = None                      # the window may be a helper: signal from the ancestor whose command has this
+    # The window may be a helper: signal from the topmost ancestor that is one
+    # of these programs. Matched by program name, never by a word anywhere in
+    # the command line: `kitty -e steam` or a tmux session called "steam" would
+    # otherwise count as Steam, and the terminal would be signalled with it.
+    family: frozenset[str] = frozenset()
 
 
 def _discord(client, argv):
@@ -65,11 +69,27 @@ APPS: tuple[AppSpec, ...] = (
     # Discord's own argv carries one-shot flags (`--url --`); only the binary is relaunched.
     AppSpec('discord', _discord, lambda argv: argv[:1]),
     # The window's process is steamwebhelper; the client is started as `steam`.
-    AppSpec('steam', _steam, lambda argv: ['steam'], shutdown=('steam', '-shutdown'), family='steam'),
+    AppSpec('steam', _steam, lambda argv: ['steam'], shutdown=('steam', '-shutdown'),
+            family=frozenset({'steam', 'steam.sh', 'bin_steam.sh', 'steamwebhelper'})),
     # This app's own window, a client of the server: relaunched exactly as it was run.
     AppSpec('lunaschal', _lunaschal, lambda argv: argv, keep_cwd=True),
 )
 _SPECS = {a.name: a for a in APPS}
+
+
+_SHELLS = frozenset({'sh', 'bash', 'dash', 'zsh'})
+
+
+def program_of(argv: list[str]) -> str:
+    """The program a command line runs: its executable's file name, or the
+    script's when the executable is a shell (`/bin/bash /usr/bin/steam`)."""
+    if not argv:
+        return ''
+    name = argv[0].rsplit('/', 1)[-1]
+    if name in _SHELLS:
+        script = next((a for a in argv[1:] if not a.startswith('-')), '')
+        return script.rsplit('/', 1)[-1]
+    return name
 
 
 def lua_str(value: str) -> str:
@@ -203,7 +223,7 @@ class Hyprland:
             pid = ppids[pid]
         return keep
 
-    def _family_root(self, pid: int, family: str | None) -> int:
+    def _family_root(self, pid: int, family: frozenset[str]) -> int:
         """The window's process, or — for an app whose window is a helper — the
         topmost ancestor still running that app, so a stubborn client is stopped
         at its root and not just its helper (which it would respawn)."""
@@ -212,7 +232,7 @@ class Hyprland:
         ppids, protected = self._ppids(), self._protected()
         while True:
             parent = ppids.get(pid)
-            if parent is None or parent in protected or family not in ' '.join(self._argv(parent)).lower():
+            if parent is None or parent in protected or program_of(self._argv(parent)) not in family:
                 return pid
             pid = parent
 
