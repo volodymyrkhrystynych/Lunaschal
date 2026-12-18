@@ -22,6 +22,8 @@ Surface (always on) ──Wake-on-LAN + model calls──▶ Desktop (asleep by 
 | **Desktop**                         | llama-server, transcription, Code agent containers; suspends when idle                                  |
 | **iPhone, iPad, laptop**            | Clients, each with its own certificate. The Watch needs one passed to it                                |
 
+How the data is copied across these machines and to the cloud, and what to do when one is lost: [storage-redundancy.md](storage-redundancy.md).
+
 ## Decisions
 
 **You decided:**
@@ -45,7 +47,7 @@ Surface (always on) ──Wake-on-LAN + model calls──▶ Desktop (asleep by 
 
 ### Fix first: how a request counts as local
 
-Network mode exempts local requests from login. That rule needs tightening before anything is exposed, and with a gateway in front, every request can look local. The details are tracked privately until the fix ships.
+Network mode exempts local requests from login. **Fixed:** locality used to come from the Host header, which any client sets. It now comes from the socket peer, a request relayed by a proxy on this machine must name this machine as its client, the Host header must be a name this machine goes by (it can only refuse, never admit), and `LUNASCHAL_LOCAL_BYPASS=0` switches the exemption off for when the gateway is in front.
 
 Known consequences to handle:
 
@@ -56,7 +58,7 @@ Known consequences to handle:
 ### Other login work
 
 - Rate limits and lockout; constant-time comparison.
-- Real TOTP. The current 6-digit code is static.
+- The 6-digit display code is static, and today it can only be read in Settings, which needs a session. Once nothing is local, a device with no session could never read it. **Decided:** show it at the bottom of the wall dashboard, so reading it proves you are home. Rotate it after each successful login and at least daily, since anyone who glances at the wall sees it. A new device can then only be signed in at home; existing sessions keep working away. Real TOTP remains an option for signing in away from home.
 - Server-side sessions that can be revoked. Tokens last 30 days today.
 - `Secure` cookies (currently `secure=False`) and HSTS.
 - Refuse to start in network mode with the default `JWT_SECRET`.
@@ -86,10 +88,12 @@ Chat, transcription, captions, polish, tags, embeddings, AI grading and the over
 
 ### Needs work
 
-- **Transcription** runs inside Flask. Move it to a service on the desktop under the same queue rules.
-- **Desktop-only features** need a small helper there: gaming lock, VRAM view, llama logs, meeting recording, and probably the Code agent. Otherwise the gaming lock would watch the Surface.
-- **Storage:** database on the Surface's internal disk, never a network share. Large media on an external ext4 drive. Decide where archive videos, Knowledge files and torrents live.
+- **Transcription** runs inside Flask. Move it to a service on the desktop under the same queue rules. **Built on `feat/surface-server`:** `backend/stt_host.py` on the desktop, `backend/stt_remote.py` on the server.
+- **Desktop-only features** need a small helper there: gaming lock, VRAM view, llama logs, meeting recording, and probably the Code agent. Otherwise the gaming lock would watch the Surface. For the first move they are switched off instead (`LUNASCHAL_DESKTOP_FEATURES=0`, `backend/host.py`).
+- **Storage:** database on the Surface's internal disk, never a network share. **Decided:** the Expansion drive moves to the Surface, mounted at the same path (exFAT, kept as is), and the Surface also serves it as a NAS. Backups, archive collections and torrents go with it. See [surface-setup.md](surface-setup.md#3a-the-external-drive-and-the-surface-as-a-nas).
 - **Backups** move too. Secrets (`.env`, APNs key) must be copied over safely.
+- **Nothing is local any more** (`LUNASCHAL_LOCAL_BYPASS=0`): the desktop window becomes an ordinary client that logs in; the browser extension's default `http://localhost:5000` needs the Surface's address and a password; scripts that curl `localhost` need a token.
+- **Settings → Logs and Backup** read `systemd --user` units, so after the move they show the Surface's services, not the desktop's.
 
 ### Hardware notes
 
@@ -152,13 +156,13 @@ Today a job is deferred only when inference is paused or preempted. Any other ex
 
 Mockup: [dashboard-mockup.html](dashboard-mockup.html), sample data only. Open it in a browser; `+`/`-` change the text size, `m` cycles the modes. It is running on the Surface as a Chromium kiosk.
 
-**You decided:** a Surface-only web app, separate from the regular one and exempt from iOS-first. Weather gets the most space, with some to-dos and past performance. Landscape (the Surface is taped to the wall), manually adjustable text size, default 18. Touch stays off because of phantom touch. A Weather Network-style radar map takes the most space; current temperature with feels-like, high, low and humidity (low/medium/high) sits beside the clock. Rain, snow and ice are shown in one radar map. Past performance is a row of 12-week trend lines; habits show their last two weeks. Night mode (clock only) runs from midnight to 06:00. The pointer hides when the mouse is still. Brightness follows the room's light and never goes above 50%, because the Surface runs warm.
+**You decided:** a Surface-only web app, separate from the regular one and exempt from iOS-first. Weather gets the most space, with some to-dos and past performance. Landscape (the Surface is taped to the wall), manually adjustable text size, default 18. Touch stays off because of phantom touch. A Weather Network-style radar map takes the most space; current temperature with feels-like, high, low and humidity (low/medium/high) sits beside the clock. Rain, snow and ice are shown in one radar map. Past performance is a row of 12-week trend lines; habits show their last two weeks. Night mode (clock only) runs from midnight to 06:00. The login display code sits at the bottom of the screen (see Other login work); it is the one secret on the wall, so the dashboard's read-only token can read it, and a leaked token gives away half a login. The pointer hides when the mouse is still. Brightness follows the room's light and never goes above 50%, because the Surface runs warm.
 
 **Recommended:** display-only with its own read-only token; weather always for the saved Home, never posting a location; no weight, spending, journal, selfies or email on screen; Chromium under `cage`. Show the last data and its age if Luna is down.
 
 - Phantom touch can be a sign of a swelling battery. Inspect it, and check that the mount does not trap heat.
 - Disable touch with a udev rule, since an X11 setting will not apply under `cage`.
-- New backend work: multi-day forecast and one combined read-only endpoint.
+- New backend work: multi-day forecast and one combined read-only endpoint. The endpoint is built (see "Live data" below); the multi-day forecast is not.
 - Budget 0.5–1 GB RAM for the browser. Measure before adding Jellyfin.
 - Update Arch deliberately, after a backup.
 
@@ -181,11 +185,25 @@ The mockup was filled from production's API (read only) and shown on the wall. T
 - **Habits show the last 14 days as filled boxes**, today outlined, with the streak beside them. Real habit names are long ("10 minutes of chores"), so the wall needs a short name; a user-written one, with the AI suggesting it, is the plan.
 - **To-dos and habits are 14px** (of the default 18, so they still follow `+`/`-`). To-dos fill whatever room is left, up to 12, and the radar takes whatever height the trend rows leave.
 - **An empty day says "Nothing planned"** rather than leaving a bare heading.
-- **Gaps in the data:** the weather sync stores a condition code per hour and no chance of rain, rain/snow split or snowfall amount, so the hourly chart can only be drawn from conditions. Open-Meteo has `precipitation_probability`, `rain`, `snowfall` and `snow_depth`. Focus (work/leisure switching) has only about a week of history so far.
-- **The kiosk is started by hand**, not from the Hyprland config, so a reboot leaves the wall blank.
-- **Time zone:** the Surface was on UTC, which put the page in night mode all evening. The kiosk is launched with `TZ=America/Toronto`; set the system zone with `timedatectl` to fix it for good.
+- **Gaps in the data:** the weather sync stores a condition code per hour and no chance of rain, rain/snow split or snowfall amount, so the hourly chart could only be drawn from conditions (the live endpoint now fetches `precipitation_probability` itself). Open-Meteo has `precipitation_probability`, `rain`, `snowfall` and `snow_depth`. Focus (work/leisure switching) has only about a week of history so far.
+- **The kiosk starts with Hyprland**, from [wall-kiosk.sh](wall-kiosk.sh) installed as `~/dashboard/kiosk.sh` and a `hyprland.start` hook in `hyprland.lua` (the script's header has both, and the command to start it over SSH). It used to be started by hand: the Surface rebooted on 2026-12-09 when the charger came back after running flat, and the wall stayed blank for three days.
+- **Until the kiosk has a `wall.env`, it shows the 2026-12-05 snapshot.** `live.html` is the mockup filled from production that day and makes no requests; only the radar loop is live.
+
+### Live data
+
+The page is [wall/index.html](../../wall/index.html), served by Luna at `/wall`. It is the mockup's layout with the sample data replaced by `GET /api/wall` ([backend/wall.py](../../backend/wall.py), [backend/routes/wall.py](../../backend/routes/wall.py)), polled every 5 minutes.
+
+- **Its own token.** `/api/wall` is outside the session check and needs `Authorization: Bearer <WALL_TOKEN>`, set in the server's `.env`; with no token set the endpoint is off. The token reads that one payload and nothing else, so the kiosk never holds the password or a session. The kiosk reads `WALL_URL` and `WALL_TOKEN` from `~/.config/lunaschal/wall.env` and puts the token in the URL fragment, which the browser never sends to the server.
+- **What it carries:** weather, today's and tomorrow's events, up to 12 open to-dos, habits with 14 days and a streak, the six 12-week trend rows, and a one-line morning briefing. Journal entries and applications appear as weekly counts only. No weight, spending, journal text, selfies or email.
+- **Weather is for the saved Home** (else the configured default), fetched by the endpoint itself and cached in memory for 30 minutes. It is never written to `lifestyle_weather_hours`, which follows the phone and backs every journal entry's weather. Open-Meteo's `precipitation_probability` is now fetched too, so the rain bars are a real chance of rain; the label falls back to "Rain (from conditions)" if a forecast arrives without it.
+- **Down is not blank.** The page keeps the last good payload in `localStorage` and the footer shows its age once it is over 15 minutes old, with the reason ("Server unreachable", "Wall token not accepted"). Each section is built on its own on the server, so one failing source empties only its section.
+- **Trends are computed once per 15 minutes**, because Sleep and Focus read about 90 days of nights and activity spans. Journal and Applications come from the same function as the Lifestyle chart (`backend/lifestyle/trend_counts.py`), so the two cannot disagree.
+- **The radar base map** is served from `./data/wall/radar-base.jpg` (or `WALL_RADAR_BASE`), since it is drawn for one Home and stays out of the repo.
+- **During the trial** the wall points at the desktop, which has the real data: `WALL_URL=https://kozak.tail20a78b.ts.net:5000/wall`. After the move it points at the Surface's own server.
+- **Time zone:** the Surface was on UTC, which put the page in night mode all evening. The system zone is now `America/Toronto`, and the kiosk script sets `TZ` as well.
 - **Pointer:** Hyprland's `cursor.inactive_timeout = 3`. The page's own `cursor: none` only works after the mouse has moved over it once.
-- **Brightness:** [als-brightness.py](als-brightness.py) with [als-brightness.service](als-brightness.service), a `systemd --user` unit. It reads the ambient light sensor (`iio` device `als`) every 2 s and sets the backlight on a log curve from 4% in the dark to the 50% cap at about 170 lux. It averages over about 15 s and moves at most 1% per step, so it never flickers. It writes through logind's `SetBrightness` on the seat0 session, so it needs no root or udev rule.
+- **Charger alerts:** [power-alert.py](power-alert.py) with [power-alert.service](power-alert.service) (`systemd --user`, config from [power-alert.env.example](power-alert.env.example)). On 2026-12-08 the charger stopped delivering at 16:41 with the plug in the socket, and the Surface ran flat by 21:16 without anyone knowing. The watcher reads `AC0` and `BAT0` every 10 s and, after 30 s in the same state, pushes to the phone through `POST /api/push/host-alert`: _lost power_ (no mains), _not charging_ (mains present but the battery falling), _battery low_ (under 20%), and _charging again_. The first two are separate so the next outage tells a dead charger from one the Surface sees but gets nothing from. Every state change is also in `journalctl --user -u power-alert`.
+- **Brightness:** [als-brightness.py](als-brightness.py) with [als-brightness.service](als-brightness.service), a `systemd --user` unit. It reads the ambient light sensor (`iio` device `als`) every 2 s and sets the backlight on a log curve from 4% in the dark to the 50% cap at about 170 lux. It averages over about 15 s and moves at most 1% per step, so it never flickers. It writes through logind's `SetBrightness` on the seat0 session, so it needs no root or udev rule. When the battery is going down (it says Discharging, or has lost 2 points within 45 minutes and not yet climbed 2 back, a drift near full excepted), the cap drops at once to 12%, and to 4% below 30% charge; each change is logged with the battery reading. Added after 2026-12-08, when the charger stopped delivering at 16:41 and the Surface ran about 4½ hours on battery at about 6 W before going flat.
 
 ## 6. If the Pi is unusable
 
@@ -194,10 +212,10 @@ Skip a Pi 1 or Zero, or anything without security updates. Then the Surface runs
 ## Build order
 
 1. Tighten the local-request rule. Proposed branch: `fix/auth-local-requests`.
-2. Add the unreachable state. Proposed branch: `feat/inference-unreachable`.
-3. Test Wake-on-LAN on the real desktop.
-4. Add waking and auto-suspend, with status in the iOS app first.
-5. Move Luna to the Surface and split out transcription, still on Tailscale.
+2. Add the unreachable state (`feat/inference-unreachable`, built: see [docs/llm-service.md](../llm-service.md#an-unreachable-server)).
+3. Test Wake-on-LAN on the real desktop. Deferred: the desktop stays on.
+4. Add waking and auto-suspend, with status in the iOS app first. Deferred with 3.
+5. Move Luna to the Surface and split out transcription, still on Tailscale (`feat/surface-server`; steps in [surface-setup.md](surface-setup.md)). Done before Wake-on-LAN: the desktop stays on for now.
 6. Harden login, add the Pi gateway and mTLS, then drop Tailscale.
 7. Add Jellyfin.
 

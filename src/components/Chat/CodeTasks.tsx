@@ -20,6 +20,8 @@ import {
   lineTotals,
   MODES,
   needsYou,
+  DEFAULT_MODE,
+  MODE_ORDER,
   parseDiff,
   pollIntervalMs,
   statusLabel,
@@ -43,7 +45,7 @@ const primary =
 export function CodeTasks() {
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
-  const [mode, setMode] = useState<CodeTaskMode>('plan');
+  const [mode, setMode] = useState<CodeTaskMode>(DEFAULT_MODE);
   const queryClient = useQueryClient();
   const { data } = useQuery({
     queryKey: ['code', 'tasks'],
@@ -72,7 +74,7 @@ export function CodeTasks() {
     <div className="h-full overflow-y-auto p-4 space-y-4">
       <div className="space-y-2">
         <div className="flex gap-1" role="radiogroup" aria-label="Kind of task">
-          {(['ask', 'plan'] as const).map(m => (
+          {MODE_ORDER.map(m => (
             <button
               key={m}
               role="radio"
@@ -84,13 +86,31 @@ export function CodeTasks() {
             </button>
           ))}
         </div>
-        <textarea
-          value={draft}
-          onChange={e => setDraft(e.target.value)}
-          placeholder={MODES[mode].placeholder}
-          rows={3}
-          className="w-full rounded-lg bg-[var(--color-surface)] border border-white/10 p-2 text-sm"
-        />
+        {/* A prompt line, like the one under a task's transcript: Enter runs,
+            Shift+Enter breaks the line. */}
+        <div className="flex items-start gap-2 rounded-lg bg-[#121316] border border-white/10 p-2 font-mono">
+          <span className="text-sky-300 text-sm leading-6 select-none">❯</span>
+          <textarea
+            value={draft}
+            onChange={e => setDraft(e.target.value)}
+            onKeyDown={e => {
+              if (
+                e.key === 'Enter' &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing &&
+                draft.trim() &&
+                !create.isPending
+              ) {
+                e.preventDefault();
+                create.mutate(draft.trim());
+              }
+            }}
+            placeholder={MODES[mode].placeholder}
+            rows={2}
+            aria-label="Prompt"
+            className="flex-1 resize-none bg-transparent text-sm leading-6 outline-none placeholder:text-neutral-600"
+          />
+        </div>
         <div className="flex items-center gap-2">
           <DictateButton onWords={w => setDraft(d => appendDictation(d, w))} />
           <button
@@ -410,6 +430,18 @@ function CodeTaskDetail({ id, onBack }: { id: string; onBack: () => void }) {
               Pull request
             </a>
           )}
+          {(task.issues ?? []).map(issue => (
+            <a
+              key={issue.number}
+              className="text-sm text-[var(--color-primary)] hover:underline"
+              href={issue.url}
+              target="_blank"
+              rel="noreferrer"
+              title={issue.title}
+            >
+              Issue #{issue.number}
+            </a>
+          ))}
         </div>
         {diffOpen && (
           <div className="max-h-80 overflow-y-auto">

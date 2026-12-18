@@ -21,7 +21,13 @@ ACP, with its model calls routed through the app's model service. Design record 
   agent owns `$HOME`, so it can rewrite the pi extension or curl the socket directly. So only offered
   names are served, arguments and results are clipped, and each task has a budget. The web goes
   through the shared `ResearchTools` gate (library first) and through Tavily on the code agent's own
-  key (`web.search_override`), at P2. Nothing in the container gains network.
+  key (`web.search_override`), at P2. Nothing in the container gains network. The one lookup that
+  writes, `github_issue_create`, files as the machine account from the host, capped per task by
+  counting `agent_task_issues` rows (never an in-memory counter a new session would reset), and a
+  title already filed by the task returns that issue rather than a second one. The row goes in
+  **before** the request, and a lost answer leaves it unconfirmed (`number` NULL) until
+  `github.find_issue` settles it: never re-send on a timeout. Text from a `requests` exception never
+  reaches the agent, since it can quote the token.
 - **Agent configs track the server**: pi's and omp's `contextWindow` (and Qwen Code's
   `contextWindowSize`) equal `[qwen36]`'s `ctx-size`, and all three compact at `llm.COMPACT_AT` of it,
   which must leave `proxy.MIN_MAX_TOKENS` free. `test_codeagent_container.py` holds all of it.
@@ -29,6 +35,10 @@ ACP, with its model calls routed through the app's model service. Design record 
   dirty anyway. A task is either a question (`phase='ask'`, ends `answered`) or a change (starts at
   `plan`); `worker.plan_from_answer` turns an answered question into a plan in the same session, and
   `driver._from_answer` (a summary but no plan yet) is how the prompt knows it grew out of one.
+- **A third mode, `build` ("Do"), skips the plan gate**: the task starts in `phase='build'` with no `plan`,
+  and `driver._prompt_for` answers a plan-less build with `DIRECT_PROMPT` (the task is the whole brief).
+  Everything after the turn is the ordinary build path — export, the driver's own test run, `done`,
+  review, push — and follow-ups stay builds. The clients open on it; Ask and Plan first remain.
 - **Tests are run by the driver after the agent finishes**; `test_exit` is ours, not the agent's claim.
   So the agent is told that command up front and gets that run's result (failures first, from
   `testreport.py`, since the kept tail loses them) at the start of its next follow-up, and the

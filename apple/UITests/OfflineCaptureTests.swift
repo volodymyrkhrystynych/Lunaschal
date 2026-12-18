@@ -90,10 +90,9 @@ final class OfflineCaptureTests: XCTestCase {
         app.launchArguments.append("-journalContextFixture")
         app.launch()
         openContextPage(app)
-        let open = app.buttons["journal-context-open-\(entryID)"]
-        XCTAssertTrue(open.waitForExistence(timeout: settle))
-        open.tap()
-        let record = app.buttons["journal-context-record"]
+        // The oldest of three, on the feed's second page.
+        let record = app.buttons["journal-context-record-\(entryID)"]
+        XCTAssertTrue(scrollTo(record, in: app))
         record.tap()
         let stopped = NSPredicate(format: "label == 'Stop'")
         if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: stopped, object: record)], timeout: 3) != .completed {
@@ -105,50 +104,58 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Transcription"].waitForExistence(timeout: settle))
         app.terminate(); app.launch()
         openContextPage(app)
-        XCTAssertTrue(open.waitForExistence(timeout: settle))
-        open.tap()
-        XCTAssertTrue(app.staticTexts["Transcription"].waitForExistence(timeout: settle))
-        app.swipeUp()
-        app.buttons["journal-context-save"].tap()
-        XCTAssertTrue(waitForSheetToClose(app))
-        XCTAssertFalse(open.exists)
+        let save = app.buttons["journal-context-save-\(entryID)"]
+        XCTAssertTrue(scrollTo(save, in: app))
+        XCTAssertTrue(app.staticTexts["Transcription"].exists)
+        save.tap()
+        XCTAssertTrue(waitUntilGone(save))
         app.terminate(); app.launch()
         openContextPage(app)
-        XCTAssertTrue(app.buttons["journal-context-open-01K00000000000000000000001"].waitForExistence(timeout: settle))
-        XCTAssertFalse(open.exists, "the queued audio suppresses this prompt across restart")
+        XCTAssertTrue(app.textViews["journal-context-text-01K00000000000000000000001"].waitForExistence(timeout: settle))
+        XCTAssertFalse(scrollTo(save, in: app, swipes: 4), "the queued audio suppresses this prompt across restart")
     }
 
-    func testJournalContextSuggestionsSaveAndDismissInJournal() {
+    func testJournalContextFeedAnswersCardsInPlaceWithConfirmedTags() {
         let app = XCUIApplication()
         app.launchArguments.append("-journalContextFixture")
         app.launch()
         openContextPage(app)
-        let photoID = "01K00000000000000000000001"
+        let runID = "01K00000000000000000000001"
         let audioID = "01K00000000000000000000002"
-        let openPhoto = app.buttons["journal-context-open-\(photoID)"]
-        XCTAssertTrue(openPhoto.waitForExistence(timeout: settle))
-        attach(app, "journal context page")
-        openPhoto.tap()
-        XCTAssertTrue(app.buttons["journal-photo"].waitForExistence(timeout: settle))
-        XCTAssertTrue(app.buttons["journal-context-record"].exists)
-        let text = app.textViews["journal-context-text"]
+        let text = app.textViews["journal-context-text-\(runID)"]
+        XCTAssertTrue(scrollTo(text, in: app))
+        attach(app, "journal context feed")
         text.tap()
         text.typeText("Won with friends")
-        app.swipeUp()
-        app.buttons["journal-context-save"].tap()
-        XCTAssertTrue(waitForSheetToClose(app))
-        XCTAssertFalse(openPhoto.exists)
-        app.buttons["journal-context-open-\(audioID)"].tap()
-        XCTAssertTrue(app.buttons["journal-audio-play"].waitForExistence(timeout: settle))
-        app.navigationBars["Add journal context"].buttons["Close"].tap()
-        app.buttons["journal-context-dismiss-\(audioID)"].tap()
-        let gone = NSPredicate(format: "exists == false")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone,
-            object: app.buttons["journal-context-open-\(audioID)"])], timeout: settle), .completed)
+        // A screenshot run offers its event's tags; the fixture suggests two.
+        let suggest = app.buttons["journal-context-suggest-\(runID)"]
+        XCTAssertTrue(scrollTo(suggest, in: app))
+        suggest.tap()
+        let leisure = app.buttons["journal-context-category-\(runID)-leisure"]
+        let indoors = app.buttons["journal-context-category-\(runID)-indoors"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "isSelected == true"), object: indoors)], timeout: settle), .completed)
+        XCTAssertTrue(leisure.isSelected)
+        XCTAssertTrue(app.staticTexts["journal-context-suggested-\(runID)"].exists)
+        attach(app, "suggested tags")
+        indoors.tap()
+        XCTAssertFalse(indoors.isSelected)
+        let save = app.buttons["journal-context-save-\(runID)"]
+        XCTAssertTrue(scrollTo(save, in: app))
+        save.tap()
+        XCTAssertTrue(waitUntilGone(save))
+        // The next card is right there, with no sheet to close in between.
+        let dismiss = app.buttons["journal-context-dismiss-\(audioID)"]
+        XCTAssertTrue(scrollTo(dismiss, in: app))
+        XCTAssertFalse(app.buttons["journal-context-suggest-\(audioID)"].exists, "no tags without a screenshot run")
+        dismiss.tap()
+        XCTAssertTrue(waitUntilGone(dismiss))
+        XCTAssertTrue(scrollTo(app.staticTexts["journal-context-end"], in: app))
         app.segmentedControls["journal-page"].buttons["Journal"].tap()
         openContextPage(app)
-        XCTAssertFalse(openPhoto.exists)
-        XCTAssertFalse(app.buttons["journal-context-open-\(audioID)"].exists)
+        XCTAssertTrue(app.staticTexts["journal-context-end"].waitForExistence(timeout: settle))
+        XCTAssertFalse(app.textViews["journal-context-text-\(runID)"].exists)
+        XCTAssertFalse(app.textViews["journal-context-text-\(audioID)"].exists)
     }
 
     func testJournalContextSaveFailureKeepsTypedWords() {
@@ -156,17 +163,18 @@ final class OfflineCaptureTests: XCTestCase {
         app.launchArguments.append("-journalContextFixture")
         app.launch()
         openContextPage(app)
-        let open = app.buttons["journal-context-open-01K00000000000000000000001"]
-        XCTAssertTrue(open.waitForExistence(timeout: settle))
-        open.tap()
-        let text = app.textViews["journal-context-text"]
+        let id = "01K00000000000000000000001"
+        let text = app.textViews["journal-context-text-\(id)"]
+        XCTAssertTrue(scrollTo(text, in: app))
         text.tap(); text.typeText("fail")
-        app.swipeUp()
-        app.buttons["journal-context-save"].tap()
-        XCTAssertTrue(app.staticTexts["journal-context-error"].waitForExistence(timeout: settle))
+        let save = app.buttons["journal-context-save-\(id)"]
+        XCTAssertTrue(scrollTo(save, in: app))
+        save.tap()
+        XCTAssertTrue(app.staticTexts["journal-context-error-\(id)"].waitForExistence(timeout: settle))
+        XCTAssertTrue(save.exists)
+        // Scrolled off while reaching Save; the card kept its words.
+        for _ in 0..<3 where !reachable(text) { app.swipeDown() }
         XCTAssertEqual(text.value as? String, "fail")
-        app.navigationBars["Add journal context"].buttons["Close"].tap()
-        XCTAssertTrue(open.waitForExistence(timeout: settle))
     }
 
     func testTodaysWordlessEntryIsADailyToDo() {
@@ -185,19 +193,17 @@ final class OfflineCaptureTests: XCTestCase {
                        "older entries stay on Journal → Context")
         attach(app, "daily needs context")
         open.tap()
-        let text = app.textViews["journal-context-text"]
+        let text = app.textViews["journal-context-text-\(todayID)"]
         XCTAssertTrue(text.waitForExistence(timeout: settle))
         text.tap(); text.typeText("Lunch with Sam")
         app.swipeUp()
-        app.buttons["journal-context-save"].tap()
+        app.buttons["journal-context-save-\(todayID)"].tap()
         XCTAssertTrue(waitForSheetToClose(app))
-        let gone = NSPredicate(format: "exists == false")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: open)],
-                                      timeout: settle), .completed)
+        XCTAssertTrue(waitUntilGone(open))
         // The Context page lists today's alongside the backlog.
         openContextPage(app)
-        XCTAssertTrue(app.buttons["journal-context-open-01K00000000000000000000001"].waitForExistence(timeout: settle))
-        XCTAssertFalse(app.buttons["journal-context-open-\(todayID)"].exists)
+        XCTAssertTrue(app.textViews["journal-context-text-01K00000000000000000000001"].waitForExistence(timeout: settle))
+        XCTAssertFalse(app.textViews["journal-context-text-\(todayID)"].exists)
     }
 
     /// Journal → Context, the page to the right of Calendar. Its segment
@@ -209,6 +215,23 @@ final class OfflineCaptureTests: XCTestCase {
         let segment = pages.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Context'")).firstMatch
         XCTAssertTrue(segment.waitForExistence(timeout: settle))
         segment.tap()
+    }
+
+    private func waitUntilGone(_ element: XCUIElement) -> Bool {
+        XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                                        object: element)], timeout: settle) == .completed
+    }
+
+    /// Swipes the Context feed up until `element` can be tapped, which also
+    /// scrolls the next page in.
+    private func scrollTo(_ element: XCUIElement, in app: XCUIApplication, swipes: Int = 10) -> Bool {
+        _ = element.waitForExistence(timeout: swipes > 4 ? 5 : 1)
+        for _ in 0..<swipes {
+            if reachable(element) { return true }
+            app.swipeUp()
+            _ = element.waitForExistence(timeout: 1)
+        }
+        return reachable(element)
     }
 
     private func waitForSheetToClose(_ app: XCUIApplication) -> Bool {
@@ -386,6 +409,33 @@ final class OfflineCaptureTests: XCTestCase {
         app.buttons["chat-card-accept"].tap()
         XCTAssertTrue(app.staticTexts["Connect to your server to save this."].waitForExistence(timeout: 5))
         XCTAssertTrue(app.textFields["Name for \(flights)"].exists)
+    }
+
+    // Folding an expanded to-do takes its title field away, so an edit still
+    // in the field has to be saved by the fold. With no server, the attempt
+    // shows as the notice a rename gives offline.
+    func testFoldingAChatTodoSavesItsEditedTitle() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-chatFixture")
+        app.launch()
+        selectTab(app, "Chat")
+        let bar = app.buttons["chat-todos"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        bar.tap()
+        // The row is a button while there is more to show, so its text is too.
+        let notes = app.descendants(matching: .any)["Ask about the wire fee"].firstMatch
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        let title = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "value BEGINSWITH %@", "Call the bank")).firstMatch
+        XCTAssertFalse(title.exists, "folded, the title is text")
+        notes.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        app.typeText(" today")
+        XCTAssertFalse(app.staticTexts["Connect to your server to change to-dos."].exists)
+        notes.tap()
+        XCTAssertTrue(app.staticTexts["Connect to your server to change to-dos."].waitForExistence(timeout: 5))
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5), "the row folded")
     }
 
     func testThePhoneStaysPortraitWhenTurned() throws {
@@ -1772,7 +1822,7 @@ final class OfflineCaptureTests: XCTestCase {
     }
 
     // A book with the systems off shows no roll sections until they are
-    // switched on in its details.
+    // switched on in its settings.
     func testWritingRollSectionsFollowTheBooksSettings() {
         let app = XCUIApplication()
         app.launchArguments.append("-writingFixture")
@@ -1787,7 +1837,7 @@ final class OfflineCaptureTests: XCTestCase {
 
         XCTAssertTrue(keeper.waitForExistence(timeout: 5))
         keeper.swipeLeft()
-        app.buttons["Rename"].firstMatch.tap()
+        app.buttons["writing-book-settings"].firstMatch.tap()
         let toggle = app.switches["writing-gacha-toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
@@ -1799,6 +1849,23 @@ final class OfflineCaptureTests: XCTestCase {
 
     // A question rather than a change: asked from the composer, and an
     // answered one turned into a plan without starting over.
+    func testCodeAnswerLinksTheIssueTheAgentFiled() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-codeFixture")
+        app.launch()
+        selectTab(app, "Chat")
+        let code = app.segmentedControls.buttons.element(boundBy: 1)
+        XCTAssertTrue(code.waitForExistence(timeout: 5))
+        code.tap()
+
+        let answered = app.staticTexts["Where do Code-tab notifications come from?"]
+        for _ in 0..<4 where !answered.waitForExistence(timeout: 2) { app.swipeDown() }
+        answered.tap()
+        let issue = app.descendants(matching: .any)["code-issue-31"]
+        XCTAssertTrue(issue.waitForExistence(timeout: 5))
+        XCTAssertEqual(issue.label, "Issue #31")
+    }
+
     func testCodeQuestionIsAskedAndBecomesAPlan() {
         let app = XCUIApplication()
         app.launchArguments.append("-codeFixture")
@@ -1810,7 +1877,7 @@ final class OfflineCaptureTests: XCTestCase {
 
         let ask = app.segmentedControls["code-new-mode"].buttons["Ask"]
         XCTAssertTrue(ask.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Start planning"].exists, "a change is still the default")
+        XCTAssertTrue(app.buttons["Run"].exists, "Do is the default")
         ask.tap()
         let prompt = app.textFields["code-new-prompt"]
         prompt.tap()

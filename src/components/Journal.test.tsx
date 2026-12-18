@@ -71,7 +71,10 @@ vi.mock('../hooks/api', () => ({
     },
     curatedTags: { list: vi.fn().mockResolvedValue([]) },
     newspapers: { journalIssues: vi.fn().mockResolvedValue([]) },
-    location: { journal: vi.fn().mockResolvedValue([]) },
+    location: {
+      journal: vi.fn().mockResolvedValue([]),
+      timelapses: vi.fn().mockResolvedValue([]),
+    },
     study: { journal: vi.fn().mockResolvedValue([]) },
     transcriptions: { list: vi.fn().mockResolvedValue([]), delete: vi.fn() },
     shortcuts: { get: vi.fn().mockResolvedValue({ bindings: {} }) },
@@ -1354,6 +1357,28 @@ describe('archived newspapers in the feed', () => {
   });
 });
 
+describe("a month's timelapse in the feed", () => {
+  it('plays the month in place, with its poster', async () => {
+    vi.mocked(api.location.timelapses).mockResolvedValue([
+      {
+        month: '2026-06',
+        archivedAt: '2026-07-01T07:59:59Z',
+        videoUrl: '/api/location/timelapses/2026-06.mp4?v=abc',
+        posterUrl: '/api/location/timelapses/2026-06.jpg?v=abc',
+      },
+    ]);
+    renderJournal();
+    const video = await screen.findByLabelText(/Timelapse of June 2026/);
+    expect(video.getAttribute('src')).toBe(
+      '/api/location/timelapses/2026-06.mp4?v=abc'
+    );
+    expect(video.getAttribute('poster')).toBe(
+      '/api/location/timelapses/2026-06.jpg?v=abc'
+    );
+    expect(video.getAttribute('preload')).toBe('none');
+  });
+});
+
 describe("a day's location map in the feed", () => {
   const day = {
     date: '2026-07-02',
@@ -1367,7 +1392,7 @@ describe("a day's location map in the feed", () => {
   it('shows the map with what is on it, and blows it up on click', async () => {
     vi.mocked(api.location.journal).mockResolvedValue([day]);
     renderJournal();
-    expect(await screen.findByText('2 places · 1 entry pinned')).toBeTruthy();
+    expect(await screen.findByText('2 places · 1 entry')).toBeTruthy();
     const map = screen.getByAltText(/Map of where you went/);
     expect(map.getAttribute('src')).toBe(day.imageUrl);
     fireEvent.click(map);
@@ -1381,12 +1406,12 @@ describe("a day's location map in the feed", () => {
   it('keeps the card out of a search', async () => {
     vi.mocked(api.location.journal).mockResolvedValue([day]);
     renderJournal();
-    await screen.findByText('2 places · 1 entry pinned');
+    await screen.findByText('2 places · 1 entry');
     fireEvent.change(screen.getByPlaceholderText(/Search/i), {
       target: { value: 'first' },
     });
     await waitFor(() =>
-      expect(screen.queryByText('2 places · 1 entry pinned')).toBeNull()
+      expect(screen.queryByText('2 places · 1 entry')).toBeNull()
     );
   });
 });

@@ -9,6 +9,7 @@ from flask import Blueprint, jsonify, request
 
 from backend.codeagent import mirror, tasks, worker
 from backend.codeagent.github import GitHubError
+from backend.host import desktop_only
 from backend.repos.git import GitError
 
 bp = Blueprint('code_agent', __name__, url_prefix='/api/code')
@@ -17,6 +18,7 @@ bp = Blueprint('code_agent', __name__, url_prefix='/api/code')
 def _task_payload(task: dict) -> dict:
     task['pending'] = tasks.pending_approval(task['id'])
     task['running'] = worker.current_task() == task['id']
+    task['issues'] = tasks.issues_for(task['id'])
     return task
 
 
@@ -34,6 +36,7 @@ def list_tasks():
 
 
 @bp.post('/tasks')
+@desktop_only
 def create_task():
     data = request.get_json(silent=True) or {}
     try:
@@ -83,6 +86,7 @@ def _action(fn, *args):
 
 
 @bp.post('/tasks/<task_id>/plan')
+@desktop_only
 def answer_plan(task_id):
     data = request.get_json(silent=True) or {}
     if data.get('approve'):
@@ -91,6 +95,7 @@ def answer_plan(task_id):
 
 
 @bp.post('/tasks/<task_id>/make-plan')
+@desktop_only
 def make_plan(task_id):
     """An answered question becomes a change, starting with its plan."""
     data = request.get_json(silent=True) or {}
@@ -98,17 +103,20 @@ def make_plan(task_id):
 
 
 @bp.post('/tasks/<task_id>/messages')
+@desktop_only
 def send_message(task_id):
     data = request.get_json(silent=True) or {}
     return _action(worker.send_message, task_id, data.get('text') or '')
 
 
 @bp.post('/tasks/<task_id>/continue')
+@desktop_only
 def continue_task(task_id):
     return _action(worker.continue_task, task_id)
 
 
 @bp.post('/tasks/<task_id>/finish')
+@desktop_only
 def finish_task(task_id):
     """Wrap up an interrupted or failed task without another agent turn."""
     return _action(worker.finish_task, task_id)
@@ -125,5 +133,6 @@ def discard_task(task_id):
 
 
 @bp.post('/tasks/<task_id>/push')
+@desktop_only
 def push_task(task_id):
     return _action(worker.push_task, task_id)

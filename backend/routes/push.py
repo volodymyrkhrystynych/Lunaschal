@@ -8,7 +8,7 @@ from flask import Blueprint, jsonify, request
 
 from backend.coach.deliver import push
 from backend.db.connection import get_db, row_to_dict
-from backend.push import apns, notify
+from backend.push import apns, host_alerts, notify
 
 bp = Blueprint('push', __name__, url_prefix='/api/push')
 
@@ -61,3 +61,17 @@ def test():
     result = push('Lunaschal', 'Test notification — reminders will arrive like this.',
                   category='COACH_TEST', data={'kind': 'test'})
     return jsonify(result)
+
+
+@bp.post('/host-alert')
+def host_alert():
+    """A machine reporting trouble with its power (backend/push/host_alerts.py).
+    Exempt from the session check in app.py and guarded by its own token
+    instead, so the reporter holds nothing that opens the rest of the app."""
+    if not host_alerts.authorized(request.headers.get('Authorization')):
+        return jsonify({'error': 'Unauthorized'}), 401
+    try:
+        host, event, percent = host_alerts.validate(request.get_json(silent=True))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    return jsonify(host_alerts.report(host, event, percent))

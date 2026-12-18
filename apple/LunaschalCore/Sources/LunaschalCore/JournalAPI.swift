@@ -5,6 +5,7 @@ import FoundationNetworking
 
 public struct HTTPFailure: LocalizedError {
     public let status: Int
+    public init(status: Int) { self.status = status }
     public var errorDescription: String? {
         switch status {
         case 401, 403: return "Sign in again to sync. Your captures remain on this device."

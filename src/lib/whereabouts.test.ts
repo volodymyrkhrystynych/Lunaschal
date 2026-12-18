@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { commuteLine, formatStay, whereaboutsLine } from './whereabouts';
+import {
+  commuteLine,
+  daySummary,
+  formatStay,
+  whereaboutsLine,
+} from './whereabouts';
 
 const local = (h: number, m: number) =>
   new Date(2026, 6, 8, h, m).toISOString();
@@ -77,5 +82,21 @@ describe('commuteLine', () => {
         modeSource: 'speed',
       })
     ).toBe('45m home by car or transit (15 km)');
+  });
+});
+
+describe('daySummary', () => {
+  it('counts every kind of pin', () => {
+    expect(
+      daySummary({
+        placeCount: 2,
+        entryCount: 3,
+        pinCounts: { journal: 3, food: 1, spending: 2, calendar: 1 },
+      })
+    ).toBe('2 places · 3 entries · 1 meal · 2 purchases · 1 event');
+  });
+
+  it('falls back to entryCount from an older server', () => {
+    expect(daySummary({ placeCount: 0, entryCount: 1 })).toBe('1 entry');
   });
 });

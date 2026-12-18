@@ -13,10 +13,13 @@ extension CaptureModel {
     private var locationDaysURL: URL { store.root.appendingPathComponent("location-days.cache") }
     private var patternsURL: URL { store.root.appendingPathComponent("location-patterns.cache") }
     private var dayMapsRoot: URL { store.root.appendingPathComponent("day-maps", isDirectory: true) }
+    private var timelapsesURL: URL { store.root.appendingPathComponent("timelapses.cache") }
+    private var postersRoot: URL { store.root.appendingPathComponent("timelapse-posters", isDirectory: true) }
 
     func loadPlaceCaches() {
         places = placesCache.load()
         locationDays = (try? JSONDecoder().decode([LocationDay].self, from: Data(contentsOf: locationDaysURL))) ?? []
+        timelapses = (try? JSONDecoder().decode([MonthTimelapse].self, from: Data(contentsOf: timelapsesURL))) ?? []
         locationPatterns = try? JSONDecoder().decode(LocationPatterns.self, from: Data(contentsOf: patternsURL))
         // The geofences follow what was last known, so a launch with no
         // server still watches the right places.
@@ -40,9 +43,34 @@ extension CaptureModel {
     }
 
     func refreshLocationDays(using api: JournalAPI) async {
-        guard let days = try? await api.locationDays() else { return }
-        locationDays = days
-        try? JSONEncoder().encode(days).write(to: locationDaysURL, options: .atomic)
+        if let days = try? await api.locationDays() {
+            locationDays = days
+            try? JSONEncoder().encode(days).write(to: locationDaysURL, options: .atomic)
+        }
+        if let months = try? await api.timelapses() {
+            timelapses = months
+            try? JSONEncoder().encode(months).write(to: timelapsesURL, options: .atomic)
+        }
+    }
+
+    /// A timelapse's poster, from disk when this version was fetched before.
+    func timelapsePoster(_ timelapse: MonthTimelapse) async -> Data? {
+        let file = postersRoot.appendingPathComponent(timelapse.posterCacheName)
+        if let data = try? Data(contentsOf: file) { return data }
+        guard let api = chatAPI(), let data = try? await api.timelapsePoster(timelapse) else { return nil }
+        let manager = FileManager.default
+        try? manager.createDirectory(at: postersRoot, withIntermediateDirectories: true)
+        for old in (try? manager.contentsOfDirectory(atPath: postersRoot.path)) ?? []
+        where old.hasPrefix(timelapse.month + "-") {
+            try? manager.removeItem(at: postersRoot.appendingPathComponent(old))
+        }
+        try? data.write(to: file, options: .atomic)
+        return data
+    }
+
+    func refreshLocationDays() async {
+        guard let api = chatAPI() else { return }
+        await refreshLocationDays(using: api)
     }
 
     func refreshPatterns() async {
@@ -67,6 +95,46 @@ extension CaptureModel {
         }
         try? data.write(to: file, options: .atomic)
         return data
+    }
+
+    // MARK: The native day map and its drawing
+
+    private var dayGeoRoot: URL { store.root.appendingPathComponent("day-geo", isDirectory: true) }
+    var mapDrawingDrafts: MapDrawingDrafts {
+        MapDrawingDrafts(root: store.root.appendingPathComponent("day-drawings", isDirectory: true))
+    }
+
+    /// The day as data for DayMapView, fetched fresh when the server can be
+    /// reached and otherwise the copy from the last time it was opened.
+    func dayGeo(_ date: String) async -> DayGeo? {
+        let file = dayGeoRoot.appendingPathComponent("\(date).json")
+        if let api = chatAPI(), let fresh = try? await api.dayGeo(date) {
+            try? FileManager.default.createDirectory(at: dayGeoRoot, withIntermediateDirectories: true)
+            try? JSONEncoder().encode(fresh).write(to: file, options: .atomic)
+            return fresh
+        }
+        return try? JSONDecoder().decode(DayGeo.self, from: Data(contentsOf: file))
+    }
+
+    /// The editor for a day's drawing: the one still saving, if the map was
+    /// closed and reopened before its save came back, so the two can't
+    /// overwrite each other's draft.
+    func mapEditor(_ date: String) -> DayMapEditor {
+        savingMapEditors[date] ?? DayMapEditor(day: date, drafts: mapDrawingDrafts)
+    }
+
+    func saveDrawing(_ editor: DayMapEditor) async {
+        guard !editor.saving else { return }  // its loop picks up the newer edits
+        savingMapEditors[editor.day] = editor
+        let confirmed = await editor.save(api: chatAPI())
+        savingMapEditors[editor.day] = nil
+        guard let confirmed else { return }
+        let file = dayGeoRoot.appendingPathComponent("\(editor.day).json")
+        if let kept = try? JSONDecoder().decode(DayGeo.self, from: Data(contentsOf: file)) {
+            try? JSONEncoder().encode(kept.confirming(confirmed)).write(to: file, options: .atomic)
+        }
+        // The feed card's picture now has the drawing in it, under a new URL.
+        await refreshLocationDays()
     }
 
     // MARK: Edits

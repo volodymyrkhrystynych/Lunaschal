@@ -39,6 +39,7 @@ import scipy.io.wavfile as wavfile
 import sounddevice as sd
 from ulid import ULID
 import soundfile as sf
+from device_watch import DeviceWatcher
 from screenshots import ScreenshotJournal
 from shortcut_settings import resolve_keys, wait_for_settings
 
@@ -757,7 +758,9 @@ def _monitor_device(device: InputDevice) -> None:
         logger.warning("Device disconnected: %s", device.path)
 
 
-def _find_keyboards() -> list[InputDevice]:
+def _find_keyboards(fatal: bool = True) -> list[InputDevice]:
+    # fatal=False is for rescans while running: a missing keyboard is expected
+    # then, and must never take the process down.
     # Collect all ecodes from all combo keys across both shortcuts
     needed: set[int] = set()
     for combo in (PASTE_KEY, VOICE_KEY, JOURNAL_KEY, SCREENSHOT_KEY):
@@ -781,7 +784,7 @@ def _find_keyboards() -> list[InputDevice]:
         except Exception:
             pass
 
-    if permission_errors and not found:
+    if fatal and permission_errors and not found:
         print("✗ Permission denied reading input devices.")
         print("  Run: sudo usermod -a -G input $USER  then log out/in (or: newgrp input)")
         sys.exit(1)
@@ -846,12 +849,16 @@ def main() -> None:
     threading.Thread(target=_wake_word_loop, daemon=True).start()
     threading.Thread(target=_screenshots.retry_loop, daemon=True).start()
 
-    for kb in keyboards:
-        threading.Thread(target=_monitor_device, args=(kb,), daemon=True).start()
-
+    # Keyboards come and go (USB glitch, KVM, a cable pulled): keep rescanning
+    # so one that returns is read again instead of leaving every shortcut dead.
+    watcher = DeviceWatcher(lambda: _find_keyboards(fatal=False), _monitor_device)
+    watcher.rescan(keyboards)
 
     try:
-        threading.Event().wait()
+        if PASTE_KEY or VOICE_KEY or JOURNAL_KEY or SCREENSHOT_KEY:
+            watcher.run_forever()
+        else:
+            threading.Event().wait()
     except KeyboardInterrupt:
         print("\nExiting.")
         sys.exit(0)

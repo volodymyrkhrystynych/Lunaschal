@@ -9,7 +9,14 @@
  */
 
 export type InferenceEventKind =
-  'call' | 'preempt' | 'refused' | 'leak' | 'pause' | 'resume';
+  | 'call'
+  | 'preempt'
+  | 'refused'
+  | 'leak'
+  | 'pause'
+  | 'resume'
+  | 'unreachable'
+  | 'reachable';
 
 export interface InferenceEvent {
   /** Unix seconds, float. Wall clock — durations come as their own fields. */
@@ -22,7 +29,12 @@ export interface InferenceEvent {
   waited?: number;
   /** Seconds the call ran for. */
   ran?: number;
-  outcome?: 'ok' | 'preempted' | 'paused' | 'abandoned' | 'error';
+  outcome?:
+    'ok' | 'preempted' | 'paused' | 'unreachable' | 'abandoned' | 'error';
+  /** Why a `refused` call was turned away; absent means the GPU pause. */
+  reason?: 'unreachable';
+  /** Seconds until the next background attempt, on an `unreachable`. */
+  backoff?: number;
   /** The interactive call that took the lane, on a `preempt`. */
   by?: string;
   /** Seconds a leaked slot had been held. */
@@ -48,6 +60,8 @@ export interface InferenceCounters {
   calls: number;
   preempted: number;
   refused: number;
+  /** Calls that could not reach llama-server. Absent from older servers. */
+  unreachable?: number;
   errors: number;
   leaked: number;
 }
@@ -148,6 +162,14 @@ export function eventLine(e: InferenceEvent): EventLine {
           text: `${label} abandoned by its caller after ${formatSeconds(e.ran)}`,
         };
       }
+      if (e.outcome === 'unreachable') {
+        return {
+          time,
+          badge,
+          tone: 'warn',
+          text: `${label} could not reach the model server — ${e.detail ?? 'no detail'}`,
+        };
+      }
       if (e.outcome === 'paused') {
         return {
           time,
@@ -175,7 +197,10 @@ export function eventLine(e: InferenceEvent): EventLine {
         time,
         badge,
         tone: 'warn',
-        text: `${label} refused — GPU inference is paused`,
+        text:
+          e.reason === 'unreachable'
+            ? `${label} held back — the model server is unreachable`
+            : `${label} refused — GPU inference is paused`,
       };
     case 'leak':
       return {
@@ -197,6 +222,20 @@ export function eventLine(e: InferenceEvent): EventLine {
         badge,
         tone: 'ok',
         text: `Resumed${e.detail ? ` — ${e.detail}` : ''}`,
+      };
+    case 'unreachable':
+      return {
+        time,
+        badge,
+        tone: 'warn',
+        text: `Model server unreachable${e.detail ? ` — ${e.detail}` : ''}; background work waits${e.backoff ? ` ${formatSeconds(e.backoff)} before trying again` : ''}`,
+      };
+    case 'reachable':
+      return {
+        time,
+        badge,
+        tone: 'ok',
+        text: `Model server reachable again${e.detail ? ` — ${e.detail}` : ''}`,
       };
     default:
       return { time, badge, tone: 'muted', text: `${e.kind} ${label}` };
@@ -233,7 +272,8 @@ export function countersSentence(c: InferenceCounters | undefined): string {
   if (!c || !c.calls) return 'No model calls yet this run.';
   const parts = [`${c.calls} call${c.calls === 1 ? '' : 's'}`];
   if (c.preempted) parts.push(`${c.preempted} preempted`);
-  if (c.refused) parts.push(`${c.refused} refused while paused`);
+  if (c.refused) parts.push(`${c.refused} held back (paused or unreachable)`);
+  if (c.unreachable) parts.push(`${c.unreachable} could not reach the server`);
   if (c.errors) parts.push(`${c.errors} failed`);
   if (c.leaked) parts.push(`${c.leaked} leaked`);
   return `Since this server started: ${parts.join(', ')}.`;

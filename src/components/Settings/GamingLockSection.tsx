@@ -91,9 +91,16 @@ export function GamingLockSection() {
         done with work and finishing a to-do; on other days by asking to play. A
         session is two hours of play, then an hour per finished to-do — up to
         five hours on a workday, ten on a day off — and ends at the stop time
-        you pick.
+        you pick. Habits marked “Before gaming” in the habit list have to be
+        ticked first, every day.
       </p>
       <p data-testid="gaming-status">{gamingSummary(status)}</p>
+      {!!status.requiredHabits?.length && (
+        <p className="text-xs" data-testid="gaming-required">
+          Habits to tick first:{' '}
+          {status.requiredHabits.map(h => h.title).join(', ')}
+        </p>
+      )}
       {status.session?.canExtend && !!status.choices?.length && (
         <div className="space-y-1">
           <p className="text-xs text-[var(--color-text-muted)]">

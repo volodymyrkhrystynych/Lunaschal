@@ -18,6 +18,8 @@ from backend.ai.transcribe_polish import polish_transcript
 import soundfile as sf
 from flask import Blueprint, Response, jsonify, request
 from backend.db.connection import get_db
+from backend import stt_remote
+from backend.ai.service import InferencePaused, InferenceUnreachable, refusal
 
 logger = logging.getLogger(__name__)
 
@@ -201,6 +203,15 @@ def _build_stt_backend(backend: str, model_name: str | None = None, device: str 
     model_name = model_name or _get_active_whisper_model()
     device = device or _get_active_stt_device()
 
+    if stt_remote.handles(backend):
+        # The model lives on the desktop (backend/stt_remote.py); nothing is
+        # loaded here. The handle still names what to ask for.
+        if backend == 'parakeet':
+            return {'backend': backend, 'model': None, 'vad': None,
+                    'model_name': PARAKEET_MODEL, 'device': 'cpu', 'remote': True}
+        return {'backend': 'local', 'model': None, 'vad': None,
+                'model_name': model_name, 'device': device, 'remote': True}
+
     if backend == 'openai':
         _ensure_openai()
         return {'backend': 'openai', 'model': None, 'vad': None, 'model_name': None, 'device': None}
@@ -234,7 +245,7 @@ def _load_stt(model_name: str | None = None, backend: str | None = None):
     config_free = backend in ('openai', 'parakeet')
 
     # Parakeet also needs its VAD loaded (silero) — if it's missing, fall through.
-    vad_needed = backend == 'parakeet' and _stt_vad is None
+    vad_needed = backend == 'parakeet' and _stt_vad is None and not stt_remote.handles(backend)
 
     # Fast path — already loaded with the right config.
     # For config-free backends (openai, parakeet) we check backend match + VAD readiness.
@@ -347,12 +358,18 @@ def stt_health():
             and _loaded_model_name == active_model
         )
         stt_model_label = active_model
+    remote = stt_remote.handles(active_stt)
+    if remote:
+        # Nothing loads here: "ready" is whether the desktop answered last time.
+        stt_is_ready = not stt_remote.is_unreachable()
     return jsonify({
         'status': 'ok',
         'stt_backend': active_stt,
         'stt_model': stt_model_label,
         'stt_device': _loaded_device or DEVICE,
         'stt_ready': stt_is_ready,
+        'stt_remote': remote,
+        'stt_remote_down': stt_remote.state() if remote else None,
         'tts_backend': active_tts,
         'tts_ready': _tts_ready and _loaded_tts_backend == active_tts,
     })
@@ -397,6 +414,12 @@ def _transcribe_with_handle(handle: dict, content: bytes, filename: str, languag
     """
     if len(content) < 1000:
         raise ValueError('Audio too short or empty')
+
+    if stt_remote.handles(handle['backend']):
+        return stt_remote.transcribe(
+            backend=handle['backend'], model_name=handle.get('model_name'),
+            device=handle.get('device'), content=content, filename=filename,
+            language=language)
 
     suffix = os.path.splitext(filename or '.wav')[1] or '.wav'
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
@@ -465,7 +488,9 @@ def _do_transcribe(content: bytes, filename: str, language: str | None) -> dict:
     with _transcribe_lock:
         try:
             return _transcribe_with_handle(handle, content, filename, language)
-        except ValueError:
+        except (ValueError, InferencePaused):
+            # Neither is the model's fault: bad audio, or a remote host that
+            # is not there. Keep what is loaded.
             raise
         except Exception:
             _reset_stt_model()
@@ -530,6 +555,12 @@ def run_multi_backend_transcribe(
             handle = _draft_handle(backend)
             result = _transcribe_with_handle(handle, content, filename, language)
             results.append({'backend': backend, 'text': result['text']})
+        except InferencePaused:
+            # The remote transcription host is unreachable. Every remote
+            # backend lives on the same machine, so trying the next is only
+            # another timeout, and a partial result would be merged and kept
+            # as if it were the whole clip. The caller tries again later.
+            raise
         except Exception as e:
             logger.warning('Draft transcription failed for backend %s: %s', backend, e)
             # A ValueError is about the audio (too short/empty), not the model —
@@ -678,6 +709,20 @@ def transcribe_file(path, *, language: str | None = None) -> str:
     return text
 
 
+def _refused(e: InferencePaused):
+    """503 for a transcription that has to wait rather than one that failed.
+
+    In these routes the only thing that raises it is the remote transcription
+    host (backend/stt_remote.py) — the transcript merge swallows a model
+    refusal and falls back to the primary transcript.
+    """
+    message, flags = refusal(e)
+    if isinstance(e, InferenceUnreachable):
+        message = ("Can't reach the transcription service on the desktop — it may be"
+                   ' asleep or restarting. Try again shortly.')
+    return jsonify({'error': message, **flags}), 503
+
+
 @bp.post('/api/transcribe')
 def transcribe():
     if 'audio' not in request.files:
@@ -698,6 +743,8 @@ def transcribe():
     if _get_transcribe_polish_enabled():
         try:
             result = transcribe_multi(content, audio_file.filename or '', language)
+        except InferencePaused as e:
+            return _refused(e)
         except ValueError as e:
             logger.warning('Transcription skipped: %s', e)
             return jsonify({'error': str(e)}), 400
@@ -722,6 +769,8 @@ def transcribe():
         result = _do_transcribe(content, audio_file.filename or '', language)
         _log_transcription(result, request.form)
         return jsonify({**result, 'language_probability': 1.0})
+    except InferencePaused as e:
+        return _refused(e)
     except ValueError as e:
         # Short/empty audio — not a model error, don't reset
         logger.warning('Transcription skipped: %s', e)
@@ -755,6 +804,8 @@ def transcribe_correct():
     if _get_transcribe_polish_enabled():
         try:
             multi = transcribe_multi(content, audio_file.filename or '', language)
+        except InferencePaused as e:
+            return _refused(e)
         except Exception as e:
             logger.error('Transcription error: %s', e)
             return jsonify({'error': str(e)}), 500
@@ -774,6 +825,8 @@ def transcribe_correct():
 
         try:
             stt_result = _do_transcribe(content, audio_file.filename or '', language)
+        except InferencePaused as e:
+            return _refused(e)
         except Exception as e:
             logger.error('Transcription error: %s', e)
             return jsonify({'error': str(e)}), 500

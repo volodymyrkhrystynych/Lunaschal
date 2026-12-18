@@ -70,8 +70,12 @@ export const canPlanFromAnswer = (t: CodeTask) =>
   !!t.summary &&
   ['answered', 'error', 'interrupted'].includes(t.status);
 
-/** What a new task is: a question to answer, or a change to plan and build. */
-export type CodeTaskMode = 'ask' | 'plan';
+/** What a new task is: a question to answer, a change to plan first, or a
+ * change made at once (no plan to approve). */
+export type CodeTaskMode = 'ask' | 'plan' | 'build';
+/** The order they are offered in; Do is what the page opens on. */
+export const MODE_ORDER: CodeTaskMode[] = ['build', 'plan', 'ask'];
+export const DEFAULT_MODE: CodeTaskMode = 'build';
 export const MODES: Record<
   CodeTaskMode,
   { title: string; placeholder: string; start: string; explanation: string }
@@ -84,11 +88,18 @@ export const MODES: Record<
       'The agent reads the code and answers. It changes nothing, and you can turn the answer into a plan.',
   },
   plan: {
-    title: 'Change',
-    placeholder: 'Describe a change for the agent…',
+    title: 'Plan first',
+    placeholder: 'Describe a change for the agent to plan…',
     start: 'Start planning',
     explanation:
       'The agent explores the code and writes a plan first. Nothing changes until you approve it.',
+  },
+  build: {
+    title: 'Do',
+    placeholder: 'Tell the agent what to do…',
+    start: 'Run',
+    explanation:
+      'The agent starts work at once, with no plan to approve. You review the diff and tests before anything is pushed.',
   },
 };
 export const canPush = (t: CodeTask) =>
@@ -247,6 +258,13 @@ function lookupLabel(p: Record<string, unknown>): string {
       return ok ? `Read wiki note ${rawArg ?? ''}` : 'No such wiki note';
     case 'code_map':
       return `Code map: ${arg}`;
+    case 'github_issue_create': {
+      const issue = p.issue as Record<string, unknown> | undefined;
+      const number = num(issue?.number);
+      return ok && number !== undefined
+        ? `Filed issue #${Math.trunc(number)}: ${arg}`
+        : `Couldn't file the issue ${arg}`.trimEnd();
+    }
     default:
       return 'Looked something up';
   }

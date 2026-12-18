@@ -2097,6 +2097,18 @@ def seed_location(db):
         ' speed_mps, kind, departed_ts, received_at, activity) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
         rows,
     )
+    # Yesterday's map has something drawn on it: a ring around downtown and a
+    # highlighted stretch of the walk (backend/location/drawing.py).
+    import json
+    ring = [[round(43.6532 + 0.0018 * math.sin(a / 12 * 2 * math.pi), 6),
+             round(-79.3832 + 0.0025 * math.cos(a / 12 * 2 * math.pi), 6), 0.6] for a in range(13)]
+    strokes = [
+        {'id': 'seed-stroke-ring', 'tool': 'pen', 'color': '#dc2626', 'width': 4, 'points': ring},
+        {'id': 'seed-stroke-walk', 'tool': 'highlight', 'color': '#facc15', 'width': 18,
+         'points': [[43.6640, -79.3925], [43.6600, -79.3880]]},
+    ]
+    db.execute('INSERT INTO location_drawings (day_key, strokes, revision, updated_at) VALUES (?,?,?,?)',
+               (today_key(1), json.dumps(strokes), 1, received))
 
 
 def seed_work_attendance(db):
@@ -2862,7 +2874,19 @@ def seed_code_agent(db):
            ('tool_call', {'id': 't1', 'title': 'rg "def task_changed" backend', 'kind': 'search',
                           'status': 'completed'}),
            ('message', {'text': answer}),
+           ('user', {'text': 'File an issue to add a push when the agent files one.',
+                     'action': 'message'}),
+           ('proxy', {'action': 'lookup', 'tool': 'github_issue_create',
+                      'arg': 'Push a notification when the code agent files an issue',
+                      'ok': True, 'seconds': 1.2,
+                      'issue': {'number': 31, 'title': 'Push a notification when the code '
+                                'agent files an issue',
+                                'url': 'https://github.com/example/demo-app/issues/31'}}),
            ('status', {'status': 'answered'}))
+    db.execute('INSERT INTO agent_task_issues (id, task_id, number, url, title, created_at) '
+               'VALUES (?,?,?,?,?,?)',
+               (new_id(), answered, 31, 'https://github.com/example/demo-app/issues/31',
+                'Push a notification when the code agent files an issue', ts(0, 1)))
 
     task('pushed', 'Add a docstring to the backup status classifier',
          'Document the four backup states.', days=5, phase='build', base_sha='6' * 40,
@@ -3145,6 +3169,8 @@ def seed_coach(db):
 
     stretch = db.execute("SELECT id FROM daily_tasks WHERE title='Stretch'").fetchone()['id']
     db.execute("UPDATE daily_tasks SET cue='after brushing my teeth' WHERE id=?", (stretch,))
+    # Stretch has to be ticked before games unlock (backend/gaming/lock.py).
+    db.execute('UPDATE daily_tasks SET gaming_required=1 WHERE id=?', (stretch,))
     for days_ago, reason in ((5, 'Late meeting ran over'), (4, 'Ran late, skipped it'),
                              (0, 'Late meetings again')):
         db.execute('INSERT INTO day_excuses (id,day,target_kind,target_id,target_title,reason,kind,obstacle,'

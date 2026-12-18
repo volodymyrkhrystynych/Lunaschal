@@ -71,6 +71,7 @@ vi.mock('../../hooks/api', () => ({
       remove: vi.fn().mockResolvedValue({ success: true }),
       complete: vi.fn().mockResolvedValue({ success: true }),
       uncomplete: vi.fn().mockResolvedValue({ success: true }),
+      setGamingRequired: vi.fn().mockResolvedValue({ success: true }),
     },
     todos: {
       list: vi.fn().mockResolvedValue([]),
@@ -243,6 +244,28 @@ describe('habit streaks', () => {
     // Seven days per habit, none of them ticked this week.
     expect(screen.getAllByTestId('habit-day')).toHaveLength(14);
     expect(screen.queryAllByTestId('habit-day-done')).toHaveLength(0);
+  });
+});
+
+describe('required before gaming', () => {
+  it('shows the flag on each habit and saves a change', async () => {
+    vi.mocked(api.tasks.list).mockResolvedValue([
+      { ...dailyTask('d1', 'Morning pages', 1), gamingRequired: true },
+      dailyTask('d2', 'Stretch', 2),
+    ]);
+    renderTasks();
+    const pages = (await screen.findByLabelText(
+      'Required before gaming: Morning pages'
+    )) as HTMLInputElement;
+    const stretch = screen.getByLabelText(
+      'Required before gaming: Stretch'
+    ) as HTMLInputElement;
+    expect(pages.checked).toBe(true);
+    expect(stretch.checked).toBe(false);
+    fireEvent.click(stretch);
+    await waitFor(() =>
+      expect(api.tasks.setGamingRequired).toHaveBeenCalledWith('d2', true)
+    );
   });
 });
 

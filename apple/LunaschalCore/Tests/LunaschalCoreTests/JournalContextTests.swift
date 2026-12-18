@@ -28,6 +28,87 @@ final class JournalContextTests: XCTestCase {
         XCTAssertEqual(dismissed, ["action": "dismiss"])
     }
 
+    func testAScreenshotRunCarriesItsEventAndConfirmedCategoriesAreSent() throws {
+        let prompt = try JSONDecoder().decode(JournalContextPrompt.self, from: Data("""
+        {"id":"01K00000000000000000000001","createdAt":"2026-10-13T20:00:00Z","attachments":[],
+         "calendarEvent":{"id":"01K00000000000000000000009","categoryTags":["work"]}}
+        """.utf8))
+        XCTAssertEqual(prompt.calendarEvent, .init(id: "01K00000000000000000000009", categoryTags: ["work"]))
+        let plain = try JSONDecoder().decode(JournalContextPrompt.self, from: Data(
+            #"{"id":"01K00000000000000000000002","attachments":[]}"#.utf8))
+        XCTAssertNil(plain.calendarEvent)
+
+        let save = JournalContextResolution(action: .save, content: "Sprint",
+                                            categories: ["work", "nap", "work", "indoors", "family", "outside"])
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(save)) as? [String: Any])
+        XCTAssertEqual(json["categories"] as? [String], ["work", "indoors", "family"])
+        // None ticked is left to the classifier, never stamped as "no category".
+        let none = JournalContextResolution(action: .save, content: "Sprint", categories: [])
+        XCTAssertNil(none.categories)
+        XCTAssertNil(JournalContextResolution(action: .dismiss, categories: ["work"]).categories)
+    }
+
+    func testASuggestionNeverUndoesATick() {
+        var chips = JournalContextCategories(existing: [])
+        XCTAssertFalse(chips.wantsSuggestion(for: "  "))
+        XCTAssertTrue(chips.wantsSuggestion(for: "Game night"))
+        chips.suggest(["leisure", "indoors"], for: "Game night")
+        XCTAssertEqual(chips.selected, ["leisure", "indoors"])
+        XCTAssertTrue(chips.isSuggested)
+        XCTAssertFalse(chips.wantsSuggestion(for: "Game night "), "the same words are not asked twice")
+        XCTAssertTrue(chips.wantsSuggestion(for: "Game night with family"))
+        chips.toggle("indoors")
+        XCTAssertEqual(chips.selected, ["leisure"])
+        XCTAssertFalse(chips.isSuggested)
+        XCTAssertFalse(chips.wantsSuggestion(for: "Something else"))
+        chips.suggest(["work"], for: "Something else")
+        XCTAssertEqual(chips.selected, ["leisure"], "a late answer leaves the tick alone")
+    }
+
+    func testASuggestionForChangedWordsIsNotSaved() {
+        var chips = JournalContextCategories(existing: ["family"])
+        XCTAssertEqual(chips.toSave(for: "Dinner"), ["family"], "the event's own tags stand until replaced")
+        chips.suggest(["leisure"], for: "Game night")
+        XCTAssertFalse(chips.isStale(for: " Game night "))
+        XCTAssertEqual(chips.toSave(for: "Game night"), ["leisure"])
+        XCTAssertTrue(chips.isStale(for: "Sprint planning at work"))
+        XCTAssertEqual(chips.toSave(for: "Sprint planning at work"), [])
+        chips.toggle("work")
+        XCTAssertFalse(chips.isStale(for: "Sprint planning at work"), "a tick confirms whatever the words")
+        XCTAssertEqual(chips.toSave(for: "Sprint planning at work"), ["leisure", "work"])
+    }
+
+    func testChipsCapAtThreeAndStartFromTheEventsTags() {
+        var chips = JournalContextCategories(existing: ["work", "bogus"])
+        XCTAssertEqual(chips.selected, ["work"])
+        chips.toggle("family"); chips.toggle("indoors")
+        XCTAssertFalse(chips.canToggle("outside"))
+        chips.toggle("outside")
+        XCTAssertEqual(chips.selected, ["work", "family", "indoors"])
+        XCTAssertTrue(chips.canToggle("work"))
+    }
+
+    func testFeedPagesWithoutDuplicatesAndAnsweredCardsStayGone() throws {
+        func prompt(_ id: String) throws -> JournalContextPrompt {
+            try JSONDecoder().decode(JournalContextPrompt.self, from: Data(#"{"id":"\#(id)","attachments":[]}"#.utf8))
+        }
+        let (a, b, c, d) = (try prompt("A"), try prompt("B"), try prompt("C"), try prompt("D"))
+        var feed = JournalContextFeed()
+        XCTAssertTrue(feed.hasMore)
+        XCTAssertEqual(feed.reset(with: .init(items: [a, b], next: "2:B")), 2)
+        XCTAssertEqual(feed.cursor, "2:B")
+        feed.remove("A")
+        // A page fetched before the answer, overlapping the first.
+        XCTAssertEqual(feed.append(.init(items: [a, b, c], next: "1:C")), 1)
+        XCTAssertEqual(feed.items.map(\.id), ["B", "C"])
+        XCTAssertEqual(feed.append(.init(items: [a, b], next: "1:C")), 0, "nothing new is reported as nothing")
+        feed.append(.init(items: [d], next: nil))
+        XCTAssertFalse(feed.hasMore)
+        XCTAssertNil(feed.cursor)
+        feed.reset(with: .init(items: [a, d], next: nil))
+        XCTAssertEqual(feed.items.map(\.id), ["D"])
+    }
+
     func testContextRecordingSurvivesRestartAndQueuesOnOriginalEntry() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

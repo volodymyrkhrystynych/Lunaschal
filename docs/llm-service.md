@@ -182,17 +182,54 @@ Note that an overridden `WHISPER_DEVICE=cuda` (the `stt/service.py` default,
 though `backend/routes/stt.py` defaults to `cpu`) is a separate GPU consumer
 this switch does not release.
 
-## Three ways a job can end, and only one is a failure
+## Four ways a job can end, and only one is a failure
 
 - `InferencePaused` — the GPU is off. The row stays `pending` and the worker
   stands down. This is the queue working.
 - `Preempted` — an interactive call took the lane. The row stays `pending` with
   `cancels` incremented.
+- `InferenceUnreachable` — llama-server refused the connection, or
+  answered 503 while loading a model. Treated like a pause; see below.
 - Anything else — `status='error'` with the message, and it stops there.
   Deliberately no automatic retry: a failing job retried in a loop is how a
   broken model call becomes a busy loop against llama-server.
 
-### The first two are detected twice, and the second way is the one that fires
+### An unreachable server
+
+Once Luna runs on a different machine from llama-server (the home-server move,
+[docs/home-server/README.md](home-server/README.md)), a refused connection is
+the normal state whenever the desktop sleeps. Before, it was an ordinary
+exception, so every job attempted that night became a permanent `error`.
+
+`slot()` classifies the failure in the one place every call passes through: a
+connect error or timeout, `requests`' `ConnectionError` (the Code agent
+proxy) and a 503 all become `InferenceUnreachable`, raised `from` the original.
+**Nothing that happens after llama-server accepted the connection does**: a
+read timeout is a connected model that hung, and a connection dropped mid-reply
+is most often llama-server crashing on that very input. Requeued, either would
+retry forever, and the crash would take the server down on every retry. A
+desktop that suspends mid-generation does not show up as a drop anyway (the
+socket goes quiet until the read timeout), so nothing is lost by leaving drops
+as errors. The connect timeout is its own 10 seconds
+(`provider.request_timeout`), so a sleeping host is noticed in seconds rather
+than after the whole generation budget.
+
+`InferenceUnreachable` subclasses `InferencePaused`. Every site that already
+turned a pause into "later" (jobs left pending, scheduler ticks skipped, 503s)
+does the same for an absent server without being edited. Only the wording
+differs: `service.refusal(e)` gives the message and flag, `inferencePaused` or
+`inferenceUnreachable`, so an unreachable server never offers Resume.
+
+The state is one record for the whole server, since every alias is served from
+one `llama_url`. After each failure, background calls are refused outright for
+a backoff that doubles from 30 s to a 5-minute cap, so fifty queued jobs cost
+one connection attempt. An interactive call always tries, because someone asked
+and because it is the cheapest probe. Any call that succeeds clears the state.
+The worker sets unreachable jobs aside like paused ones and retries them when
+the backoff runs out. Settings → Logs shows `unreachable` and `reachable`
+events, and the counter.
+
+### Deferrals are detected twice, and the second way is the one that fires
 
 Both of those exceptions mean _run this again later_. Both are also ordinary
 `Exception`s, travelling up through code written long before either existed —

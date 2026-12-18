@@ -192,7 +192,10 @@ export function DailyTasks({
                     : 'text-[var(--color-text)]'
                 }
               />
-              <HabitCue task={task} />
+              <div className="flex items-center gap-3">
+                <HabitCue task={task} />
+                <HabitGamingGate task={task} />
+              </div>
             </div>
 
             <HabitWeek task={task} today={today} />
@@ -314,6 +317,35 @@ function HabitCue({ task }: { task: DailyTask }) {
       }}
       className="mt-0.5 w-full bg-transparent border-b border-white/20 text-xs outline-none"
     />
+  );
+}
+
+/** Whether games stay locked until this habit is ticked (or excused) today
+ *  (backend/gaming/lock.py). The override still goes round it. */
+function HabitGamingGate({ task }: { task: DailyTask }) {
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: (on: boolean) => api.tasks.setGamingRequired(task.id, on),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      queryClient.invalidateQueries({ queryKey: ['gaming'] });
+    },
+  });
+  const on = save.isPending ? !!save.variables : !!task.gamingRequired;
+  return (
+    <label
+      className="flex items-center gap-1 text-xs text-[var(--color-text-muted)] cursor-pointer select-none"
+      title="Games stay locked until this habit is ticked today"
+    >
+      <input
+        type="checkbox"
+        checked={on}
+        disabled={save.isPending}
+        onChange={e => save.mutate(e.target.checked)}
+        aria-label={`Required before gaming: ${task.title}`}
+      />
+      Before gaming
+    </label>
   );
 }
 

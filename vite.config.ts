@@ -60,6 +60,10 @@ export default defineConfig({
           process.env.VITE_API_PROXY_TARGET ||
           (https ? 'https://localhost:5001' : 'http://localhost:5001'),
         changeOrigin: true,
+        // Name the real client in X-Forwarded-For. Every request this proxy
+        // relays comes from loopback, so without it Flask would count a phone
+        // on the LAN as this machine and skip the network-mode login.
+        xfwd: true,
         // The cert's CN is the Tailscale hostname, not "localhost" — this hop
         // never leaves the machine, so skipping hostname verification is fine.
         secure: false,
