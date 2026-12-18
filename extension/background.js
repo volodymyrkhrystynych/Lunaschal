@@ -324,6 +324,16 @@ const handlers = {
     }
     return { attachment: parsed };
   },
+  // YouTube watch history (youtube.html, lib/ytHistory.js).
+  async ytHistoryStatus() {
+    return api('/api/youtube-history/status');
+  },
+  async ytHistoryIngest({ items }) {
+    return api('/api/youtube-history/ingest', {
+      method: 'POST',
+      body: { items },
+    });
+  },
   async ping() {
     return { ok: true };
   },
@@ -397,6 +407,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sender.url !== chrome.runtime.getURL('archive.html')
   ) {
     sendResponse({ ok: false, error: 'Open the journal archive control tab.' });
+    return false;
+  }
+  // And for the YouTube history: only youtube.html posts what it read.
+  if (
+    message?.type?.startsWith('ytHistory') &&
+    sender.url !== chrome.runtime.getURL('youtube.html')
+  ) {
+    sendResponse({ ok: false, error: 'Open the YouTube history control tab.' });
     return false;
   }
   // And for the canon crawl: only canon.html posts wiki batches.

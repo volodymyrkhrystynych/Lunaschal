@@ -471,7 +471,7 @@ private struct CaptureComposer: View {
                     StagedAttachmentRows(model: model, recorder: recorder, draft: model.draft)
                 }
             }
-            LinksSection(model: model, links: linkList, typed: $youtubeURL, typing: $typing) { saved = false }
+            LinksSection(model: model, links: linkList, typed: $youtubeURL, typing: $typing, offersWatched: true) { saved = false }
         }
         // Pinned rather than inside a section, so it stays in the same place
         // however far the form has scrolled.
@@ -819,7 +819,10 @@ struct LinksSection: View {
     @Binding var links: [String]
     @Binding var typed: String
     var typing: FocusState<Bool>.Binding
+    /// Offers the YouTube watch history, for the composer only.
+    var offersWatched = false
     var onChange: () -> Void = {}
+    @State private var showingWatched = false
 
     var body: some View {
         Section("Links") {
@@ -843,6 +846,20 @@ struct LinksSection: View {
                 .accessibilityIdentifier("youtube-paste")
                 Button("Add link") { if Self.add(typed: $typed, to: $links, model: model) { onChange() } }
                     .disabled(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if offersWatched {
+                Button { showingWatched = true } label: {
+                    Label("From watch history", systemImage: "clock.arrow.circlepath")
+                }
+                .accessibilityIdentifier("watched-history")
+                .sheet(isPresented: $showingWatched) {
+                    WatchedVideosView(model: model) { video in
+                        let link = (try? JournalLink.canonical(video.url)) ?? video.url
+                        if !links.contains(link) { links.append(link) }
+                        showingWatched = false
+                        onChange()
+                    }
+                }
             }
         }
     }
