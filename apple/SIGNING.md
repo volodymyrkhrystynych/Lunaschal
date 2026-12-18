@@ -49,10 +49,10 @@ in the release workflow, as the complications and the share sheet have — so
 Two App Groups are registered in the team (confirmed by the user on
 2026-10-07):
 
-| Registered as   | App Group                          | Used by                                              |
-| --------------- | ---------------------------------- | ---------------------------------------------------- |
-| Lunaschal Watch | `group.com.lunaschal.mobile.watch` | `LunaschalWatch` and `LunaschalWatchWidgets`         |
-| Lunaschal       | `group.com.lunaschal.mobile`       | `Lunaschal`, `LunaschalShare` and `LunaschalWidgets` |
+| Registered as   | App Group                          | Used by                                                                 |
+| --------------- | ---------------------------------- | ----------------------------------------------------------------------- |
+| Lunaschal Watch | `group.com.lunaschal.mobile.watch` | `LunaschalWatch` and `LunaschalWatchWidgets`                            |
+| Lunaschal       | `group.com.lunaschal.mobile`       | `Lunaschal`, `LunaschalShare`, `LunaschalWidgets` and `LunaschalSafari` |
 
 The Watch app and its complications extension share
 `group.com.lunaschal.mobile.watch`: the recording status, the work / leisure /
@@ -95,6 +95,7 @@ Still needed: an App Store profile for
 `com.lunaschal.mobile.watchkitapp.widgets` with
 `group.com.lunaschal.mobile.watch`, one for `com.lunaschal.mobile.share` with
 `group.com.lunaschal.mobile`, one for `com.lunaschal.mobile.widgets` with
+`group.com.lunaschal.mobile`, one for `com.lunaschal.mobile.safari` with
 `group.com.lunaschal.mobile`, and the iPhone profile regenerated once that
 group is selected on its App ID. The portal lists a profile's capabilities
 but not which group each selects; `release.py` checks that every profile

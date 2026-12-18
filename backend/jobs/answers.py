@@ -214,6 +214,11 @@ def _link_for(profile: dict, slug: str) -> str:
     return ''
 
 
+# A label naming a city together with a state, province or region.
+_BOTH_PLACE_PARTS = re.compile(
+    r'\bcity\b.*\b(state|province|region)\b|\b(state|province|region)\b.*\bcity\b')
+
+
 def _candidate_slugs(label: str, autocomplete: str):
     """Profile slugs this field could be asking for, most specific first.
 
@@ -234,6 +239,11 @@ def _candidate_slugs(label: str, autocomplete: str):
     if not label or _NOT_A_PROFILE_FIELD.search(label):
         return
     yes_no = bool(_YES_NO_QUESTION.search(label))
+    if _BOTH_PLACE_PARTS.search(label) and not yes_no and from_hint != 'location':
+        # "City, State" and "Location (city, province)" ask for both halves:
+        # the province pattern alone would answer "Ontario", or nothing at all
+        # for a profile that predates the address fields.
+        yield 'location'
     for pattern, slug in _PROFILE_PATTERNS:
         if slug == from_hint or not re.search(pattern, label):
             continue
@@ -316,6 +326,9 @@ def _profile_value(profile: dict, slug: str) -> str | None:
         parts = full_name.split(' ')
         return parts[-1] if len(parts) > 1 else None
     value = profile.get(slug) or profile.get(_camel(slug))
+    if not value and slug == 'location':
+        # The address fields, for a profile whose one-line location is empty.
+        value = ', '.join(p for p in (profile.get('city'), profile.get('region')) if p)
     if not value and slug == 'city':
         # Before the address fields existed, "Toronto, ON" in `location` was
         # the only place a city lived; its first part is still a city.

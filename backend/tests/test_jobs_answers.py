@@ -546,6 +546,11 @@ LABEL_TABLE = [
     ('State', {}, 'Ontario'),
     ('State/Province', {}, 'Ontario'),
     ('State of residence', {}, 'Ontario'),
+    # both halves asked at once: the whole location, never the province alone
+    ('City, State', {}, 'Toronto, ON'),
+    ('Location (City, State)', {}, 'Toronto, ON'),
+    ('Current city and state', {}, 'Toronto, ON'),
+    ('Current location (city, province)', {}, 'Toronto, ON'),
     ('Province', {'type': 'select', 'options': ['Select…', 'Ontario', 'Quebec']}, 'Ontario'),
     ('Postal code', {}, 'M5V 0A1'),
     ('Country', {}, 'Canada'),
@@ -584,6 +589,19 @@ LABEL_TABLE = [
     ('Self-identify: veteran status', {'type': 'select', 'options': ['Yes', 'No']}, 'No'),
     ('Self-identify: race', {'type': 'select', 'options': ['Yes', 'No']}, None),
 ]
+
+
+@pytest.mark.parametrize('label', ['City, State', 'Location (City, State)',
+                                   'Current city and state', 'Current location (city, province)'])
+def test_a_city_and_state_label_is_answered_from_a_profile_without_address_fields(label):
+    """Found in review: these filled "Toronto, ON" on main, then came back
+    blank on profiles that predate the address fields."""
+    old = {'full_name': 'Ada Lovelace', 'location': 'Toronto, ON'}
+    assert answers.profile_answer(label, old) == 'Toronto, ON'
+
+
+def test_a_city_and_state_label_is_built_from_the_address_when_location_is_empty():
+    assert answers.profile_answer('City, State', {'city': 'Toronto', 'region': 'Ontario'}) == 'Toronto, Ontario'
 
 
 @pytest.mark.parametrize('label,field,expected', LABEL_TABLE,

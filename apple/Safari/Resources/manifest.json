@@ -14,15 +14,19 @@
   "content_scripts": [
     {
       "matches": [
-        "https://*.greenhouse.io/*",
+        "https://boards.greenhouse.io/*",
+        "https://job-boards.greenhouse.io/*",
+        "https://boards.eu.greenhouse.io/*",
+        "https://job-boards.eu.greenhouse.io/*",
         "https://jobs.lever.co/*",
         "https://jobs.eu.lever.co/*",
         "https://jobs.ashbyhq.com/*",
         "https://*.myworkdayjobs.com/*",
-        "https://*.icims.com/*",
+        "https://*.icims.com/jobs/*",
         "https://jobs.smartrecruiters.com/*",
         "https://apply.workable.com/*",
-        "https://*.bamboohr.com/*"
+        "https://*.bamboohr.com/careers/*",
+        "https://*.bamboohr.com/jobs/*"
       ],
       "js": ["content.js"],
       "css": ["content.css"],

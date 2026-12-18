@@ -2768,7 +2768,7 @@ export interface RecordedAnswer {
   applicationId: string;
   question: string;
   answer: string;
-  source: FilledAnswer['source'] | 'edited';
+  source: FilledAnswer['source'] | 'edited' | 'typed';
   /** Which page of a multi-step portal asked it. */
   pageUrl: string;
   ord: number;
