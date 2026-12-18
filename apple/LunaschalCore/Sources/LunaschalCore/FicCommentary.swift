@@ -22,6 +22,16 @@ public struct FicCommentaryRef: Equatable, Sendable {
         }
     }
 
+    /// The labels for one entry's refs, in order, each once: two chapters of a
+    /// fic that isn't downloaded both come out as just the fic's title.
+    public static func labels(for refs: [FicCommentaryRef], ficTitles: [String: String],
+                              chapterTitles: [String: String]) -> [String] {
+        var seen = Set<String>()
+        return refs.compactMap { ref in
+            label(ficTitle: ficTitles[ref.ficID], chapterTitle: ref.chapterID.flatMap { chapterTitles[$0] })
+        }.filter { seen.insert($0).inserted }
+    }
+
     /// "Fic › Chapter", or just the fic when the commentary was on the whole
     /// story or the chapter isn't on this phone. Nil when neither is known.
     public static func label(ficTitle: String?, chapterTitle: String?) -> String? {

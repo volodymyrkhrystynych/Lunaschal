@@ -24,6 +24,12 @@ enum JournalFixture {
     /// A shared web page the browser printed, and one it found behind a login.
     static let webPage = "01K6ZZZZZZZZZZZZZZZZZZZZ10"
     static let walledPage = "01K6ZZZZZZZZZZZZZZZZZZZZ11"
+    /// "Fixture later" is commentary on a chapter of this fic, and on two
+    /// chapters that aren't on the phone: those two share one "Fixture fic" label.
+    static let fic = "01K6ZZZZZZZZZZZZZZZZZZZZ12"
+    static let chapter = "01K6ZZZZZZZZZZZZZZZZZZZZ13"
+    static let missingChapter = "01K6ZZZZZZZZZZZZZZZZZZZZ14"
+    static let otherMissingChapter = "01K6ZZZZZZZZZZZZZZZZZZZZ15"
     /// With `-journalFeedArrival` too: thirty older entries to scroll through,
     /// and a button that brings a new entry in above them all, as a sync would.
     static let arrivalArgument = "-journalFeedArrival"
@@ -75,7 +81,12 @@ enum JournalFixture {
             change("journal_entries", entry, ["title": "Fixture walk", "content": "Down to the river and back.",
                                               "createdAt": iso.string(from: now.addingTimeInterval(-3600))]),
             change("journal_entries", quiet, ["title": "Fixture later", "content": "Home again.",
-                                              "createdAt": iso.string(from: now.addingTimeInterval(-10 * 60))]),
+                                              "createdAt": iso.string(from: now.addingTimeInterval(-10 * 60)),
+                                              "ficRefs": [["ficId": fic, "chapterId": chapter],
+                                                          ["ficId": fic, "chapterId": missingChapter],
+                                                          ["ficId": fic, "chapterId": otherMissingChapter]]]),
+            change("fics", fic, ["title": "Fixture fic"]),
+            change("fic_chapters", chapter, ["ficId": fic, "title": "Fixture chapter", "position": 1]),
             // A Live Photo taken long before it was attached. Its clip is never
             // fetched here (there is no server), so the still is what shows.
             change("journal_attachments", photo, ["entryId": entry, "kind": "image", "name": "River",
@@ -114,7 +125,7 @@ enum JournalFixture {
         let page: [String: Any] = ["protocolVersion": 1, "epoch": epoch, "mode": "bootstrap", "changes": changes,
                                    "hasMore": false, "cursor": "fixture",
                                    "collections": ["journal_entries", "journal_attachments", "calendar_events",
-                                                   "food_entries", "food_media"]]
+                                                   "food_entries", "food_media", "fics", "fic_chapters"]]
         let decoded = try JSONDecoder().decode(SyncPage.self, from: JSONSerialization.data(withJSONObject: page))
         try ReplicaStore(url: root.appendingPathComponent("replica.sqlite")).apply(decoded, startingBootstrap: true)
 

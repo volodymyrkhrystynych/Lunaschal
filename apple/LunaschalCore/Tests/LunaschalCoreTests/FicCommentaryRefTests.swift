@@ -27,4 +27,12 @@ final class FicCommentaryRefTests: XCTestCase {
         XCTAssertEqual(FicCommentaryRef.label(ficTitle: nil, chapterTitle: "Gestation 1.1"), "Gestation 1.1")
         XCTAssertNil(FicCommentaryRef.label(ficTitle: nil, chapterTitle: nil))
     }
+
+    func testTwoChaptersOfAnUndownloadedFicGiveOneLabel() {
+        let refs = [FicCommentaryRef(ficID: "F1", chapterID: "C1"), FicCommentaryRef(ficID: "F1", chapterID: "C2"),
+                    FicCommentaryRef(ficID: "F2", chapterID: "C3")]
+        XCTAssertEqual(FicCommentaryRef.labels(for: refs, ficTitles: ["F1": "Worm", "F2": "Pact"], chapterTitles: ["C3": "Bonds 1.1"]),
+                       ["Worm", "Pact › Bonds 1.1"])
+        XCTAssertEqual(FicCommentaryRef.labels(for: refs, ficTitles: [:], chapterTitles: [:]), [])
+    }
 }

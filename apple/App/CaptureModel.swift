@@ -454,15 +454,16 @@ final class CaptureModel: ObservableObject {
                 let records = try store.newestRecords(collection: "journal_entries", query: query, limit: limit)
                 let meals = try store.newestRecords(collection: "food_entries", query: query, limit: limit)
                 let purchases = try store.newestRecords(collection: "spending_logs", query: query, limit: limit)
+                // Titles only, in two queries for the whole page: a chapter's
+                // record carries its text, and this runs on every keystroke.
+                let refs = records.map { ($0.id, FicCommentaryRef.refs(in: $0.data)) }.filter { !$0.1.isEmpty }
+                let all = refs.flatMap(\.1)
+                let ficTitles = (try? store.titles(collection: "fics", ids: all.map(\.ficID))) ?? [:]
+                let chapterTitles = (try? store.titles(collection: "fic_chapters", ids: all.compactMap(\.chapterID))) ?? [:]
                 var labels: [String: [String]] = [:]
-                for record in records {
-                    let found = FicCommentaryRef.refs(in: record.data).compactMap { ref -> String? in
-                        let fic = try? store.record(collection: "fics", id: ref.ficID)
-                        let chapter = ref.chapterID.flatMap { try? store.record(collection: "fic_chapters", id: $0) }
-                        return FicCommentaryRef.label(ficTitle: fic?.data?["title"]?.string,
-                                                      chapterTitle: chapter?.data?["title"]?.string)
-                    }
-                    if !found.isEmpty { labels[record.id] = found }
+                for (id, entryRefs) in refs {
+                    let found = FicCommentaryRef.labels(for: entryRefs, ficTitles: ficTitles, chapterTitles: chapterTitles)
+                    if !found.isEmpty { labels[id] = found }
                 }
                 return JournalFeedRead(
                     ficLabels: labels,

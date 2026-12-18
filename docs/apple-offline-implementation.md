@@ -572,6 +572,14 @@ claim that the current foreground uploader follows redirects.
       now replays by client media id. Adding the food projection rotates the
       sync epoch, so devices bootstrap again. Passed in simulator offline;
       real-server upload of an addition is untested.
+- [x] Show which fic and chapter a journal commentary is on, in the feed. The
+      server adds `ficRefs` (ids only) to `journal_entries`; the phone reads the
+      titles from its own library copy, payload only, never a chapter's text.
+      Adding the field rotates the sync epoch (`fic-refs-v1`): on the next sync
+      every downloaded fic chapter is dropped and downloaded again, and every
+      unsent outbox edit becomes a conflict to resolve by hand, so let the phone
+      finish syncing before this server goes live. Passed in simulator against a
+      fixture; not run against a server or verified on device.
 - [ ] Define safe server-address changes, server restore detection, and account/device reset.
 - [x] Extend server schema/seeding/tests together for any new tables.
 
