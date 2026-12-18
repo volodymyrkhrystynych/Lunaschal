@@ -21,6 +21,7 @@ Runs on every upload that changed a day's stays (routes/location.py), so it is
 synchronous, model-free and cheap — a handful of indexed reads per day.
 """
 import json
+import logging
 import time
 from datetime import datetime
 
@@ -30,6 +31,8 @@ from backend.calendar_query import events_in_range
 from backend.day_boundary import day_bounds
 from backend.location import whereabouts
 from backend.place_roles import list_periods, roles_for_day
+
+log = logging.getLogger(__name__)
 
 # Less than this at work is a visit to the office, not a workday.
 MIN_WORK_S = 30 * 60
@@ -74,6 +77,46 @@ def attendance(fixes, roles, day: str, now: float) -> dict | None:
     return {'arrived': max(spans[0].start, bounds[0]),
             'departed': None if last.end is None else min(last.end, bounds[1]),
             'place': max(by_place, key=by_place.get)}
+
+
+def first_visit(fixes, roles, day: str, now: float) -> dict | None:
+    """The day's first stay at a Work place: when it began and, once the phone
+    has reported the exit, when it ended. Only a workday counts (the same
+    `MIN_WORK_S` floor as `attendance`), so a drive-by never flips the state."""
+    if attendance(fixes, roles, day, now) is None:
+        return None
+    works = [r for r in roles if r.role == 'work']
+    spans = whereabouts.intervals(whereabouts.stays(fixes, works, now))
+    bounds = day_bounds(day)
+    first = min(spans, key=lambda s: s.start)
+    arrived, left = first.clipped(bounds, now)
+    return {'arrived': arrived, 'left': None if first.end is None else left}
+
+
+def sync_activity(db, day: str, fixes, *, now: float | None = None) -> dict | None:
+    """Switch the activity state to work at the day's first arrival at Work and
+    to leisure at its first departure. Only the first of each, on purpose: a
+    lunch trip is not tracked, and a day that starts or ends elsewhere simply
+    gets fewer switches. The ids are per-day, so a replay moves the existing
+    switch to the corrected time rather than adding another, and it writes
+    even over a switch the user made by hand."""
+    now = time.time() if now is None else now
+    seen = first_visit(fixes, roles_for_day(list_periods(db), day), day, now)
+    if seen is None:
+        return None
+    wrote = {}
+    for state, ts in (('work', seen['arrived']), ('leisure', seen['left'])):
+        if ts is None:
+            continue
+        db.execute(
+            # 'phone': the CHECK on `source` has no value for the server, and
+            # these are inferred from the phone's trail.
+            "INSERT INTO activity_states(id, state, at, source, created_at) VALUES (?,?,?,'phone',?)"
+            ' ON CONFLICT(id) DO UPDATE SET at=excluded.at',
+            (f'trail-{state}-{day}', state, int(ts), int(now)))
+        wrote[state] = int(ts)
+    db.commit()
+    return wrote or None
 
 
 def _still_ours(db, record) -> bool:
@@ -188,4 +231,10 @@ def sync_day(db, day: str, fixes, *, now: float | None = None) -> dict | None:
 def sync_days(db, day_keys) -> None:
     from backend.location import days
     for day in day_keys:
-        sync_day(db, day, days.fixes(day))
+        fixes = days.fixes(day)
+        sync_day(db, day, fixes)
+        try:
+            sync_activity(db, day, fixes)
+        except Exception:
+            # The calendar half has committed; one failing must not hide the other.
+            log.exception('activity state sync failed for %s', day)
