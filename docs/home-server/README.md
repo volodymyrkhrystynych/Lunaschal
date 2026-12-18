@@ -22,6 +22,8 @@ Surface (always on) ──Wake-on-LAN + model calls──▶ Desktop (asleep by 
 | **Desktop**                         | llama-server, transcription, Code agent containers; suspends when idle                                  |
 | **iPhone, iPad, laptop**            | Clients, each with its own certificate. The Watch needs one passed to it                                |
 
+How the data is copied across these machines and to the cloud, and what to do when one is lost: [storage-redundancy.md](storage-redundancy.md).
+
 ## Decisions
 
 **You decided:**
