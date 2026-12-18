@@ -1,0 +1,264 @@
+"""The away profile: when the phone is away from Home, free the card; when it
+is back, put everything as it was.
+
+Away means two things happen on this machine, and only because nobody is at
+it: the desktop apps that hold VRAM are closed (and remembered), and the chat
+model is switched to a preset with room for bigger batches. Home reverses both.
+
+Every effect is behind an injected seam (`desktop`, `switch_model`,
+`read_presence`) so the whole machine is tested with no desktop, no router and
+no phone. Rules the tests pin:
+
+* `applied` is what the machine IS in, and it moves last. The snapshot and the
+  alias to return to are written *before* anything is closed or switched, so a
+  crash half way leaves a state the next tick can finish from.
+* A snapshot is merged into whatever is already stored, never replacing it: a
+  second go-away after a crash sees the apps already closed and must not forget
+  they were open.
+* The model is restored only if it is still the one this module put there (the
+  alias it wrote down, not the setting, which may have been edited since). An
+  alias the user picked while away is theirs. What to return to is forgotten
+  only once it has been returned to.
+* The roomier model is loaded only onto a card that was actually cleared, only
+  in place of its own home preset, and it must load: if it does not, the old
+  one is put back, because the phone is the only client left to find out.
+* Windows already open are never reopened (a duplicate Discord), and an app
+  that will not come back is retried a few ticks, then reported, not looped on.
+* `unknown` presence holds the current profile; it never flips anything.
+* Switching it off puts the machine home, so turning the feature off cannot
+  strand it away.
+* Every model swap happens inside `service.exclusive()`: admission stops, the
+  background calls in flight are handed back (their jobs stay `pending`, never
+  `error`), and a reply being streamed is waited for, so an unload can never
+  land in the middle of one. A quiet check alone could not promise that: a chat
+  could start between the check and the unload. Calls that queued meanwhile
+  name the new alias once admitted (`backend/ai/llm.py`).
+* Going away also waits for the GPU to go quiet first, background work
+  included, as a courtesy: nobody is waiting for the card, and a briefing
+  interrupted call by call makes little progress. Coming home does not wait —
+  somebody is back and wants their apps, and the swap is safe either way. A
+  manual override never waits: it was asked for.
+"""
+import logging
+import time
+from typing import Protocol
+
+from backend.away import presence as presence_mod
+from backend.away import profile
+
+logger = logging.getLogger(__name__)
+
+MAX_REOPEN_TRIES = 3
+# How long the chat must have been silent before the model may be swapped.
+QUIET_SECONDS = 120
+# How long a swap waits for a reply being streamed before giving up this tick.
+HOLD_TIMEOUT_S = 120
+
+
+AWAY_SUFFIX = '-away'
+
+
+class Desktop(Protocol):
+    available: bool
+    """Whether this can see windows at all, so that "nothing open" means it."""
+
+    def snapshot(self) -> list[dict]:
+        """The open windows this profile would close. Read-only."""
+
+    def close(self, snapshot: list[dict]) -> None:
+        """Close what `snapshot` names."""
+
+    def reopen(self, snapshot: list[dict]) -> list[dict]:
+        """Bring each entry back; return the ones that did not come back."""
+
+
+def _want(db, cfg: dict, st: dict, read_presence, now: int) -> tuple[str | None, str]:
+    """(profile wanted, why); None is "hold what you are doing" — the phone is
+    unreadable, or has not been away long enough. That is not the same as
+    wanting home: a leftover snapshot means *finish reopening* only for the
+    latter, and means *carry on closing* after a crash in the middle of going
+    away. Keeps `pending_since` — the moment the phone was first seen away —
+    in step with what it saw."""
+    def stop_waiting():
+        # The minutes away must be in a row, and seen: any gap starts them over.
+        if st['pending_since'] is not None:
+            profile.save_state(db, pending_since=None)
+
+    if not cfg['enabled']:
+        stop_waiting()
+        return 'home', 'the away profile is switched off'
+    if cfg['mode'] in ('home', 'away'):
+        stop_waiting()
+        return cfg['mode'], f"held {cfg['mode']} by hand"
+    seen = read_presence(db, now)
+    if seen.state == 'home':
+        stop_waiting()
+        return 'home', seen.reason
+    if seen.state == 'unknown':
+        stop_waiting()
+        return None, f'holding: {seen.reason}'
+    if st['applied'] == 'away':
+        return 'away', seen.reason
+    since = st['pending_since']
+    if since is None:
+        since = now
+        profile.save_state(db, pending_since=now)
+    waited = now - since
+    if waited >= cfg['afterMinutes'] * 60:
+        return 'away', seen.reason
+    return None, f"away for {waited // 60} of {cfg['afterMinutes']} minutes"
+
+
+def _go_away(db, cfg, st, now, desktop, seams) -> list[str] | None:
+    """Close the apps, then swap the model. None when the GPU got busy while
+    the windows were closing: `applied` has not moved, so the next tick picks
+    up from here."""
+    errors: list[str] = []
+    cleared = False
+    if cfg['closeApps']:
+        try:
+            fresh = desktop.snapshot()
+            known = {e['name'] for e in st['snapshot']}
+            merged = st['snapshot'] + [e for e in fresh if e['name'] not in known]
+            profile.save_state(db, snapshot=merged)
+            desktop.close(fresh)
+            cleared = desktop.available
+        except Exception as e:
+            logger.exception('away profile: closing apps failed')
+            errors.append(f'closing apps: {e}')
+    if cfg['mode'] == 'auto' and not seams['is_quiet']():
+        return None
+    try:
+        _enter_model(db, cfg['awayModel'], cleared, seams)
+    except Exception as e:
+        logger.exception('away profile: switching the model failed')
+        errors.append(f'switching the model: {e}')
+    profile.save_state(db, applied='away', applied_at=now, pending_since=None,
+                       last_error='; '.join(errors) or None)
+    return errors
+
+
+def _enter_model(db, target: str, cleared: bool, seams) -> None:
+    current = seams['get_model']()
+    if not target or target == current:
+        return
+    if not cleared:
+        # With the desktop's apps still on the card the bigger batch does not fit.
+        logger.info('away profile: keeping %s, the apps were not closed', current)
+        return
+    if target.endswith(AWAY_SUFFIX) and current != target.removesuffix(AWAY_SUFFIX):
+        logger.info('away profile: keeping %s, %s is not its away preset', current, target)
+        return
+    with seams['hold_gpu']('away profile: switching to ' + target):
+        seams['check_model'](target)
+        profile.save_state(db, home_model=current, applied_model=target)
+        seams['switch_model'](target)
+        try:
+            seams['load_model'](target)
+        except Exception:
+            # Only if nobody picked another one while it was loading.
+            if seams['get_model']() == target:
+                seams['switch_model'](current)
+            profile.save_state(db, home_model=None, applied_model=None)
+            raise
+
+
+def _restore_model(db, st, seams) -> None:
+    """Put the remembered alias back, and forget it only once that worked."""
+    if st['home_model'] and st['applied_model'] and seams['get_model']() == st['applied_model']:
+        with seams['hold_gpu']('away profile: switching back to ' + st['home_model']):
+            if seams['get_model']() == st['applied_model']:
+                seams['switch_model'](st['home_model'])
+    if st['home_model'] or st['applied_model']:
+        profile.save_state(db, home_model=None, applied_model=None)
+
+
+def _go_home(db, st, now, desktop, seams) -> list[str]:
+    errors: list[str] = []
+    try:
+        _restore_model(db, st, seams)
+    except Exception as e:
+        logger.exception('away profile: restoring the model failed')
+        errors.append(f'restoring the model: {e}')
+    remaining = _reopen(st['snapshot'], desktop, errors)
+    profile.save_state(db, applied='home', applied_at=now, pending_since=None,
+                       snapshot=remaining, last_error='; '.join(errors) or None)
+    return errors
+
+
+def _reopen(snapshot: list[dict], desktop, errors: list[str]) -> list[dict]:
+    """Reopen the snapshot; the entries still to retry (a try is spent on each)."""
+    if not snapshot:
+        return []
+    try:
+        failed = desktop.reopen(snapshot)
+    except Exception as e:
+        logger.exception('away profile: reopening apps failed')
+        errors.append(f'reopening apps: {e}')
+        failed = snapshot
+    remaining = []
+    for entry in failed:
+        tries = int(entry.get('tries', 0)) + 1
+        if tries >= MAX_REOPEN_TRIES:
+            errors.append(f"{entry['name']} did not reopen after {tries} tries")
+        else:
+            remaining.append({**entry, 'tries': tries})
+    return remaining
+
+
+def gpu_quiet() -> bool:
+    """Nothing running or queued on the GPU, of either priority, and nothing
+    finished there in the last QUIET_SECONDS."""
+    from backend.ai import service
+    return service.quiet_seconds() >= QUIET_SECONDS
+
+
+def _unfinished(st: dict) -> bool:
+    """Home, but with an app or the model still to put back."""
+    return bool(st['snapshot'] or st['home_model'])
+
+
+def hold_gpu(label: str):
+    """The GPU lane to ourselves while the model is swapped (see the module doc)."""
+    from backend.ai import service
+    return service.exclusive(lane=service.GPU, label=label, timeout=HOLD_TIMEOUT_S)
+
+
+def tick(db, now: int | None = None, *, desktop: Desktop, switch_model, get_model,
+         check_model=lambda alias: None, load_model=lambda alias: None,
+         read_presence=presence_mod.read, is_quiet=gpu_quiet, hold_gpu=hold_gpu) -> dict:
+    """`check_model` raises if the alias cannot be used now; `load_model` blocks
+    until the router has it loaded, and raises if it does not load; `hold_gpu`
+    is a context manager that keeps every other call off the GPU lane, raising
+    if it cannot have it in time."""
+    now = int(time.time() if now is None else now)
+    cfg = profile.settings(db)
+    st = profile.state(db)
+    want, why = _want(db, cfg, st, read_presence, now)
+    st = profile.state(db)
+    seams = {'switch_model': switch_model, 'get_model': get_model, 'check_model': check_model,
+             'load_model': load_model, 'is_quiet': is_quiet, 'hold_gpu': hold_gpu}
+    deferred = {'action': 'deferred', 'applied': st['applied'],
+                'reason': f'{why}; waiting for the GPU to go quiet', 'errors': []}
+    if (want == 'away' and cfg['enabled'] and cfg['mode'] == 'auto'
+            and st['applied'] != 'away' and not is_quiet()):
+        return deferred
+    if want == 'away' and st['applied'] != 'away':
+        errors = _go_away(db, cfg, st, now, desktop, seams)
+        if errors is None:
+            return deferred
+        action = 'went_away'
+    elif want == 'home' and st['applied'] != 'home':
+        errors = _go_home(db, st, now, desktop, seams)
+        action = 'went_home'
+    elif want == 'home' and _unfinished(st):
+        # Home already, but not everything has come back yet: finish the job.
+        errors = _go_home(db, st, st['applied_at'] or now, desktop, seams)
+        if not errors and st['last_error']:
+            profile.save_state(db, last_error=st['last_error'])
+        action = 'retried'
+    else:
+        errors, action = [], 'none'
+    if action != 'none':
+        logger.info('away profile: %s (%s)%s', action, why, f' errors={errors}' if errors else '')
+    return {'action': action, 'applied': profile.state(db)['applied'], 'reason': why, 'errors': errors}

@@ -201,3 +201,25 @@ def test_thinking_is_still_split_out_alongside_the_tool_call_handling(stream):
     ])
     assert _joined(events, 'thinking') == 'pondering'
     assert _joined(events, 'content') == 'Answer.'
+
+
+def test_a_call_names_the_model_current_when_it_was_admitted(monkeypatch):
+    """The away profile swaps the chat model while calls queue behind it
+    (`service.exclusive`); a queued call that still named the old alias would
+    make the router load it back beside the new one."""
+    sent = []
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            sent.append(kwargs['model'])
+            return iter([_chunk('ok', finish_reason='stop')])
+
+    models = iter(['qwen4', 'qwen4-away', 'qwen4', 'qwen4-away'])
+    monkeypatch.setattr(llm, 'get_provider_config', lambda: {})
+    monkeypatch.setattr(llm, 'get_model', lambda c: next(models))
+    monkeypatch.setattr(llm, 'default_generation_opts', lambda: {'thinking': False, 'max_tokens': 10})
+    monkeypatch.setattr(llm, 'get_llama_client', lambda c: SimpleNamespace(
+        chat=SimpleNamespace(completions=FakeCompletions())))
+    list(llm.chat_stream_events([{'role': 'user', 'content': 'hi'}]))
+    llm._complete(messages=[{'role': 'user', 'content': 'hi'}], label='t')
+    assert sent == ['qwen4-away', 'qwen4-away']

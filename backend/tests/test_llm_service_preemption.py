@@ -188,3 +188,63 @@ def test_a_waiter_that_gives_up_does_not_block_the_lane_forever():
     later = Holder('after', admitted).start()
     later.wait_in()
     later.finish()
+
+
+# ------------------------------------------------- exclusive(): swapping the model
+
+def _hold(label, timeout, entered, release, errors):
+    try:
+        with service.exclusive(lane=GPU, label=label, timeout=timeout):
+            entered.set()
+            release.wait(2.0)
+    except Exception as e:
+        errors.append(e)
+        entered.set()
+
+
+def test_exclusive_cancels_background_work_and_admits_nothing_until_released():
+    """The away profile swaps the chat model inside this: nothing may be
+    generating against the old one when it is unloaded."""
+    admitted = []
+    bg = Holder('briefing', admitted, priority=Priority.BACKGROUND).start().wait_in()
+    entered, release, errors = threading.Event(), threading.Event(), []
+    t = threading.Thread(target=_hold, args=('swap', 2.0, entered, release, errors), daemon=True)
+    t.start()
+    assert entered.wait(2.0) and not errors
+    bg.thread.join(2.0)
+    assert bg.cancelled                       # handed back, so its job stays pending
+
+    chat = Holder('chat', admitted).start()
+    time.sleep(0.1)
+    assert 'chat' not in admitted             # queued behind the swap, not run against the old model
+    release.set()
+    t.join(2.0)
+    chat.wait_in()
+    chat.finish()
+
+
+def test_exclusive_waits_for_a_reply_in_flight():
+    admitted = []
+    chat = Holder('chat', admitted).start().wait_in()
+    entered, release, errors = threading.Event(), threading.Event(), []
+    t = threading.Thread(target=_hold, args=('swap', 2.0, entered, release, errors), daemon=True)
+    t.start()
+    time.sleep(0.1)
+    assert not entered.is_set() and not chat.cancelled   # a reply is never cut off
+    chat.finish()
+    assert entered.wait(2.0) and not errors
+    release.set()
+    t.join(2.0)
+
+
+def test_exclusive_gives_up_and_lets_the_lane_go_when_a_reply_runs_long():
+    admitted = []
+    chat = Holder('chat', admitted).start().wait_in()
+    entered, release, errors = threading.Event(), threading.Event(), []
+    t = threading.Thread(target=_hold, args=('swap', 0.2, entered, release, errors), daemon=True)
+    t.start()
+    t.join(2.0)
+    assert len(errors) == 1 and isinstance(errors[0], service.LaneBusy)
+    late = Holder('late', admitted).start().wait_in()     # admission resumed
+    late.finish()
+    chat.finish()

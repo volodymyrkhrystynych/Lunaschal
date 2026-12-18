@@ -1309,6 +1309,13 @@ private struct ConnectionSettings: View {
             } footer: {
                 Text("Your Home and Works are watched as geofences while the trail is on, so the calendar's workday follows when you actually arrive and leave.")
             }
+            Section {
+                NavigationLink { AwayProfileScreen(model: model) } label: {
+                    Label("Away profile", systemImage: "house.and.flag")
+                }.accessibilityIdentifier("settings-away")
+            } footer: {
+                Text("What the desktop does while this phone is away from Home.")
+            }
             if model.healthAvailable { HealthSettings(model: model) }
             EmailNotificationSettings(email: email)
             CoachReminderSettings()
