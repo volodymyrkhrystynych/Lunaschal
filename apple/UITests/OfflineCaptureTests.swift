@@ -2938,6 +2938,23 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Fixture arrival"].exists)
     }
 
+    /// A commentary says which fic and chapter it is on, once per place: two of
+    /// its refs are chapters this phone doesn't have, which both come out as
+    /// the fic's title alone and must show once.
+    func testACommentaryNamesItsFicAndChapterInTheFeed() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-journalFeedFixture")
+        app.launch()
+        selectTab(app, "Journal")
+        let pages = app.segmentedControls["journal-page"]
+        XCTAssertTrue(pages.waitForExistence(timeout: 5))
+        pages.buttons["Journal"].tap()
+        XCTAssertTrue(app.staticTexts["Fixture later"].waitForExistence(timeout: 10))
+        let labels = app.staticTexts.matching(identifier: "journal-entry-fic")
+        XCTAssertTrue(labels.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(labels.allElementsBoundByIndex.map(\.label), ["Fixture fic › Fixture chapter", "Fixture fic"])
+    }
+
     /// An entry and its photos can leave the app: Copy and Share on a press of
     /// the card or a thumbnail, and in the photo viewer and the entry screen.
     func testJournalEntriesAndPhotosCanBeCopiedAndShared() {
