@@ -588,7 +588,62 @@ LABEL_TABLE = [
     ('Self-identify: disability status', {'type': 'select', 'options': ['Yes', 'No']}, 'No'),
     ('Self-identify: veteran status', {'type': 'select', 'options': ['Yes', 'No']}, 'No'),
     ('Self-identify: race', {'type': 'select', 'options': ['Yes', 'No']}, None),
+    # someone else's details, whatever the field's own hint says
+    ('Reference name', {'autocomplete': 'name'}, None),
+    ('Referrer email', {'autocomplete': 'email'}, None),
+    ('Emergency contact phone', {'autocomplete': 'tel'}, None),
+    ('Manager email', {'autocomplete': 'email'}, None),
+    ("Supervisor's name", {'autocomplete': 'name'}, None),
+    ('Spouse name', {}, None),
+    ('Current employer phone', {'autocomplete': 'tel'}, None),
+    ('Employer contact email', {'autocomplete': 'email'}, None),
+    ('Verification contact name', {'autocomplete': 'name'}, None),
+    ("Mother's name", {'autocomplete': 'name'}, None),
+    ('Father name', {'autocomplete': 'name'}, None),
+    ('Sibling email', {'autocomplete': 'email'}, None),
+    ("Friend's phone number", {'autocomplete': 'tel'}, None),
+    ('Relative name', {'autocomplete': 'name'}, None),
+    ('Parent phone', {'autocomplete': 'tel'}, None),
+    ('Name of your manager', {'autocomplete': 'name'}, None),
+    # ordinary labels that merely contain one of those words still fill
+    ('Job title (e.g. Product Manager)', {}, None),
+    ('Parent company', {}, None),
+    ('Partner organization', {}, None),
+    ('Phone', {'autocomplete': 'tel'}, TABLE_PROFILE.get('phone')),
+    ('Your name', {'autocomplete': 'name'}, 'Ada Lovelace'),
+    # legal status is the candidate's to say
+    ('Are you authorized to work in Canada?', {}, AUTH),
+    ('Do you have the right to work in Canada?', {}, AUTH),
+    ('Are you a Canadian citizen?', {}, None),
+    ('Are you a permanent resident?', {}, None),
 ]
+
+
+@pytest.mark.parametrize('label', [
+    'Are you authorized to work in Canada?', 'Are you authorised to work in the UK?',
+    'Do you have the right to work in Canada?', 'Are you a Canadian citizen?',
+    'Are you a permanent resident of Canada?', 'Do you hold a work permit?',
+    'Are you eligible to work in the US?',
+])
+def test_legal_status_questions_never_reach_the_model(label, monkeypatch):
+    assert answers.is_sensitive(label)
+    monkeypatch.setattr(answers, 'is_ai_configured', lambda: True)
+    monkeypatch.setattr(answers, 'chat_json', _boom)
+    result = answers.answer_questions([{'label': label, 'type': 'boolean', 'options': ['Yes', 'No']}],
+                                      {'profile': {}, 'answers': []}, JOB)
+    assert result[0]['answer'] == '' and result[0]['sensitive'] is True
+
+
+def test_a_saved_work_authorization_answer_still_matches_its_spelling_variants():
+    bank = [{'question': 'Are you legally authorized to work in Canada?', 'answer': 'Yes, I am authorized'}]
+    assert answers.bank_answer('Are you authorised to work in Canada?', bank) == 'Yes, I am authorized'
+
+
+def test_a_fuzzy_saved_match_is_not_good_enough_for_a_yes_no_or_a_dropdown():
+    bank = [{'question': 'Are you willing to travel for work up to 25 percent', 'answer': 'Yes'}]
+    ask = 'Are you willing to travel for work up to 50 percent?'
+    assert answers.bank_answer(ask, bank) == 'Yes'
+    assert answers.bank_answer(ask, bank, kind='boolean', options=['Yes', 'No']) is None
 
 
 @pytest.mark.parametrize('label', ['City, State', 'Location (City, State)',
@@ -620,6 +675,21 @@ BANK_TABLE = [
     ('What is your disability status?', 'Disability status', 'No', 'No'),
     ('Why do you want to work here?', 'Why do you want to work here?', 'Because.', 'Because.'),
 ]
+
+
+BANK_TABLE += [
+    ('Are you authorized to work in the UK?', 'Are you legally authorized to work in Canada?', 'Yes', None),
+    ('Are you authorized to work in the United States?', 'Are you legally authorized to work in Canada?', 'Yes', None),
+    ('Are you authorized to work in Australia?', 'Are you legally authorized to work in Canada?', 'Yes', None),
+    ('Are you authorised to work in Canada?', 'Are you legally authorized to work in Canada?', 'Yes', 'Yes'),
+]
+
+
+@pytest.mark.parametrize('kind', ['text', 'select', 'boolean'])
+@pytest.mark.parametrize('country', ['the UK', 'the US', 'Australia'])
+def test_legal_status_answers_never_cross_countries(country, kind):
+    bank = [{'question': 'Are you legally authorized to work in Canada?', 'answer': 'Yes'}]
+    assert answers.bank_answer(f'Are you authorized to work in {country}?', bank, kind=kind) is None
 
 
 @pytest.mark.parametrize('asked,saved_q,saved_a,expected', BANK_TABLE,

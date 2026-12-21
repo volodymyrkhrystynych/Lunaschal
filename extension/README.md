@@ -138,17 +138,17 @@ is on the server, and the crawl resumes when the tab reconnects.
 
 ## How it is put together
 
-| file                      | role                                                         |
-| ------------------------- | ------------------------------------------------------------ |
-| `background.js`           | service worker: the only thing that talks to Lunaschal       |
-| `content.js`              | injected on demand; reads and fills the page                 |
-| `lib/fields.js`           | pure: label derivation, field classification. Vitest-covered |
-| `lib/filename.js`         | pure: mirrors `backend/jobs/render.py`'s sanitizer           |
-| `lib/archive.js`          | journal link archive: wall classifier + print runner, tested |
-| `archive.html` / `.js`    | the archive control tab that owns the poll timer             |
-| `lib/canon.js`            | canon wiki crawl: URL check, batch fetch, runner, tested     |
-| `canon.html` / `.js`      | the canon control tab: poll timer, permission, Retry         |
-| `popup.js` / `options.js` | extension pages                                              |
+| file                      | role                                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------ |
+| `background.js`           | service worker: the only thing that talks to Lunaschal                                     |
+| `content.js`              | injected on demand; reads and fills the page                                               |
+| `lib/fields.js`           | pure: label derivation, field classification. Vitest-covered                               |
+| `lib/filename.js`         | pure: mirrors `backend/jobs/render.py`'s sanitizer; background-only, so not web-accessible |
+| `lib/archive.js`          | journal link archive: wall classifier + print runner, tested                               |
+| `archive.html` / `.js`    | the archive control tab that owns the poll timer                                           |
+| `lib/canon.js`            | canon wiki crawl: URL check, batch fetch, runner, tested                                   |
+| `canon.html` / `.js`      | the canon control tab: poll timer, permission, Retry                                       |
+| `popup.js` / `options.js` | extension pages                                                                            |
 
 Three constraints shaped all of it:
 

@@ -69,7 +69,8 @@ _PROFILE_PATTERNS: list[tuple[str, str]] = [
     (r'\b(last name|surname|family name)\b', 'last_name'),
     # Before the address parts: "Legally authorized to work in this country" and
     # "Willing to relocate to another city" name a place but ask something else.
-    (r'\b(work authori[sz]ation|legally authori[sz]ed|eligible to work)\b',
+    (r'\b(work authori[sz]ation|legally authori[sz]ed|authori[sz]ed to work|eligible to work'
+     r'|right to work|entitled to work)\b',
      'work_authorization'),
     (r'\b(relocat(e|ion)|willing to move)\b', 'relocation_willingness'),
     (r'\b(street address|address line 1|address 1|street|mailing address|home address)\b',
@@ -128,11 +129,35 @@ _YES_NO_QUESTION = re.compile(
     r'(are|do|does|did|have|has|had|will|would|can|could|is|were|was|should)\s+(you|your)\b'
 )
 
+# Someone else's details. A field labelled "Reference email" can carry
+# autocomplete="email" and still wants the reference's address, not the
+# candidate's, so neither the hint nor the label patterns are trusted for it.
+_SOMEONE_ALWAYS = (
+    r'\b(references?|referr(er|al|ing)|emergency|spouse|next of kin|guardian|recruiter|'
+    r'contact person|relatives?|relations?|family member|'
+    r'(current|previous|prior|former|last) employer (phone|e-?mail|contact|number|address)|'
+    r'employer contact|verification contact)\b'
+)
+# Words that name a person only when it is their details being asked for:
+# "Manager email" is somebody else's, "Job title (e.g. Product Manager)",
+# "Parent company" and "Partner organization" are not.
+_SOMEONE_ROLES = (
+    r'(?:parent|partner|manager|supervisor|colleague|co-?worker|mentor|professor|teacher|'
+    r'mother|father|mom|dad|sibling|brother|sister|friend)s?'
+)
+_SOMEONE_DETAILS = r'(?:name|e-?mail|phone|telephone|mobile|cell|number|contact|address|relationship)'
+_ABOUT_SOMEONE_ELSE = re.compile(
+    _SOMEONE_ALWAYS
+    + rf"|\b{_SOMEONE_ROLES}(?:'s|\s+s|s')?\s+{_SOMEONE_DETAILS}\b"
+    + rf"|\b{_SOMEONE_DETAILS}\s+(?:of|for)\s+(?:your\s+|a\s+|the\s+)?{_SOMEONE_ROLES}\b"
+)
+
 # Labels that merely mention a profile word. "How did you hear about us?
 # (Company website)" is not asking for a website; "Start date of your most
 # recent role" is not asking when you can start.
 _NOT_A_PROFILE_FIELD = re.compile(
-    r'\bhow did you (hear|find|learn)\b|\breferr(ed|al)\b'
+    r'\bhow did you (hear|find|learn)\b|\breferr(ed|al|er|ing)\b|\breferences?\b'
+    r'|\b(emergency|spouse|supervisor|manager)\b.*\b(name|e-?mail|phone|contact)\b'
     r'|\bsalary history\b|\b(current|previous|prior|last) (salary|compensation|pay)\b'
 )
 
@@ -155,7 +180,9 @@ _SENSITIVE = re.compile(
     r'|(person|people) of colou?r|religio(n|us)|marital status|pregnan(t|cy)|neurodiver(gent|se|sity)'
     r'|sponsor(ship)?|visa|criminal|convict(ed|ion)?|felony|offen[cs]e|arrest(s|ed)?|misdemeanou?r|background check'
     r'|national origin|nationality|social (insurance|security)|ssn|sin'
-    r'|citizenship|immigration|date of birth|birth ?date|age)\b'
+    r'|citizen(ship)?|permanent residen(t|ts|cy)|landed immigrant|immigration|work permit'
+    r'|authori[sz]ed to work|work authori[sz]ation|eligible to work|right to work|entitled to work'
+    r'|date of birth|birth ?date|age)\b'
 )
 
 
@@ -180,6 +207,13 @@ _SENSITIVE_STEMS = {
     'religious': 'religion', 'pregnant': 'pregnancy', 'ssn': 'social security',
     'sin': 'social insurance', 'misdemeanour': 'misdemeanor',
     'arrests': 'arrest', 'arrested': 'arrest',
+    # One subject, however the form words it, so a saved "Work authorization"
+    # still lines up with "Are you authorized to work in Canada?".
+    'authorized to work': 'work authorization', 'authorised to work': 'work authorization',
+    'work authorisation': 'work authorization', 'eligible to work': 'work authorization',
+    'right to work': 'work authorization', 'entitled to work': 'work authorization',
+    'citizen': 'citizenship', 'permanent residents': 'permanent resident',
+    'permanent residency': 'permanent resident',
 }
 
 
@@ -229,6 +263,10 @@ def _candidate_slugs(label: str, autocomplete: str):
     """
     token = (autocomplete or '').strip().lower().split(' ')[-1] if autocomplete else ''
     from_hint = _AUTOCOMPLETE_SLUGS.get(token)
+    if _ABOUT_SOMEONE_ELSE.search(label):
+        # Somebody else's name, email or phone: not the candidate's, whatever
+        # the field's own hint says.
+        return
     if from_hint == 'website':
         # autocomplete="url" says "a URL", not whose. The label says which.
         named = next((s for p, s in _PROFILE_PATTERNS
@@ -435,10 +473,33 @@ def _similarity(a: str, b: str) -> float:
     return len(ta & tb) / min(len(ta), len(tb))
 
 
-BANK_MATCH_THRESHOLD = 0.7
+_SUBJECT_STOPWORDS = frozenset(
+    'a an any are do does did have has had is was were will would can could should '
+    'you your the what whether please ever currently legally in to of for or and '
+    'if at be been being now future require need'.split())
 
 
-def bank_answer(question: str, bank: list[dict]) -> str | None:
+def _subject_tokens(text: str) -> frozenset[str]:
+    """What a sensitive question is about, down to the country it names.
+
+    A sensitive phrase counts as one token whatever its spelling, the little
+    words are dropped, and everything left must agree: "authorized to work in
+    Canada" and "authorized to work in the UK" are different questions.
+    """
+    norm = _normalize(text)
+    norm = _SENSITIVE.sub(
+        lambda m: _SENSITIVE_STEMS.get(m.group(0), m.group(0)).replace(' ', '_'), norm)
+    return frozenset(t for t in norm.split() if t not in _SUBJECT_STOPWORDS)
+
+
+BANK_MATCH_THRESHOLD = 0.8
+# A yes/no or a dropdown has no wording of its own to check a wrong match
+# against, so it must be (almost) the same question.
+BANK_STRICT_THRESHOLD = 0.95
+
+
+def bank_answer(question: str, bank: list[dict], *, kind: str = 'text',
+                options: list[str] | None = None) -> str | None:
     """The saved answer whose question means the same thing, or None.
 
     The two questions must also be about the same sensitive subject, or both
@@ -454,16 +515,25 @@ def bank_answer(question: str, bank: list[dict]) -> str | None:
         # license?" either, though the two share most of their words.
         if _sensitive_terms(entry.get('question', '')) != subjects:
             continue
+        if subjects and _subject_tokens(question) != _subject_tokens(entry.get('question', '')):
+            # Legal status and the like: the same words about the same place,
+            # never a near miss. Canada's answer is not the UK's.
+            continue
         score = _similarity(question, entry.get('question', ''))
+        if subjects:
+            score = 1.0  # identical subject tokens, checked above
         if score > best_score:
             best, best_score = entry, score
-    return best['answer'] if best and best_score >= BANK_MATCH_THRESHOLD else None
+    strict = kind in ('select', 'boolean') or options or subjects
+    needed = BANK_STRICT_THRESHOLD if strict else BANK_MATCH_THRESHOLD
+    return best['answer'] if best and best_score >= needed else None
 
 
-# Recorded answers worth reusing: the ones a person wrote or kept. A model's
-# draft that went into a form unedited is a guess, and reusing it on the next
-# form would launder it into a "saved answer" the candidate never gave.
-_REUSABLE_SOURCES = ('profile', 'bank', 'edited', 'typed')
+# Recorded answers worth reusing: only a person's own words. A model's draft
+# that went into a form unedited is a guess, and so is a 'profile' or 'bank'
+# fill: the latter can be a fuzzy match to a different question, and reusing it
+# would turn a wrong match into a "saved answer" the candidate never gave.
+_REUSABLE_SOURCES = ('edited', 'typed')
 
 
 def recorded_answer_bank(db) -> list[dict]:
@@ -571,7 +641,7 @@ def answer_questions(
         if direct:
             resolved.append({'answer': direct, 'source': 'profile'})
             continue
-        saved = bank_answer(label, bank)
+        saved = bank_answer(label, bank, kind=kind, options=options)
         if saved:
             saved = _fit(saved, kind, options)
         if saved:

@@ -738,16 +738,95 @@
     el.style.maxHeight = `${Math.max(80, Math.min(view.height * 0.6, Math.max(above, below) - 20))}px`;
   }
 
-  /** Follow the outer page's scrolling, which the frame gets no event for. */
+  /**
+   * Run `check` every `ms` while something is still changing, and stop after
+   * `maxIdle` quiet ticks in a row (never while the tab is hidden). A page
+   * that has settled costs nothing; any sign of life — a tap, a key, a
+   * return to the tab, the address changing — starts it again. `check`
+   * returns true when it saw a change.
+   */
+  function pollWhileActive(check, ms, maxIdle, { watchDom = false } = {}) {
+    let timer = null;
+    let idle = 0;
+    async function tick() {
+      timer = null;
+      if (document.hidden) return;
+      let changed = false;
+      try {
+        changed = await check();
+      } catch {
+        changed = false;
+      }
+      idle = changed ? 0 : idle + 1;
+      if (idle < maxIdle) timer = setTimeout(tick, ms);
+    }
+    function wake() {
+      idle = 0;
+      if (!timer && !document.hidden) timer = setTimeout(tick, ms);
+    }
+    for (const type of [
+      'pointerdown',
+      'touchstart',
+      'keydown',
+      'focus',
+      'visibilitychange',
+      'popstate',
+      'hashchange',
+      'resize',
+      'scroll',
+      'wheel',
+    ]) {
+      addEventListener(type, wake, { passive: true, capture: true });
+    }
+    // A SPA changes the address with pushState, which a content script (an
+    // isolated world) cannot hook and which fires no event of its own. The
+    // Navigation API reports it where it exists; elsewhere a debounced
+    // observer on the document wakes us, since a route change redraws the page.
+    try {
+      if (typeof navigation !== 'undefined' && navigation.addEventListener) {
+        navigation.addEventListener('navigate', wake);
+      }
+    } catch {
+      /* not available */
+    }
+    if (watchDom && typeof MutationObserver !== 'undefined') {
+      let pending = null;
+      const observe = () => {
+        if (!document.body) return false;
+        new MutationObserver(() => {
+          if (pending) return;
+          pending = setTimeout(() => {
+            pending = null;
+            wake();
+          }, 500);
+        }).observe(document.body, { childList: true, subtree: true });
+        return true;
+      };
+      if (!observe())
+        addEventListener('DOMContentLoaded', observe, { once: true });
+    }
+    wake();
+    return wake;
+  }
+
+  /**
+   * Follow the outer page's scrolling, which the frame gets no event for. It
+   * stops once the frame has held still for a few seconds, and starts again
+   * on the next touch or when the frame comes back into view.
+   */
   function followFrame() {
     if (!embedded) return;
-    setInterval(async () => {
-      if (document.hidden) return;
-      const was = JSON.stringify(frameView);
-      await measureFrame();
-      if (JSON.stringify(frameView) === was) return;
-      placeBar();
-    }, 400);
+    pollWhileActive(
+      async () => {
+        const was = JSON.stringify(frameView);
+        await measureFrame();
+        if (JSON.stringify(frameView) === was) return false;
+        placeBar();
+        return true;
+      },
+      400,
+      8
+    );
   }
 
   async function placeBar() {
@@ -1191,7 +1270,18 @@
     showWhenThereIsAForm();
   }
   watchAddress();
-  setInterval(watchAddress, 1000);
+  // Quiet for a minute and the page is not going anywhere: stop looking until
+  // somebody touches it. Idle while hidden, so a backgrounded tab costs nothing.
+  pollWhileActive(
+    () => {
+      const before = seenUrl;
+      watchAddress();
+      return seenUrl !== before;
+    },
+    1000,
+    60,
+    { watchDom: true }
+  );
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const actions = {
