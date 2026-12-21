@@ -101,11 +101,15 @@ def first_visit(fixes, roles, day: str, now: float) -> dict | None:
 
 
 def _hand_switch_after(db, day: str, since: float) -> bool:
-    """A switch the user made themselves (not one of ours) at or after the
-    automatic arrival, within the day. That is the user's word on the day."""
+    """Whether the user's own latest switch (not one of ours) at or after the
+    automatic arrival, within the day, contradicts the trail: it is anything
+    but `work`. A hand `work` after the arrival agrees with what we wrote, so
+    it must not silence the departure edge; a `mix` or `leisure` is the user's
+    word on the day and releases it."""
     _, end = day_bounds(day)
-    return db.execute("SELECT 1 FROM activity_states WHERE id NOT LIKE 'trail-%' AND at>=? AND at<?",
-                      (int(since), end)).fetchone() is not None
+    row = db.execute("SELECT state FROM activity_states WHERE id NOT LIKE 'trail-%' AND at>=? AND at<?"
+                     ' ORDER BY at DESC, id DESC LIMIT 1', (int(since), end)).fetchone()
+    return row is not None and row['state'] != 'work'
 
 
 def sync_activity(db, day: str, fixes, *, now: float | None = None) -> dict | None:
@@ -115,7 +119,11 @@ def sync_activity(db, day: str, fixes, *, now: float | None = None) -> dict | No
     moves the existing switch rather than adding another. Like the calendar
     half, a hand edit releases the day for good: a switch the user made after
     the arrival, or a day whose calendar occurrence was released, is left
-    alone and nothing here is written or moved."""
+    alone and nothing here is written or moved. A day whose occurrence the
+    user had already moved is recorded as released by `sync_day`, so it counts
+    the same way. A hand switch only releases the day when the latest one
+    after the arrival is not `work`: tapping work at 09:05 agrees with the
+    trail and leaves the departure edge free to fire."""
     now = time.time() if now is None else now
     seen = first_visit(fixes, roles_for_day(list_periods(db), day), day, now)
     if seen is None:
@@ -198,6 +206,14 @@ def sync_day(db, day: str, fixes, *, now: float | None = None) -> dict | None:
     else:
         found = _candidate(db, day, seen['arrived'], seen['departed'])
         if found == 'skip':
+            # The user's own move: record the day as released so the activity
+            # half (and every later tick) treats it as theirs, no re-query.
+            db.execute(
+                'INSERT INTO work_attendance (day_key, event_id, occurrence_date, created_event, place_name,'
+                ' written_time, written_end_time, released, updated_at) VALUES (?,NULL,NULL,0,?,NULL,NULL,1,?)'
+                ' ON CONFLICT(day_key) DO UPDATE SET released=1, updated_at=excluded.updated_at',
+                (day, seen['place'], stamp))
+            db.commit()
             return None
         event_id = found['id'] if found else None
         occurrence = day if found else None
