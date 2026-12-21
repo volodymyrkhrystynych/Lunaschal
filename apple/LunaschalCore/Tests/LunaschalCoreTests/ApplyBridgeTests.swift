@@ -32,6 +32,55 @@ final class ApplyBridgeTests: XCTestCase {
         }
     }
 
+    /// Not the whole of /api/jobs/: only the routes the extension's own code
+    /// calls, each with its own method.
+    func testAllowsExactlytheRoutesTheExtensionUses() throws {
+        let allowed: [(String, String)] = [
+            ("GET", "/api/jobs/profile"),
+            ("GET", "/api/jobs/applications?status=ready"),
+            ("GET", "/api/jobs/applications/for-url?url=https%3A%2F%2Fx.test%2F1"),
+            ("GET", "/api/jobs/applications/01HABC"),
+            ("POST", "/api/jobs/applications/01HABC/answers"),
+            ("GET", "/api/jobs/applications/01HABC/recorded-answers"),
+            ("POST", "/api/jobs/applications/01HABC/recorded-answers"),
+            ("POST", "/api/jobs/applications/01HABC/fill-runs"),
+            ("GET", "/api/jobs/resumes/01HXYZ/download.pdf"),
+        ]
+        for (method, path) in allowed {
+            XCTAssertNoThrow(try ApplyBridge.call(from: ["type": "api", "method": method, "path": path]), "\(method) \(path)")
+        }
+    }
+
+    func testRefusesOtherJobsRoutes() {
+        let refused: [(String, String)] = [
+            ("POST", "/api/jobs"),
+            ("GET", "/api/jobs"),
+            ("GET", "/api/jobs/settings"),
+            ("POST", "/api/jobs/profile"),
+            ("POST", "/api/jobs/applications"),
+            ("POST", "/api/jobs/applications/01HABC"),
+            ("GET", "/api/jobs/applications/01HABC/answers"),
+            ("POST", "/api/jobs/applications/01HABC/resume"),
+            ("POST", "/api/jobs/resumes/01HXYZ/download.pdf"),
+            ("GET", "/api/jobs/resumes/01HXYZ/download.exe"),
+            ("GET", "/api/jobs/resumes/01HXYZ"),
+            ("GET", "/api/jobs/applications/01H%2FABC/recorded-answers"),
+            ("GET", "/api/jobs/applications/01HABC/recorded-answers/"),
+            ("GET", "/api/jobs/discovery/sources"),
+        ]
+        for (method, path) in refused {
+            XCTAssertThrowsError(try ApplyBridge.call(from: ["type": "api", "method": method, "path": path]), "\(method) \(path)")
+        }
+    }
+
+    func testAReplyTooLargeToPassOnIsAnErrorNotAHugeString() {
+        let big = Data(count: ApplyBridge.maxBinaryBytes + 1)
+        let reply = ApplyBridge.reply(status: 200, contentType: "application/pdf", data: big)
+        XCTAssertEqual(reply["status"] as? Int, 413)
+        XCTAssertNil(reply["base64"])
+        XCTAssertNotNil(reply["error"] as? String)
+    }
+
     func testRefusesOtherMethodsAndOtherMessages() {
         XCTAssertThrowsError(try ApplyBridge.call(from: ["type": "api", "method": "DELETE", "path": "/api/jobs/applications/A1"]))
         XCTAssertThrowsError(try ApplyBridge.call(from: ["type": "status"]))

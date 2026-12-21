@@ -36,13 +36,22 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": [
-        "lib/fields.js",
-        "lib/filename.js",
-        "lib/fill.js",
-        "lib/overlay.js"
-      ],
-      "matches": ["https://*/*"]
+      "resources": ["lib/fields.js", "lib/fill.js", "lib/overlay.js"],
+      "matches": [
+        "https://boards.greenhouse.io/*",
+        "https://job-boards.greenhouse.io/*",
+        "https://boards.eu.greenhouse.io/*",
+        "https://job-boards.eu.greenhouse.io/*",
+        "https://jobs.lever.co/*",
+        "https://jobs.eu.lever.co/*",
+        "https://jobs.ashbyhq.com/*",
+        "https://*.myworkdayjobs.com/*",
+        "https://*.icims.com/jobs/*",
+        "https://jobs.smartrecruiters.com/*",
+        "https://apply.workable.com/*",
+        "https://*.bamboohr.com/careers/*",
+        "https://*.bamboohr.com/jobs/*"
+      ]
     }
   ]
 }

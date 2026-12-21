@@ -10,7 +10,9 @@ import FoundationNetworking
 /// Going through the app rather than `fetch` from the extension is what keeps
 /// the password out of the extension, avoids CORS (Flask sends no headers for
 /// it), and sidesteps the cookie a browser extension cannot set. It is also why
-/// the scope is narrow: only `/api/jobs/` is reachable, with GET and POST. The
+/// the scope is narrow: only the handful of routes `lib/apply.js` and the
+/// Safari `background.js` use (see `isAllowed`), each with the one or two
+/// methods it needs, rather than everything under `/api/jobs/`. The
 /// extension's own code is the only sender, but a content script runs inside
 /// pages nobody vetted, and nothing it relays should be able to reach the
 /// journal, the chat or the settings through this door.
@@ -30,6 +32,33 @@ public enum ApplyBridge {
     static let allowedMethods: Set<String> = ["GET", "POST"]
     static let allowedPrefix = "api/jobs/"
 
+    /// A resume PDF larger than this is refused rather than base64'd into a
+    /// native message (about a third bigger again, and held in memory twice).
+    public static let maxBinaryBytes = 10 * 1024 * 1024
+
+    private static func isId(_ s: String) -> Bool {
+        !s.isEmpty && s.count <= 64
+            && s.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    }
+
+    /// The exact routes the extension calls, by method. `segments` are the
+    /// path after `api/jobs/`, query already removed and percent-decoded.
+    static func isAllowed(method: String, segments s: [String]) -> Bool {
+        let get = method == "GET", post = method == "POST"
+        if s.count == 1 { return get && (s[0] == "profile" || s[0] == "applications") }
+        if s.count == 2 { return get && s[0] == "applications" && (s[1] == "for-url" || isId(s[1])) }
+        guard s.count == 3, isId(s[1]) else { return false }
+        if s[0] == "applications" {
+            if post { return ["answers", "recorded-answers", "fill-runs"].contains(s[2]) }
+            return get && s[2] == "recorded-answers"
+        }
+        if s[0] == "resumes", get {
+            let parts = s[2].split(separator: ".", omittingEmptySubsequences: false)
+            return parts.count == 2 && parts[0] == "download" && ["pdf", "docx", "txt"].contains(String(parts[1]))
+        }
+        return false
+    }
+
     /// The one message type there is: `{type: "api", method, path, body}`.
     public static func call(from message: [String: Any]) throws -> Call {
         guard message["type"] as? String == "api", let rawPath = message["path"] as? String else {
@@ -42,10 +71,12 @@ public enum ApplyBridge {
         while path.hasPrefix("/") { path.removeFirst() }
         let pathOnly = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
         let decoded = pathOnly.removingPercentEncoding ?? pathOnly
+        let pieces = decoded.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard pathOnly.hasPrefix(allowedPrefix),
-              !decoded.split(separator: "/").contains(".."),
+              !pieces.contains(".."), !pieces.contains("."), !pieces.contains(""),
               !decoded.contains("\\"),
-              !path.contains("#")
+              !path.contains("#"),
+              isAllowed(method: method, segments: Array(pieces.dropFirst(2)))
         else { throw Refusal.notAllowed(rawPath) }
 
         var body: Data?
@@ -61,6 +92,9 @@ public enum ApplyBridge {
     /// so the script can say what the server said rather than "failed".
     public static func reply(status: Int, contentType: String?, data: Data) -> [String: Any] {
         var out: [String: Any] = ["status": status]
+        if data.count > maxBinaryBytes {
+            return failure("The reply is too large to pass to Safari (\(data.count / 1024 / 1024) MB).", status: 413)
+        }
         let type = (contentType ?? "").lowercased()
         if type.contains("json") || type.isEmpty {
             if data.isEmpty {

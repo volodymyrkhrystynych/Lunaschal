@@ -40,6 +40,12 @@ async function api(path, { method = 'GET', body } = {}) {
   return reply.json ?? null;
 }
 
+// A resume is a page or two. Anything past this is not one, and a base64 string
+// that size would be copied through the native bridge, the message channel and
+// a Blob for no reason (the app refuses past 10 MB itself; this is the second
+// check, on what actually arrived).
+const MAX_RESUME_BASE64 = 14 * 1024 * 1024;
+
 async function fetchResume(versionId, ext = 'pdf') {
   const reply = await native({
     type: 'api',
@@ -50,6 +56,12 @@ async function fetchResume(versionId, ext = 'pdf') {
     throw new Error(
       reply.json?.error || reply.error || 'Could not download the resume.'
     );
+  }
+  if (
+    typeof reply.base64 !== 'string' ||
+    reply.base64.length > MAX_RESUME_BASE64
+  ) {
+    throw new Error('The resume is too large to attach from Safari.');
   }
   return {
     base64: reply.base64,
