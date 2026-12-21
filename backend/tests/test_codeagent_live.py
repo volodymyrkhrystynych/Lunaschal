@@ -325,3 +325,128 @@ def test_time_limit_is_checked_often(client, monkeypatch):
                              'SELECT count(*) FROM c')
     assert not ev['ok'] and 'time limit' in text
     assert _t.monotonic() - started < 1.0
+
+
+# ------------------------------------------------- per-table column allowlist
+
+def _visible(table, where=''):
+    text, ev = live.db_query(f'SELECT * FROM {table} {where}')
+    assert ev['ok'], text
+    lines = text.splitlines()
+    cols = lines[0].split(' | ')
+    assert len(lines) > 1, f'{table} has no row to check'
+    return {c for c, v in zip(cols, lines[1].split(' | ')) if v != 'NULL'}
+
+
+def test_llm_job_payload_and_error_are_not_readable(client):
+    db = get_db()
+    db.execute("INSERT INTO llm_jobs (id, kind, payload, status, error, created_at) "
+               "VALUES ('pj','journal.polish','{\"raw\":\"my diary secret\"}','error',"
+               "'failed on: my diary secret',1)")
+    db.commit()
+    text, ev = live.db_query('SELECT * FROM llm_jobs')
+    assert ev['ok'] and 'diary secret' not in text and 'pj | journal.polish' in text
+    for sql in ("SELECT payload FROM llm_jobs", "SELECT error FROM llm_jobs",
+                "SELECT * FROM llm_jobs WHERE payload LIKE '%diary%'",
+                "SELECT id FROM llm_jobs WHERE error LIKE '%diary%'"):
+        text, ev = live.db_query(sql)
+        assert 'diary secret' not in text
+        assert not ev['count'] if ev['ok'] and 'WHERE' in sql else True
+    assert live.db_query("SELECT count(*) FROM llm_jobs WHERE payload LIKE '%diary%'")[0].endswith('0')
+
+
+def test_every_allowlisted_table_only_exposes_allowlisted_columns(client):
+    db = get_db()
+    for table, allowed in live.COLUMN_ALLOWLIST.items():
+        if table.startswith('sqlite_'):
+            continue
+        cols = [r[1] for r in db.execute(f'PRAGMA table_info({table})')]
+        assert cols, table
+        hidden = [c for c in cols if c not in allowed]
+        names = ', '.join(f'"{c}"' for c in hidden)
+        if not hidden:
+            continue
+        # the authorizer, not the data, decides: every hidden column is IGNOREd
+        for c in hidden:
+            assert live._authorizer(sqlite3.SQLITE_READ, table, c, 'main', None) == sqlite3.SQLITE_IGNORE
+        for c in cols:
+            if c in allowed:
+                assert live._authorizer(sqlite3.SQLITE_READ, table, c, 'main', None) == sqlite3.SQLITE_OK
+        assert names
+
+
+@pytest.mark.parametrize('table,col', [
+    ('llm_jobs', 'payload'), ('llm_jobs', 'error'),
+    ('fanfic_browser_requests', 'html'), ('fanfic_browser_requests', 'url'),
+    ('fanfic_browser_requests', 'final_url'),
+    ('newspaper_issues', 'markup'),
+    ('agent_tasks', 'prompt'), ('agent_tasks', 'pending_input'), ('agent_tasks', 'plan'),
+    ('agent_tasks', 'test_output'), ('agent_tasks', 'title'), ('agent_tasks', 'summary'),
+    ('agent_task_events', 'payload'),
+    ('agent_approvals', 'request'), ('agent_approvals', 'response'),
+    ('merged_prs', 'body'),
+    ('knowledge_docpacks', 'source_url'),
+    ('knowledge_downloads', 'meta4_url'), ('knowledge_downloads', 'source_url'),
+    ('fanfic_collection_scans', 'remaining_urls'), ('fanfic_collection_scans', 'username'),
+])
+def test_content_and_url_columns_are_hidden(table, col):
+    assert col not in live.COLUMN_ALLOWLIST[table]
+    assert live._authorizer(sqlite3.SQLITE_READ, table, col, 'main', None) == sqlite3.SQLITE_IGNORE
+
+
+def test_a_new_column_is_hidden_by_default():
+    assert live._authorizer(sqlite3.SQLITE_READ, 'llm_jobs', 'brand_new_col', 'main', None) \
+        == sqlite3.SQLITE_IGNORE
+
+
+def test_operational_columns_still_read(client):
+    db = get_db()
+    db.execute("INSERT INTO llm_jobs (id, kind, status, attempts, created_at) "
+               "VALUES ('ok1','x','pending',2,1)")
+    db.commit()
+    assert {'id', 'kind', 'status', 'attempts'} <= _visible('llm_jobs', "WHERE id='ok1'")
+
+
+@pytest.mark.parametrize('sql', [
+    "SELECT * FROM dbstat", "SELECT name, pgsize FROM dbstat",
+    "SELECT * FROM sqlite_dbpage", "SELECT * FROM dbstat('main')",
+])
+def test_dbstat_is_denied(client, sql):
+    assert not live.db_query(sql)[1]['ok']
+
+
+def test_dbstat_denied_by_the_authorizer_even_as_unknown_name():
+    assert live._authorizer(sqlite3.SQLITE_READ, 'dbstat', 'name', 'main', None,
+                            real_tables=set()) == sqlite3.SQLITE_DENY
+
+
+# --------------------------------------------------------- redaction forms
+
+@pytest.mark.parametrize('text,leaked', [
+    ('Authorization: Basic dXNlcjpodW50ZXIyc2VjcmV0', 'dXNlcjpodW50ZXIyc2VjcmV0'),
+    ('authorization: Basic dXNlcjpodW50ZXIyc2VjcmV0', 'dXNlcjpodW50ZXIyc2VjcmV0'),
+    ('Proxy-Authorization: Basic abcdEFGH12345', 'abcdEFGH12345'),
+    ('Cookie: a=firstvalue1; b=secondvalue2', 'secondvalue2'),
+    ('Cookie: a=firstvalue1; b=secondvalue2', 'firstvalue1'),
+    ('Set-Cookie: sid=abc123xyz; Path=/; HttpOnly', 'abc123xyz'),
+    ('fetching https://user:hunter2pw@example.com/path', 'hunter2pw'),
+    ('fetching https://ghp1234tokenonly@example.com/x', 'ghp1234tokenonly'),
+    ('sessionid=abcdef123456', 'abcdef123456'),
+    ('session_id: abcdef123456', 'abcdef123456'),
+    ('login failed, password hunter2', 'hunter2'),
+])
+def test_redact_header_userinfo_session_and_bare_password_forms(text, leaked):
+    out = live.redact(text)
+    assert leaked not in out and '[redacted]' in out
+
+
+def test_redact_cookie_header_keeps_following_lines():
+    out = live.redact('Cookie: a=1; b=2\nnext line stays')
+    assert out.endswith('next line stays') and 'b=2' not in out
+
+
+@pytest.mark.parametrize('text', ['token_count=5', 'monkey=banana', 'keyboard=us',
+                                  'visit https://example.com/a@b is fine?'.replace('@b', ''),
+                                  'passwords table checked'])
+def test_redact_leaves_lookalikes_alone(text):
+    assert live.redact(text) == text

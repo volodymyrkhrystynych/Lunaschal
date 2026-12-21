@@ -51,43 +51,91 @@ SETTINGS_ALLOWLIST = (
     'inference_paused', 'newspapers_auto_download', 'code_agent_web',
 )
 
-# The tables the agent may read: an ALLOWLIST of operational ones (queues,
-# progress and status ledgers, the model service's and the agent's own rows).
-# Everything else is refused by default: the user's content (journal, email,
-# chat, food, spending, location, health, writing, ...), every FTS and shadow
-# table, credentials and profile text. A new table is invisible until somebody
-# decides it is operational; a bug in a content feature is debugged from its
-# job rows, logs and statuses, never from the user's words.
-ALLOWED_TABLES = frozenset({
-    'llm_jobs', 'server_oddities', 'server_oddity_days', 'server_oddity_scans',
-    'newspaper_downloads', 'newspaper_issues', 'newspaper_frontpages',
-    'knowledge_downloads', 'knowledge_archives', 'knowledge_docpacks',
-    'agent_tasks', 'agent_task_events', 'agent_approvals', 'agent_task_issues',
-    'merged_prs', 'mobile_sync_state', 'fanfic_site_limits', 'fanfic_watched_scans',
-    'fanfic_bookmark_scans', 'fanfic_collection_scans', 'fanfic_browser_requests',
-    'job_email_scans',
-    'settings',
-    # the schema itself, for db_schema and for reading a column list
-    'sqlite_master', 'sqlite_schema',
-})
+# The tables the agent may read, and for each the COLUMNS it may read: an
+# allowlist at both levels. These are operational tables (queues, progress and
+# status ledgers, the model service's and the agent's own rows), and even there
+# a column is hidden (reads as NULL, so `SELECT *` still works) unless it is
+# named here — `llm_jobs.payload` carries the raw journal and food text a job
+# was enqueued with, `fanfic_browser_requests.html` a whole fetched page,
+# `agent_tasks.prompt` the user's words. A column added later is invisible until
+# somebody decides it is operational. Everything not a key here is refused
+# outright: the user's content (journal, email, chat, food, spending, location,
+# health, writing, ...), every FTS and shadow table, credentials and profile
+# text. A bug in a content feature is debugged from job ids, statuses and logs,
+# never from the user's words; free-text errors reach the agent only through
+# the redacted inference_activity / server_oddities paths.
+_TS = ('created_at', 'updated_at', 'started_at', 'finished_at')
+COLUMN_ALLOWLIST: dict[str, frozenset] = {t: frozenset(c) for t, c in {
+    'llm_jobs': ('id', 'kind', 'target_id', 'status', 'priority', 'cancels', 'attempts') + _TS,
+    'server_oddities': ('fingerprint', 'unit', 'kind', 'template', 'sample', 'frame', 'status',
+                        'total_count', 'last_scan_count', 'note', 'note_written_at',
+                        'first_seen', 'last_seen'),
+    'server_oddity_days': ('fingerprint', 'day_key', 'count'),
+    'server_oddity_scans': ('id', 'since_ts', 'until_ts', 'journal_available', 'event_count',
+                            'created_at'),
+    'newspaper_downloads': ('id', 'date', 'status', 'attempts', 'next_attempt_at', 'error') + _TS,
+    'newspaper_issues': ('id', 'date', 'byte_size', 'page_count', 'revision', 'last_read_at',
+                         'created_at'),
+    'newspaper_frontpages': ('id', 'paper', 'date', 'created_at'),
+    'knowledge_downloads': ('id', 'zim_name', 'filename', 'total_bytes', 'downloaded_bytes',
+                            'status', 'error') + _TS,
+    'knowledge_archives': ('id', 'filename', 'language', 'zim_date', 'flavour', 'size',
+                           'article_count', 'kind', 'kind_source', 'enabled',
+                           'has_fulltext_index', 'has_title_index', 'health', 'health_error',
+                           'expected_size', 'scanned_at', 'created_at', 'updated_at'),
+    'knowledge_docpacks': ('id', 'registry', 'name', 'version', 'filename', 'size',
+                           'chunk_count', 'enabled', 'created_at', 'updated_at'),
+    'agent_tasks': ('id', 'repo_id', 'harness', 'status', 'phase', 'base_branch', 'base_sha',
+                    'head_sha', 'diff_stat', 'test_exit', 'pr_url', 'error') + _TS,
+    'agent_task_events': ('id', 'task_id', 'seq', 'kind', 'created_at'),
+    'agent_approvals': ('id', 'task_id', 'kind', 'status', 'created_at', 'answered_at'),
+    'agent_task_issues': ('id', 'task_id', 'number', 'url', 'created_at'),
+    'merged_prs': ('repo', 'number', 'merged_at', 'entry_id', 'summarized_at', 'created_at'),
+    'mobile_sync_state': ('id', 'history_floor', 'created_at'),
+    'fanfic_site_limits': ('domain', 'request_interval', 'retrieval_mode', 'browser_seen',
+                           'next_request', 'cooldown_until', 'strikes', 'paused', 'reason'),
+    'fanfic_watched_scans': ('domain', 'next_page', 'found', 'imported', 'already_in_library',
+                             'last_error', 'pass_started_at', 'updated_at'),
+    'fanfic_bookmark_scans': ('domain', 'next_page', 'found', 'imported', 'already_in_library',
+                              'last_error', 'pass_started_at', 'updated_at'),
+    'fanfic_collection_scans': ('id', 'site', 'collection', 'status', 'found', 'imported',
+                                'skipped', 'pages', 'error', 'retry_after', 'attempts',
+                                'pass_started_at', 'updated_at'),
+    'fanfic_browser_requests': ('id', 'fic_id', 'scan_id', 'status', 'attempt_id',
+                                'lease_until', 'created_at'),
+    'job_email_scans': ('email_id', 'scanned_at', 'matched'),
+    # the schema itself (db_schema, reading a column list). Its rows name every
+    # table in the file, including ones that are refused; that is documented
+    # and accepted, the DDL is in the repo anyway.
+    'sqlite_master': ('type', 'name', 'tbl_name', 'sql'),
+    'sqlite_schema': ('type', 'name', 'tbl_name', 'sql'),
+    'settings': SETTINGS_ALLOWLIST,
+}.items()}
+ALLOWED_TABLES = frozenset(COLUMN_ALLOWLIST)
 
 # Table-valued and other functions that reach outside the allowlist.
 _DENIED_FUNCTION_PREFIXES = ('pragma_', 'load_extension', 'readfile', 'writefile')
-
-# Inside an allowed table a column that reads like a credential still comes
-# back NULL. Deliberately broad: a missed secret costs a lot. `settings` is
-# stricter: only SETTINGS_ALLOWLIST columns are visible at all.
-_SECRET_COLUMN = re.compile(
-    r'(token|secret|passw|cookie|credential|key$|_key|network_code)', re.I)
+# Virtual tables that exist without a sqlite_master row (so the CTE-alias rule
+# below would wave them through) and describe the file's layout.
+_DENIED_TABLE_PREFIXES = _DENIED_FUNCTION_PREFIXES + ('dbstat', 'sqlite_dbpage')
 
 _SECRET_TEXT = [
+    # whole header values, to the end of the line: `Cookie: a=1; b=2` and
+    # `Authorization: Basic <b64>` carry the credential past the first token.
+    (re.compile(r'(?i)\b(cookie|set-cookie|authorization|proxy-authorization)(["\']?\s*:\s*)[^\r\n]+'),
+     r'\1\2[redacted]'),
+    # user:password@ (or token@) in a URL
+    (re.compile(r'(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@]+@'), r'\1[redacted]@'),
+    # a bare "password hunter2" with no separator
+    (re.compile(r'(?i)\b(password|passwd|passphrase)(\s+)(?!is\b)["\']?[^\s"\',;]+'),
+     r'\1\2[redacted]'),
     (re.compile(r'(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}'), 'Bearer [redacted]'),
     (re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}'), '[jwt redacted]'),
     (re.compile(r'\b(?:sk|tvly|ghp|github_pat|xox[bp])[-_][A-Za-z0-9_-]{12,}'), '[key redacted]'),
     # env-style names too (LLAMA_API_KEY=x, github_agent_token=x, JWT_SECRET=y):
     # \b does not fire after an underscore, so the name is matched whole.
     (re.compile(r'(?i)([A-Za-z0-9_-]*(?:api[_-]?key|[_-]key|token|secret|password|passwd|cookie'
-                r'|authorization))(["\']?\s*[=:]\s*["\']?)[^\s"\',;&]+'), r'\1\2[redacted]'),
+                r'|authorization|session[_-]?id|sessid))(["\']?\s*[=:]\s*["\']?)[^\s"\',;&]+'), r'\1\2[redacted]'),
 ]
 
 
@@ -359,14 +407,14 @@ def _authorizer(action, arg1, arg2, dbname, source, real_tables=None):
     if action == sqlite3.SQLITE_READ:
         if arg1 not in ALLOWED_TABLES:
             if (real_tables is not None and arg1 not in real_tables
-                    and not str(arg1 or '').lower().startswith(_DENIED_FUNCTION_PREFIXES)):
+                    and not str(arg1 or '').lower().startswith(_DENIED_TABLE_PREFIXES)):
                 return sqlite3.SQLITE_OK
             return sqlite3.SQLITE_DENY
-        if arg1 == 'settings':
-            return sqlite3.SQLITE_OK if arg2 in SETTINGS_ALLOWLIST else sqlite3.SQLITE_IGNORE
-        if arg2 and _SECRET_COLUMN.search(arg2):
-            return sqlite3.SQLITE_IGNORE  # reads as NULL
-        return sqlite3.SQLITE_OK
+        if not arg2:  # count(*) and friends name no column
+            return sqlite3.SQLITE_OK
+        if arg2 in COLUMN_ALLOWLIST[arg1]:
+            return sqlite3.SQLITE_OK
+        return sqlite3.SQLITE_IGNORE  # reads as NULL
     return sqlite3.SQLITE_DENY
 
 

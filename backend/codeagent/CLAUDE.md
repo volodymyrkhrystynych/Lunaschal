@@ -32,7 +32,7 @@ ACP, with its model calls routed through the app's model service. Design record 
   separate `mode=ro` connection behind a SELECT-only authorizer. **Tables are an allowlist**
   (`live.ALLOWED_TABLES`: operational ledgers like `llm_jobs`, `server_oddities*`, `*_downloads`,
   `agent_*`; content, FTS/shadow tables and credentials are denied by default, so a new table stays
-  invisible until allowed); `settings` is a column allowlist (`SETTINGS_ALLOWLIST`, others read NULL);
+  invisible until allowed); **every** allowed table is also a **column** allowlist (`live.COLUMN_ALLOWLIST`; any other column reads NULL, so `SELECT *` works, and a new column is hidden until allowed): `llm_jobs.payload`/`error` (raw journal/food text), page `html`, prompts, plans, event payloads, markup, URLs are never readable; `settings` uses `SETTINGS_ALLOWLIST`; `dbstat`/`sqlite_dbpage` are denied (`sqlite_master` stays readable for the schema tools and so lists every table name);
   `pragma_*` functions are denied; journals go through the fixed unit allowlist; a call is charged to
   the live budget only after `live.validate` passes.
   `test_codeagent_live.py` tries every write path.

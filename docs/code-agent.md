@@ -132,12 +132,18 @@ Rules:
   `server_oddities*`, `newspaper_*`, `knowledge_*`, `agent_*`, `merged_prs`, `mobile_sync_state`, the
   fanfic scan/limit ledgers, `job_email_scans`, plus the schema); every content table (journal, email,
   chat, food, spending, location, health, writing...), every FTS and shadow table, credentials and
-  profile text are refused by default, so a new table is invisible until someone allows it. **`settings`
-  is a column allowlist** (`SETTINGS_ALLOWLIST`; all other columns read NULL, so `SELECT *` still works).
-  Other credential-looking columns read NULL, `pragma_*` table functions are denied, cells are clipped
+  profile text are refused by default, so a new table is invisible until someone allows it. **Every
+  allowed table is also a column allowlist** (`live.COLUMN_ALLOWLIST`; `settings` uses
+  `SETTINGS_ALLOWLIST`): only ids, kinds, statuses, counters, timestamps and the like are readable, all
+  other columns read NULL so `SELECT *` still works, and a column added later is hidden until allowed.
+  Content-bearing ones (`llm_jobs.payload`/`error`, `fanfic_browser_requests.html`/`url`,
+  `newspaper_issues.markup`, `agent_tasks.prompt`/`plan`/`test_output`, `agent_task_events.payload`,
+  `agent_approvals.request`/`response`, `merged_prs.body`, source/meta4 URLs) are never exposed.
+  `dbstat` and `sqlite_dbpage` are denied; `sqlite_master` remains readable (the schema tools need it),
+  so table names are visible, which is accepted since the DDL is in the repo. `pragma_*` table functions are denied, cells are clipped
   to 160 characters, rows capped at 50, and queries are interrupted after 3 s (checked every 1000 VM
   instructions). 60 live reads per task, charged only once the arguments validate. `redact()` also
-  scrubs env-style names (`LLAMA_API_KEY=`, `JWT_SECRET=`). A checkout counts as this app only if its
+  scrubs env-style names (`LLAMA_API_KEY=`, `JWT_SECRET=`), whole `Cookie`/`Set-Cookie`/`Authorization` header values to end of line, URL userinfo, `sessionid=` and a bare `password x`. A checkout counts as this app only if its
   `schema.sql` defines `llm_jobs` and `codeagent/live.py` exists (forks still qualify; it is a
   marker, not a security boundary). There is deliberately **no live write**: a fix
   reaches the app only as a reviewed pull request. A fresh session on this repo is told what it can
