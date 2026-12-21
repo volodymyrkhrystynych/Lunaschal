@@ -5906,6 +5906,11 @@ export const api = {
       post<{ ok: true }>(`/api/youtube-history/${id}/dismiss`),
     restore: (id: string) =>
       post<{ ok: true }>(`/api/youtube-history/${id}/restore`),
+    /** Forget the stored history (all of it, or only hidden rows). */
+    purge: (opts: { dismissedOnly?: boolean } = {}) =>
+      del<{ removed: number }>(
+        `/api/youtube-history${opts.dismissedOnly ? '?dismissed=1' : ''}`
+      ),
   },
   newspapers: {
     pressreader: () => get<PressReaderStatus>('/api/newspapers/pressreader'),

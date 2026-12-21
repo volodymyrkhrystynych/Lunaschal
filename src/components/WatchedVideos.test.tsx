@@ -8,7 +8,12 @@ import type { WatchedHistory, WatchedVideo } from '../lib/youtubeHistory';
 
 vi.mock('../hooks/api', () => ({
   api: {
-    youtubeHistory: { list: vi.fn(), dismiss: vi.fn(), restore: vi.fn() },
+    youtubeHistory: {
+      list: vi.fn(),
+      dismiss: vi.fn(),
+      restore: vi.fn(),
+      purge: vi.fn(),
+    },
   },
 }));
 
@@ -108,4 +113,25 @@ it('hides a video from the list', async () => {
   await waitFor(() =>
     expect(api.youtubeHistory.dismiss).toHaveBeenCalledWith('h1')
   );
+});
+
+it('loads no thumbnails from Google', async () => {
+  vi.mocked(api.youtubeHistory.list).mockResolvedValue(history([video()]));
+  mount();
+  await screen.findByText('But what is a neural network?');
+  expect(document.querySelector('img')).toBeNull();
+});
+
+it('clears the stored history only after a confirm', async () => {
+  vi.mocked(api.youtubeHistory.list).mockResolvedValue(history([video()]));
+  vi.mocked(api.youtubeHistory.purge).mockResolvedValue({ removed: 1 });
+  mount();
+  await screen.findByText('But what is a neural network?');
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  fireEvent.click(screen.getByText('Clear history'));
+  expect(api.youtubeHistory.purge).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  fireEvent.click(screen.getByText('Clear history'));
+  await waitFor(() => expect(api.youtubeHistory.purge).toHaveBeenCalled());
+  confirm.mockRestore();
 });

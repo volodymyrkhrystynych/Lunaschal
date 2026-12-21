@@ -34,6 +34,18 @@ export function WatchedVideos({
     mutationFn: (id: string) => api.youtubeHistory.dismiss(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: KEY }),
   });
+  const purge = useMutation({
+    mutationFn: () => api.youtubeHistory.purge(),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: KEY }),
+  });
+  const clearAll = () => {
+    if (
+      window.confirm(
+        'Delete the stored watch history from Lunaschal? It stays in your YouTube history, and the next sync reads it again.'
+      )
+    )
+      purge.mutate();
+  };
   const groups = useMemo(() => groupByDay(data?.items ?? []), [data]);
 
   return (
@@ -54,6 +66,12 @@ export function WatchedVideos({
           />
           Hide ones I’ve written about
         </label>
+        <button
+          onClick={clearAll}
+          className="px-2 py-1 text-xs border border-white/20 rounded text-[var(--color-text-muted)] hover:bg-white/10"
+        >
+          Clear history
+        </button>
       </div>
 
       {isLoading && (
@@ -86,13 +104,7 @@ export function WatchedVideos({
             <ul className="space-y-2">
               {group.items.map(video => (
                 <li key={video.id} className="flex gap-3 items-start">
-                  <div className="relative shrink-0">
-                    <img
-                      src={video.thumbnailUrl}
-                      alt=""
-                      loading="lazy"
-                      className="w-32 aspect-video rounded object-cover bg-black/30"
-                    />
+                  <div className="relative shrink-0 w-32 aspect-video rounded bg-black/30">
                     {video.durationSeconds != null && (
                       <span className="absolute bottom-1 right-1 text-[10px] px-1 rounded bg-black/70 text-white">
                         {formatDuration(video.durationSeconds)}

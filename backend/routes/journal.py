@@ -1883,6 +1883,16 @@ def delete_attachment(attachment_id):
     storage.delete_attachment_dir(attachment_id)
     if row['kind'] == 'youtube':
         archive.delete_archived_dir(attachment_id)
+        # Deleting the attachment alone un-writes the watch it marked, unless
+        # the entry still carries another attachment of the same video.
+        vid = youtube.parse_video_id(row['source_url'] or row['name'] or '')
+        if vid and not any(
+            youtube.parse_video_id(r['source_url'] or r['name'] or '') == vid
+            for r in db.execute(
+                "SELECT source_url, name FROM journal_attachments"
+                " WHERE entry_id=? AND kind='youtube'", (entry_id,)).fetchall()
+        ):
+            youtube_history.unmark_journaled(vid, entry_id)
     _notify_subscribers(entry_id)
     return jsonify({'success': True})
 
@@ -2021,9 +2031,6 @@ def attach_link(entry_id):
         db.commit()
         _notify_subscribers(entry_id)
         if is_video:
-            # Whatever the link's route in — the history list, a paste, the
-            # share sheet — the watch is now written about.
-            youtube_history.mark_journaled(youtube.parse_video_id(url), entry_id)
             youtube_import.start_progress(attachment_id, 'queued')
             youtube_import.start_import_bg(attachment_id, entry_id, url)
     return jsonify(_attachment_dict(_load_attachment(attachment_id))), 201

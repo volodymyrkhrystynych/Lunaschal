@@ -52,8 +52,11 @@ export const isoDay = d =>
  * The calendar date a section heading names, as YYYY-MM-DD, or null when it
  * cannot be read ("Today", "Yesterday", "Monday", "Dec 15", "December 15,
  * 2025", "15 Dec"). English only: a heading in another language is null, and
- * the server files those under the day they were first seen — right for what
- * is new at the top of the page, which is nearly all of it.
+ * toIngestItems then leaves that item out rather than filing it under today.
+ *
+ * Days are YouTube's calendar dates, the same ones the server keys by (it
+ * does not use the app's 4am day here): at 01:00 and at 05:00 on one date,
+ * "Today" is one day, so a watch is never stored twice around 04:00.
  */
 export function resolveDay(heading, now = new Date()) {
   const text = String(heading || '')
@@ -180,7 +183,7 @@ export async function scrapeHistory({ maxScrolls = 0, settleMs = 900 } = {}) {
       );
       const bar = first(node, [
         'ytd-thumbnail-overlay-resume-playback-renderer [id="progress"]',
-        '[class*="ProgressBarSegment"]',
+        'yt-thumbnail-overlay-progress-bar-view-model [class*="ProgressBarSegment"]',
       ]);
       const width = /([\d.]+)%/.exec(bar?.getAttribute('style') || '');
       items.push({
@@ -206,29 +209,56 @@ export async function scrapeHistory({ maxScrolls = 0, settleMs = 900 } = {}) {
 
 /** What the server's ingest takes, from what scrapeHistory read. */
 export function toIngestItems(scraped, now = new Date()) {
-  return scraped.map(item => ({
-    videoId: item.videoId,
-    title: item.title,
-    channel: item.channel || undefined,
-    durationSeconds: parseClock(item.clock) ?? undefined,
-    progress: item.progress ?? undefined,
-    day: resolveDay(item.heading, now) ?? undefined,
-  }));
+  const items = [];
+  for (const item of scraped) {
+    const day = resolveDay(item.heading, now);
+    // A heading we cannot read (another language, a new wording) is left out,
+    // not guessed at: filing it under today would date old watches as new.
+    // A page with no heading at all is the top of the list, which is today.
+    if (!day && item.heading) {
+      console.warn('Lunaschal: unreadable history heading', item.heading);
+      continue;
+    }
+    items.push({
+      videoId: item.videoId,
+      title: item.title,
+      channel: item.channel || undefined,
+      durationSeconds: parseClock(item.clock) ?? undefined,
+      progress: item.progress ?? undefined,
+      day: day ?? undefined,
+    });
+  }
+  return items;
 }
 
-function waitComplete(tabs, tabId, timeoutMs) {
+// Resolves when `tabId` finishes loading. The listener is registered before
+// anything is awaited; `recheck` also asks the tab once, for a tab just
+// created, which may have completed before a listener could hear it.
+function waitComplete(tabs, tabId, timeoutMs, { recheck = false } = {}) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      tabs.onUpdated.removeListener(listener);
-      reject(new Error('The YouTube history page did not finish loading.'));
-    }, timeoutMs);
-    function listener(id, info) {
-      if (id !== tabId || info.status !== 'complete') return;
+    const finish = fn => {
       clearTimeout(timer);
       tabs.onUpdated.removeListener(listener);
-      resolve();
+      fn();
+    };
+    const timer = setTimeout(
+      () =>
+        finish(() =>
+          reject(new Error('The YouTube history page did not finish loading.'))
+        ),
+      timeoutMs
+    );
+    function listener(id, info) {
+      if (id === tabId && info.status === 'complete') finish(resolve);
     }
     tabs.onUpdated.addListener(listener);
+    if (recheck) {
+      Promise.resolve(tabs.get(tabId))
+        .then(tab => {
+          if (tab?.status === 'complete') finish(resolve);
+        })
+        .catch(() => {});
+    }
   });
 }
 
@@ -249,9 +279,12 @@ export function createRunner({
     if (state.tabId != null) {
       try {
         const tab = await tabs.get(state.tabId);
-        if (tab?.url?.startsWith(HISTORY_URL)) {
+        if (tab) {
+          // Listener first, then the navigation, so a fast load is not missed.
           const loaded = waitComplete(tabs, tab.id, loadTimeoutMs);
-          await tabs.reload(tab.id);
+          loaded.catch(() => {});
+          if (tab.url?.startsWith(HISTORY_URL)) await tabs.reload(tab.id);
+          else await tabs.update(tab.id, { url: HISTORY_URL }); // navigated away: take it back
           await loaded;
           return tab.id;
         }
@@ -266,7 +299,7 @@ export function createRunner({
     });
     state.tabId = tab.id;
     if (tab.status !== 'complete')
-      await waitComplete(tabs, tab.id, loadTimeoutMs);
+      await waitComplete(tabs, tab.id, loadTimeoutMs, { recheck: true });
     return tab.id;
   }
 

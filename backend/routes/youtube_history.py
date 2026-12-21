@@ -46,3 +46,17 @@ def restore(history_id):
     if not youtube_history.restore(history_id):
         return jsonify({'error': 'Not found'}), 404
     return jsonify({'ok': True})
+
+
+@bp.delete('')
+def purge():
+    """Forget stored history. `?dismissed=1` removes only hidden rows,
+    `?before=YYYY-MM-DD` only older watches; with neither, everything."""
+    try:
+        removed = youtube_history.purge(
+            dismissed_only=request.args.get('dismissed') == '1',
+            before=request.args.get('before'),
+        )
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    return jsonify({'removed': removed})

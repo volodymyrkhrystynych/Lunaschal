@@ -9,11 +9,10 @@ attached to one through the ordinary journal link route, and that route calls
 """
 import re
 import time
-from datetime import date
+from datetime import date, datetime, timedelta
 
 from ulid import ULID
 
-from backend.day_boundary import day_key_for
 from backend.db.connection import get_db
 
 VIDEO_ID = re.compile(r'^[A-Za-z0-9_-]{11}$')
@@ -21,6 +20,7 @@ MAX_BATCH = 1000
 MAX_TITLE = 300
 MAX_CHANNEL = 200
 MAX_LIST = 500
+MAX_LOOKBACK_DAYS = 5 * 366  # nothing older is a plausible heading
 
 
 def watch_url(video_id: str) -> str:
@@ -59,15 +59,23 @@ def ingest(items) -> dict:
     larger for what the page showed higher up. A video already recorded for its
     day only has its blanks filled and its progress raised (watching on
     changes it, never lowers it); an item with no readable day is filed under
-    the current 4am day, which is right for whatever is new at the top of the
-    page and the only honest guess for anything else.
+    today's date, which is right for whatever is new at the top of the page and
+    the only honest guess for anything else.
+
+    Days are YouTube's own calendar dates, not the app's 4am days: the page
+    names a watch "Today" from midnight, so keying by 4am day would file the
+    same watch under two dates around 04:00. A day in the future is clamped to
+    today; one more than `MAX_LOOKBACK_DAYS` back is a heading read wrong and
+    the item is skipped.
     """
     if not isinstance(items, list):
         raise ValueError('items must be a list')
     if len(items) > MAX_BATCH:
         raise ValueError(f'At most {MAX_BATCH} items per batch.')
     now = int(time.time())
-    today = day_key_for(now)
+    today_date = datetime.fromtimestamp(now).date()
+    today = today_date.isoformat()
+    oldest = (today_date - timedelta(days=MAX_LOOKBACK_DAYS)).isoformat()
     db = get_db()
     added = seen = skipped = 0
     for item in reversed(items):
@@ -76,6 +84,9 @@ def ingest(items) -> dict:
             skipped += 1
             continue
         day = _clean_day(item.get('day')) or today
+        if day < oldest:
+            skipped += 1
+            continue
         if day > today:  # a heading read wrong; the future has no history
             day = today
         title = _text(item.get('title'), MAX_TITLE)
@@ -150,6 +161,7 @@ def list_history(*, limit: int = 200, offset: int = 0, include_journaled: bool =
 def status() -> dict:
     row = get_db().execute(
         'SELECT COUNT(*) AS n, MAX(last_seen_at) AS last FROM youtube_watch_history'
+        ' WHERE dismissed_at IS NULL'
     ).fetchone()
     return {'total': row['n'], 'lastSyncAt': row['last']}
 
@@ -174,10 +186,35 @@ def restore(history_id: str) -> bool:
     return bool(cur.rowcount)
 
 
-def mark_journaled(video_id: str, entry_id: str) -> None:
+def purge(*, dismissed_only: bool = False, before: str | None = None) -> int:
+    """Delete stored history: all of it, only the rows hidden from the list,
+    and/or only watches before a YYYY-MM-DD day. Returns the rows removed."""
+    where, params = [], []
+    if dismissed_only:
+        where.append('dismissed_at IS NOT NULL')
+    if before is not None:
+        clean = _clean_day(before)
+        if clean is None:
+            raise ValueError('before must be YYYY-MM-DD')
+        where.append('watched_day<?')
+        params.append(clean)
+    db = get_db()
+    cur = db.execute(
+        'DELETE FROM youtube_watch_history'
+        + (' WHERE ' + ' AND '.join(where) if where else ''),
+        params,
+    )
+    db.commit()
+    return cur.rowcount
+
+
+def mark_journaled(video_id: str | None, entry_id: str) -> None:
     """Note that `video_id` was attached to `entry_id`. Marks the most recent
-    watch not yet written about — a video watched on three days is three
-    lines, and each is journaled by its own attach."""
+    watch of that video not yet written about — a video watched on three days
+    is three lines, and each is journaled by its own attach. A link that is not
+    a video marks nothing."""
+    if not video_id:
+        return
     db = get_db()
     row = db.execute(
         'SELECT id FROM youtube_watch_history WHERE video_id=? AND journal_entry_id IS NULL'
@@ -188,3 +225,17 @@ def mark_journaled(video_id: str, entry_id: str) -> None:
         db.execute('UPDATE youtube_watch_history SET journal_entry_id=? WHERE id=?',
                    (entry_id, row['id']))
         db.commit()
+
+
+def unmark_journaled(video_id: str | None, entry_id: str) -> None:
+    """The attachment that marked `video_id` for `entry_id` is gone, so the
+    watch is not written about after all."""
+    if not video_id:
+        return
+    db = get_db()
+    db.execute(
+        'UPDATE youtube_watch_history SET journal_entry_id=NULL'
+        ' WHERE video_id=? AND journal_entry_id=?',
+        (video_id, entry_id),
+    )
+    db.commit()

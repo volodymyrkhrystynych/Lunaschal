@@ -3,7 +3,7 @@ back to the journal entry written about a video."""
 import pytest
 
 from backend import youtube_history
-from backend.day_boundary import day_key_for
+from datetime import datetime
 from backend.db.connection import get_db
 from backend.journal import youtube_import
 from backend.routes import journal as journal_routes
@@ -78,7 +78,7 @@ def test_batch_must_be_a_list_and_bounded(client):
 
 
 def test_missing_or_future_day_is_filed_under_today(client):
-    today = day_key_for()
+    today = datetime.now().date().isoformat()
     post(client, [{'videoId': A, 'title': 'a'}, item(B, day='2999-01-01'), item(C, day='garbage')])
     assert {i['watchedDay'] for i in listed(client)['items']} == {today}
 
@@ -119,31 +119,104 @@ def make_entry(client):
     return client.post('/api/journal', json={'content': 'watched it'}).get_json()['id']
 
 
-def test_attaching_the_video_to_an_entry_marks_it_journaled(client):
+def attach(client, entry_id, video_id, *, imported=True):
+    """Attach a link; `imported` stands for the background download landing
+    (start_import_bg is stubbed here, so the hook is called as it would be)."""
+    url = f'https://youtu.be/{video_id}'
+    r = client.post(f'/api/journal/{entry_id}/attachments/link', json={'url': url})
+    assert r.status_code == 201
+    if imported:
+        youtube_import._mark_watched(url, entry_id)
+    return r.get_json()
+
+
+def test_attaching_alone_does_not_mark_until_the_import_lands(client):
+    post(client, [item(A)])
+    attach(client, make_entry(client), A, imported=False)
+    assert not listed(client)['items'][0]['journaled']
+
+
+def test_a_landed_import_marks_it_journaled(client):
     post(client, [item(A), item(B)])
     entry_id = make_entry(client)
-    r = client.post(f'/api/journal/{entry_id}/attachments/link',
-                    json={'url': f'https://youtu.be/{A}'})
-    assert r.status_code == 201
+    attach(client, entry_id, A)
     by_video = {i['videoId']: i for i in listed(client)['items']}
     assert by_video[A]['journaled'] and by_video[A]['journalEntryId'] == entry_id
     assert not by_video[B]['journaled']
     assert [i['videoId'] for i in listed(client, '?journaled=0')['items']] == [B]
 
 
-def test_each_attach_marks_one_watch_of_a_rewatched_video(client):
+def test_each_import_marks_one_watch_of_a_rewatched_video(client):
     post(client, [item(A, day='2026-12-01'), item(A, day='2026-12-08')])
     e1, e2 = make_entry(client), make_entry(client)
-    client.post(f'/api/journal/{e1}/attachments/link', json={'url': f'https://youtu.be/{A}'})
+    attach(client, e1, A)
     rows = listed(client)['items']
     assert [(r['watchedDay'], r['journaled']) for r in rows] == [
         ('2026-12-08', True), ('2026-12-01', False)]
-    client.post(f'/api/journal/{e2}/attachments/link', json={'url': f'https://youtu.be/{A}'})
+    attach(client, e2, A)
     assert all(r['journaled'] for r in listed(client)['items'])
 
 
-def test_attaching_a_video_never_watched_is_fine(client):
+def test_marking_a_non_video_or_unwatched_video_is_a_noop(client):
+    youtube_history.mark_journaled(None, 'x')
     entry_id = make_entry(client)
-    assert client.post(f'/api/journal/{entry_id}/attachments/link',
-                       json={'url': f'https://youtu.be/{C}'}).status_code == 201
+    attach(client, entry_id, C)
     assert get_db().execute('SELECT COUNT(*) n FROM youtube_watch_history').fetchone()['n'] == 0
+
+
+def test_deleting_only_the_attachment_unmarks_the_watch(client):
+    post(client, [item(A)])
+    entry_id = make_entry(client)
+    att = attach(client, entry_id, A)
+    assert listed(client)['items'][0]['journaled']
+    assert client.delete(f"/api/journal/attachments/{att['id']}").status_code == 200
+    assert not listed(client)['items'][0]['journaled']
+
+
+def test_deleting_one_of_two_attachments_of_a_video_keeps_the_mark(client):
+    post(client, [item(A)])
+    entry_id = make_entry(client)
+    first = attach(client, entry_id, A)
+    attach(client, entry_id, A)
+    client.delete(f"/api/journal/attachments/{first['id']}")
+    assert listed(client)['items'][0]['journaled']
+
+
+def test_a_day_near_four_am_is_one_row_not_two(client, monkeypatch):
+    # 01:00 and 05:00 on the same calendar date: the page says "Today" both
+    # times, so both scrapes carry the same date and must meet in one row.
+    for hour in (1, 5):
+        ts = datetime(2026, 12, 10, hour).timestamp()
+        monkeypatch.setattr(youtube_history.time, 'time', lambda ts=ts: ts)
+        post(client, [item(A, day='2026-12-10')])
+    rows = listed(client)['items']
+    assert len(rows) == 1 and rows[0]['watchedDay'] == '2026-12-10'
+
+
+def test_future_day_clamps_to_the_calendar_date_not_the_4am_day(client, monkeypatch):
+    ts = datetime(2026, 12, 10, 1).timestamp()
+    monkeypatch.setattr(youtube_history.time, 'time', lambda: ts)
+    post(client, [item(A, day='2026-12-11'), {'videoId': B, 'title': 'b'}])
+    assert {i['watchedDay'] for i in listed(client)['items']} == {'2026-12-10'}
+
+
+def test_a_heading_years_back_is_skipped(client):
+    r = post(client, [item(A, day='1999-01-01'), item(B)]).get_json()
+    assert (r['added'], r['skipped']) == (1, 1)
+
+
+def test_status_total_excludes_dismissed(client):
+    post(client, [item(A), item(B)])
+    client.post(f"/api/youtube-history/{listed(client)['items'][0]['id']}/dismiss")
+    assert client.get('/api/youtube-history/status').get_json()['total'] == 1
+
+
+def test_purge_everything_dismissed_only_and_before(client):
+    post(client, [item(A, day='2026-12-01'), item(B, day='2026-12-09'), item(C, day='2026-12-09')])
+    hid = listed(client)['items'][0]['id']
+    client.post(f'/api/youtube-history/{hid}/dismiss')
+    assert client.delete('/api/youtube-history?dismissed=1').get_json() == {'removed': 1}
+    assert client.delete('/api/youtube-history?before=2026-12-05').get_json() == {'removed': 1}
+    assert client.delete('/api/youtube-history?before=bad').status_code == 400
+    assert client.delete('/api/youtube-history').get_json() == {'removed': 1}
+    assert listed(client)['items'] == []

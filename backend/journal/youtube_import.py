@@ -298,6 +298,9 @@ def import_youtube(attachment_id: str, entry_id: str, url: str) -> None:
         )
         _update_progress(attachment_id, phase='done', done=True)
         _notify(entry_id)
+        # Only a download that landed counts as written about; marking at
+        # attach time left a failed import looking journaled.
+        _mark_watched(url, entry_id)
 
         # Outside the failure handling below, deliberately. The download has
         # already succeeded and the row already says `ready`; letting a broken
@@ -376,6 +379,14 @@ def _queue_words(
             'name': title or 'Video', 'into_entry': False,
         },
     )
+
+
+def _mark_watched(url: str, entry_id: str) -> None:
+    try:
+        from backend import youtube_history
+        youtube_history.mark_journaled(youtube.parse_video_id(url), entry_id)
+    except Exception:
+        logging.getLogger(__name__).exception('could not mark watch journaled')
 
 
 def start_import_bg(attachment_id: str, entry_id: str, url: str) -> None:

@@ -30,6 +30,14 @@ describe('resolveDay', () => {
     expect(resolveDay(heading, NOW)).toBe(day);
   });
 
+  it('names the same day for Today at 01:00 and at 05:00', () => {
+    const early = new Date(2026, 11, 17, 1, 0);
+    const late = new Date(2026, 11, 17, 5, 0);
+    expect(resolveDay('Today', early)).toBe(resolveDay('Today', late));
+    expect(resolveDay('Yesterday', early)).toBe('2026-12-16');
+    expect(resolveDay('Yesterday', late)).toBe('2026-12-16');
+  });
+
   it.each(['', null, 'Heute', 'Feb 30', 'Watched recently'])(
     'cannot read %j',
     heading => expect(resolveDay(heading, NOW)).toBeNull()
@@ -165,6 +173,29 @@ describe('toIngestItems', () => {
   });
 });
 
+describe('toIngestItems headings', () => {
+  const base = {
+    videoId: 'aircAruvnKk',
+    title: 'T',
+    clock: '',
+    progress: null,
+  };
+  it('leaves out an item under a heading it cannot read, keeps a headless one', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const out = toIngestItems(
+      [
+        { ...base, heading: 'Heute' },
+        { ...base, videoId: 'dQw4w9WgXcQ', heading: '' },
+      ],
+      NOW
+    );
+    expect(out.map(i => i.videoId)).toEqual(['dQw4w9WgXcQ']);
+    expect(out[0].day).toBeUndefined();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});
+
 describe('createRunner', () => {
   function harness({ total = 0, result, existing = null } = {}) {
     const listeners = new Set();
@@ -175,9 +206,14 @@ describe('createRunner', () => {
       },
       get: vi.fn(async id => {
         if (!existing) throw new Error('No tab');
-        return { id, url: existing };
+        return { id, url: existing, status: 'complete' };
       }),
       create: vi.fn(async () => ({ id: 7, status: 'complete' })),
+      update: vi.fn(async id => {
+        queueMicrotask(() =>
+          listeners.forEach(f => f(id, { status: 'complete' }))
+        );
+      }),
       reload: vi.fn(async id => {
         queueMicrotask(() =>
           listeners.forEach(f => f(id, { status: 'complete' }))
@@ -237,6 +273,28 @@ describe('createRunner', () => {
     expect(h.scripting.executeScript.mock.calls[0][0].args[0].maxScrolls).toBe(
       SHALLOW_SCROLLS
     );
+  });
+
+  it('takes a tab the user navigated away back to the history page', async () => {
+    const h = harness({
+      total: 50,
+      result: found,
+      existing: 'https://www.youtube.com/watch?v=x',
+    });
+    await h.runner.tick();
+    expect(h.tabs.update).toHaveBeenCalledWith(7, { url: HISTORY_URL });
+    expect(h.tabs.create).not.toHaveBeenCalled();
+  });
+
+  it('does not miss a tab that finished loading before the listener could hear it', async () => {
+    const h = harness({ total: 0, result: found });
+    h.tabs.create.mockResolvedValue({ id: 7, status: 'loading' });
+    h.tabs.get.mockResolvedValue({
+      id: 7,
+      status: 'complete',
+      url: HISTORY_URL,
+    });
+    await expect(h.runner.tick()).resolves.toMatchObject({ read: 1 });
   });
 
   it('reads further back on request', async () => {
