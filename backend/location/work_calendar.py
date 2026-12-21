@@ -21,6 +21,7 @@ Runs on every upload that changed a day's stays (routes/location.py), so it is
 synchronous, model-free and cheap — a handful of indexed reads per day.
 """
 import json
+import logging
 import time
 from datetime import datetime
 
@@ -30,6 +31,8 @@ from backend.calendar_query import events_in_range
 from backend.day_boundary import day_bounds
 from backend.location import whereabouts
 from backend.place_roles import list_periods, roles_for_day
+
+log = logging.getLogger(__name__)
 
 # Less than this at work is a visit to the office, not a workday.
 MIN_WORK_S = 30 * 60
@@ -74,6 +77,75 @@ def attendance(fixes, roles, day: str, now: float) -> dict | None:
     return {'arrived': max(spans[0].start, bounds[0]),
             'departed': None if last.end is None else min(last.end, bounds[1]),
             'place': max(by_place, key=by_place.get)}
+
+
+def first_visit(fixes, roles, day: str, now: float) -> dict | None:
+    """The day's first stay at a Work place long enough to be a workday (the
+    same `MIN_WORK_S` floor as `attendance`, applied to the stay itself, so a
+    five-minute stop before the real workday never becomes the arrival): when
+    it began and, once the phone has reported the exit, when it ended.
+    `left` is None while the stay is open, including one that runs past the
+    day's 04:00 end, which has no departure *on this day*."""
+    works = [r for r in roles if r.role == 'work']
+    if not works:
+        return None
+    spans = sorted(whereabouts.intervals(whereabouts.stays(fixes, works, now)), key=lambda s: s.start)
+    bounds = day_bounds(day)
+    for span in spans:
+        arrived, left = span.clipped(bounds, now)
+        if left - arrived < MIN_WORK_S:
+            continue
+        open_at_end = span.end is None or span.end >= bounds[1]
+        return {'arrived': arrived, 'left': None if open_at_end else left}
+    return None
+
+
+def _hand_switch_after(db, day: str, since: float) -> bool:
+    """Whether the user's own latest switch (not one of ours) at or after the
+    automatic arrival, within the day, contradicts the trail: it is anything
+    but `work`. A hand `work` after the arrival agrees with what we wrote, so
+    it must not silence the departure edge; a `mix` or `leisure` is the user's
+    word on the day and releases it."""
+    _, end = day_bounds(day)
+    row = db.execute("SELECT state FROM activity_states WHERE id NOT LIKE 'trail-%' AND at>=? AND at<?"
+                     ' ORDER BY at DESC, id DESC LIMIT 1', (int(since), end)).fetchone()
+    return row is not None and row['state'] != 'work'
+
+
+def sync_activity(db, day: str, fixes, *, now: float | None = None) -> dict | None:
+    """Switch the activity state to work at the day's first workday-length
+    arrival at Work and to leisure at its departure. Only the first stay, on
+    purpose: a lunch trip is not tracked. The ids are per-day, so a replay
+    moves the existing switch rather than adding another. Like the calendar
+    half, a hand edit releases the day for good: a switch the user made after
+    the arrival, or a day whose calendar occurrence was released, is left
+    alone and nothing here is written or moved. A day whose occurrence the
+    user had already moved is recorded as released by `sync_day`, so it counts
+    the same way. A hand switch only releases the day when the latest one
+    after the arrival is not `work`: tapping work at 09:05 agrees with the
+    trail and leaves the departure edge free to fire."""
+    now = time.time() if now is None else now
+    seen = first_visit(fixes, roles_for_day(list_periods(db), day), day, now)
+    if seen is None:
+        return None
+    record = db.execute('SELECT released FROM work_attendance WHERE day_key=?', (day,)).fetchone()
+    if (record is not None and record['released']) or _hand_switch_after(db, day, seen['arrived']):
+        return None
+    wrote = {}
+    for state, ts in (('work', seen['arrived']), ('leisure', seen['left'])):
+        if ts is None:
+            # A stay that reopened: its earlier departure is no longer true.
+            db.execute('DELETE FROM activity_states WHERE id=?', (f'trail-{state}-{day}',))
+            continue
+        db.execute(
+            # 'phone': the CHECK on `source` has no value for the server, and
+            # these are inferred from the phone's trail.
+            "INSERT INTO activity_states(id, state, at, source, created_at) VALUES (?,?,?,'phone',?)"
+            ' ON CONFLICT(id) DO UPDATE SET at=excluded.at',
+            (f'trail-{state}-{day}', state, int(ts), int(now)))
+        wrote[state] = int(ts)
+    db.commit()
+    return wrote or None
 
 
 def _still_ours(db, record) -> bool:
@@ -134,6 +206,14 @@ def sync_day(db, day: str, fixes, *, now: float | None = None) -> dict | None:
     else:
         found = _candidate(db, day, seen['arrived'], seen['departed'])
         if found == 'skip':
+            # The user's own move: record the day as released so the activity
+            # half (and every later tick) treats it as theirs, no re-query.
+            db.execute(
+                'INSERT INTO work_attendance (day_key, event_id, occurrence_date, created_event, place_name,'
+                ' written_time, written_end_time, released, updated_at) VALUES (?,NULL,NULL,0,?,NULL,NULL,1,?)'
+                ' ON CONFLICT(day_key) DO UPDATE SET released=1, updated_at=excluded.updated_at',
+                (day, seen['place'], stamp))
+            db.commit()
             return None
         event_id = found['id'] if found else None
         occurrence = day if found else None
@@ -188,4 +268,12 @@ def sync_day(db, day: str, fixes, *, now: float | None = None) -> dict | None:
 def sync_days(db, day_keys) -> None:
     from backend.location import days
     for day in day_keys:
-        sync_day(db, day, days.fixes(day))
+        fixes = days.fixes(day)
+        # Independent: one failing must not hide the other, and a failed
+        # half must not leave a transaction open for the next.
+        for step in (sync_day, sync_activity):
+            try:
+                step(db, day, fixes)
+            except Exception:
+                db.rollback()
+                log.exception('%s failed for %s', step.__name__, day)

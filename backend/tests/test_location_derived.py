@@ -256,6 +256,124 @@ def test_an_edit_by_the_user_releases_the_day_for_good(client, places):
     assert get_db().execute('SELECT released FROM work_attendance').fetchone()[0] == 1
 
 
+def switches():
+    return [(r['state'], r['at']) for r in
+            get_db().execute('SELECT state, at FROM activity_states ORDER BY at').fetchall()]
+
+
+def test_the_first_arrival_sets_work_and_the_first_departure_leisure(client, places):
+    workday(client, arrive='09:12', leave='17:41')
+    assert switches() == [('work', int(at('09:12'))), ('leisure', int(at('17:41')))]
+
+
+def test_while_still_at_work_only_work_is_set_and_the_exit_adds_leisure(client, places):
+    workday(client, arrive='09:12', leave=None)
+    assert switches() == [('work', int(at('09:12')))]
+    client.post('/api/location/points', json={'points': [
+        region('region-office', 'PLACE-OFFICE', at('09:12'), at('18:02'), OFFICE)]})
+    assert switches() == [('work', int(at('09:12'))), ('leisure', int(at('18:02')))]
+
+
+def test_a_replay_does_not_add_switches(client, places):
+    workday(client, arrive='09:12', leave='17:41')
+    workday(client, arrive='09:12', leave='17:41')
+    assert len(switches()) == 2
+
+
+def test_only_the_first_visit_counts(client, places):
+    workday(client, arrive='09:00', leave='12:00', home_again='12:30')
+    client.post('/api/location/points', json={'points': [
+        region('region-office-pm', 'PLACE-OFFICE', at('13:15'), at('17:30'), OFFICE)]})
+    assert switches() == [('work', int(at('09:00'))), ('leisure', int(at('12:00')))]
+
+
+def test_a_short_visit_to_the_office_sets_no_state(client, places):
+    workday(client, arrive='09:00', leave='09:10')
+    assert switches() == []
+
+
+def effective(at_ts):
+    """The state in force at `at_ts`, by the API's own latest-switch rule."""
+    row = get_db().execute('SELECT state FROM activity_states WHERE at<=? ORDER BY at DESC, id DESC LIMIT 1',
+                           (int(at_ts),)).fetchone()
+    return row['state'] if row else None
+
+
+def test_a_hand_switch_after_arrival_releases_the_day(client, places):
+    get_db().execute("INSERT INTO activity_states(id, state, at, source, created_at)"
+                     " VALUES ('MANUAL','mix',?, 'phone', 0)", (int(at('09:30')),))
+    get_db().commit()
+    workday(client, arrive='09:12', leave='17:41')
+    assert switches() == [('mix', int(at('09:30')))]
+    assert effective(at('12:00')) == 'mix'
+
+
+def test_a_hand_switch_made_after_ours_is_never_overwritten(client, places):
+    workday(client, arrive='09:12', leave=None)
+    get_db().execute("INSERT INTO activity_states(id, state, at, source, created_at)"
+                     " VALUES ('MANUAL','leisure',?, 'phone', 0)", (int(at('11:00')),))
+    get_db().commit()
+    client.post('/api/location/points', json={'points': [
+        region('region-office', 'PLACE-OFFICE', at('09:12'), at('18:02'), OFFICE)]})
+    assert ('leisure', int(at('18:02'))) not in switches()
+    assert effective(at('12:00')) == 'leisure'
+
+
+def test_a_hand_switch_before_arrival_does_not_block_it(client, places):
+    get_db().execute("INSERT INTO activity_states(id, state, at, source, created_at)"
+                     " VALUES ('MANUAL','leisure',?, 'phone', 0)", (int(at('07:00')),))
+    get_db().commit()
+    workday(client, arrive='09:12', leave='17:41')
+    assert effective(at('10:00')) == 'work' and effective(at('18:00')) == 'leisure'
+
+
+def test_a_released_calendar_day_leaves_the_activity_alone(client, places):
+    work_series()
+    workday(client, arrive='09:12', leave=None)
+    client.patch(f'/api/calendar/WORK/occurrence/{DAY}', json={'newTime': '09:00', 'newEndTime': '17:00'})
+    client.post('/api/location/points', json={'points': [
+        region('region-office', 'PLACE-OFFICE', at('09:12'), at('18:02'), OFFICE)]})
+    assert get_db().execute('SELECT released FROM work_attendance').fetchone()[0] == 1
+    assert switches() == [('work', int(at('09:12')))]
+
+
+def test_a_short_stop_before_the_real_workday_is_not_the_arrival(client, places):
+    workday(client, arrive='08:00', leave='08:05', home_again='08:20')
+    client.post('/api/location/points', json={'points': [
+        region('region-office-pm', 'PLACE-OFFICE', at('13:00'), at('17:00'), OFFICE)]})
+    assert switches() == [('work', int(at('13:00'))), ('leisure', int(at('17:00')))]
+
+
+def test_a_stay_past_4am_writes_no_leisure_for_that_day(client, places):
+    workday(client, arrive='20:00', leave=None, home_again=None)
+    nxt = '2026-07-09'
+    client.post('/api/location/points', json={'points': [
+        region('region-office', 'PLACE-OFFICE', at('20:00'), at('06:00', nxt), OFFICE)]})
+    assert switches() == [('work', int(at('20:00')))]
+
+
+def test_a_reopened_stay_removes_its_stale_leisure(client, places):
+    workday(client, arrive='09:12', leave='17:41')
+    assert ('leisure', int(at('17:41'))) in switches()
+    client.post('/api/location/points', json={'points': [
+        region('region-office', 'PLACE-OFFICE', at('09:12'), None, OFFICE)]})
+    assert switches() == [('work', int(at('09:12')))]
+
+
+def test_a_failing_half_does_not_hide_the_other_and_rolls_back(client, places, monkeypatch):
+    from backend.location import work_calendar
+    workday(client)
+    calls = []
+    monkeypatch.setattr(work_calendar, 'sync_day', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('x')))
+    real = work_calendar.sync_activity
+    monkeypatch.setattr(work_calendar, 'sync_activity', lambda *a, **k: calls.append(1) or real(*a, **k))
+    rolled = []
+    db = get_db()
+    monkeypatch.setattr(db, 'rollback', lambda: rolled.append(1), raising=False)
+    work_calendar.sync_days(db, [DAY])
+    assert calls == [1] and rolled == [1]
+
+
 def test_an_occurrence_the_user_already_moved_is_theirs(client, places):
     work_series()
     client.patch(f'/api/calendar/WORK/occurrence/{DAY}', json={'newTime': '11:00', 'newEndTime': '15:00'})
@@ -405,3 +523,64 @@ def test_an_entry_far_from_any_trail_stays_unlocated(client, places, quiet_journ
                            datetime.fromtimestamp(at('12:00', '2026-06-01')).astimezone().isoformat()}
                            ).get_json()['id']
     assert tuple(entry_row(entry_id)) == (None, None, None)
+
+
+# --- activity half: released days and hand switches ---
+
+def hand(state, hhmm, ident='MANUAL', date=DAY):
+    get_db().execute("INSERT INTO activity_states(id, state, at, source, created_at)"
+                     " VALUES (?,?,?, 'phone', 0)", (ident, state, int(at(hhmm, date))))
+    get_db().commit()
+
+
+def test_an_occurrence_the_user_moved_releases_the_activity_too(client, places):
+    work_series()
+    client.patch(f'/api/calendar/WORK/occurrence/{DAY}', json={'newTime': '11:00', 'newEndTime': '15:00'})
+    workday(client, arrive='09:12', leave='17:41')
+    row = get_db().execute('SELECT released FROM work_attendance WHERE day_key=?', (DAY,)).fetchone()
+    assert row['released'] == 1
+    assert occurrence()[0]['time'] == '11:00'
+    assert switches() == []
+    assert effective(at('12:00')) is None
+
+
+def test_a_hand_work_that_agrees_with_the_trail_does_not_block_the_departure(client, places):
+    hand('work', '09:20')
+    workday(client, arrive='09:12', leave='17:41')
+    assert ('leisure', int(at('17:41'))) in switches()
+    assert effective(at('12:00')) == 'work' and effective(at('18:00')) == 'leisure'
+
+
+def test_only_the_latest_hand_switch_after_arrival_decides(client, places):
+    hand('mix', '10:00', 'M1')
+    hand('work', '11:00', 'M2')
+    workday(client, arrive='09:12', leave='17:41')
+    assert effective(at('18:00')) == 'leisure'
+
+
+def test_a_contradicting_hand_switch_still_releases_the_departure(client, places):
+    workday(client, arrive='09:12', leave=None)
+    hand('work', '09:20', 'M1')
+    hand('mix', '14:00', 'M2')
+    client.post('/api/location/points', json={'points': [
+        region('region-office', 'PLACE-OFFICE', at('09:12'), at('17:50'), OFFICE)]})
+    assert ('leisure', int(at('17:50'))) not in switches()
+    assert effective(at('18:30')) == 'mix'
+
+
+def test_a_boundary_crossing_stay_stays_work_across_the_4am_line(client, places):
+    from backend.activity_state import day_spans
+    nxt = '2026-07-09'
+    workday(client, arrive='20:00', leave=None, home_again=None)
+    client.post('/api/location/points', json={'points': [
+        region('region-office', 'PLACE-OFFICE', at('20:00'), at('06:00', nxt), OFFICE)]})
+    rows = switches()
+    assert ('leisure', int(at('06:00', nxt))) not in rows and ('work', int(at('20:00'))) in rows
+    assert not [r for r in rows if r[0] == 'leisure' and r[1] < int(at('04:00', nxt))]
+    # Day D+1 starts at 04:00 with the stay still open, so it gets no
+    # arrival of its own; its trail fixes arrive with D's, and the one-day
+    # job for D+1 must not invent a leisure edge either.
+    work_calendar.sync_activity(get_db(), nxt, days.fixes(nxt), now=at('12:00', nxt))
+    assert effective(at('03:59', nxt)) == 'work'
+    spans = day_spans(get_db(), DAY, now=int(at('12:00', nxt)))
+    assert spans and spans[-1]['state'] == 'work'
