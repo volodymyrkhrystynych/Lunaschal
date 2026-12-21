@@ -446,6 +446,19 @@ push` are in `tools/push-fixtures/`.
   Passed in simulator offline (including the badge, a relaunch with changes
   waiting, and a tick's streak); not yet run against a server or verified on
   device.
+- Safari extension (`Safari/`, the `LunaschalSafari` web extension, the same
+  `content.js` and `lib/` as the desktop's `extension/`): fills job applications
+  on the job's own site, from a bar on the main boards' candidate pages
+  (Greenhouse, Lever, Ashby, Workday, iCIMS `/jobs/`, SmartRecruiters, Workable,
+  BambooHR `/careers/` and `/jobs/`) or anywhere from Safari's extension menu.
+  Every request goes through the app (`ApplyBridge`, native messaging), which
+  adds the sign-in from the `group.com.lunaschal.mobile` App Group; the token
+  never reaches page scripts. It never submits a form. Unit-tested (Core's
+  `ApplyBridgeTests`, the shared extension modules in Vitest) and checked in the
+  device archive; **not verified on device**, and an unsigned simulator build
+  has no App Group, so there it can only ask to sign in. Unverified until a
+  device run: Safari's `chrome.*` namespace, native messaging, `DataTransfer`
+  for the resume, and the content script's dynamic `import()` of `lib/`.
 - Home Screen widgets (`Widgets/`, the `LunaschalWidgets` extension): **Habits**
   ticks today's habits from the Home Screen with their streaks and week, and
   **To-Do** completes open to-dos, due ones first, each in small, medium and

@@ -2238,6 +2238,12 @@ export interface JobProfileContact {
   email: string;
   phone: string;
   location: string;
+  /** The postal address in the parts forms ask for; `location` stays one line. */
+  streetAddress?: string;
+  city?: string;
+  region?: string;
+  postalCode?: string;
+  country?: string;
   links: ProfileLink[];
   headline: string;
   summary: string;
@@ -2762,7 +2768,7 @@ export interface RecordedAnswer {
   applicationId: string;
   question: string;
   answer: string;
-  source: FilledAnswer['source'] | 'edited';
+  source: FilledAnswer['source'] | 'edited' | 'typed';
   /** Which page of a multi-step portal asked it. */
   pageUrl: string;
   ord: number;

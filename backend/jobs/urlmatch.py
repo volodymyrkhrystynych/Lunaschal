@@ -15,7 +15,7 @@ Pure: no DB, no network.
 from __future__ import annotations
 
 import re
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
 # urlsplit is happy to call "not a url" a hostname once a scheme is bolted on,
 # so the shape of a host is checked rather than assumed. A dot is required
@@ -31,6 +31,36 @@ _TRACKING_EXACT = frozenset({
     'fbclid', 'gclid', 'mc_cid', 'mc_eid',
 })
 _TRACKING_PREFIX = ('utm_',)
+
+
+# The form is usually one step past the posting (`…/acme/<id>/apply`), and it is
+# the same posting. Only the step each board is known to add is dropped, so a
+# careers site with a real page called /apply keeps it.
+_APPLY_STEP = (
+    (re.compile(r'(^|\.)lever\.co$'), re.compile(r'(?<=[^/])/(apply|thanks)$')),
+    (re.compile(r'^jobs\.ashbyhq\.com$'), re.compile(r'(?<=[^/])/application$')),
+    (re.compile(r'^apply\.workable\.com$'), re.compile(r'(?<=[^/])/apply$')),
+    (re.compile(r'\.myworkdayjobs\.com$'), re.compile(r'(?<=[^/])/apply(/[^/]+)?$')),
+)
+_WORKDAY_LOCALE = re.compile(r'^/[a-z]{2}-[A-Z]{2}(?=/)')
+
+
+def _canonical(host: str, path: str, query: list[tuple[str, str]]) -> tuple[str, str, list]:
+    """One posting's addresses on one board, folded into the one it is listed at."""
+    if host.endswith('.greenhouse.io'):
+        # Greenhouse serves one board at both hosts, and embeds its form as
+        # /embed/job_app?for=<company>&token=<job id>.
+        host = host.replace('job-boards.', 'boards.', 1)
+        asked = dict(query)
+        if path == '/embed/job_app' and asked.get('for') and asked.get('token'):
+            path = f"/{asked['for']}/jobs/{asked['token']}"
+            query = [(k, v) for k, v in query if k not in ('for', 'token')]
+    if host.endswith('.myworkdayjobs.com'):
+        path = _WORKDAY_LOCALE.sub('', path)
+    for boards, step in _APPLY_STEP:
+        if boards.search(host):
+            path = step.sub('', path)
+    return host, path, query
 
 
 def _is_tracking(key: str) -> bool:
@@ -65,10 +95,9 @@ def normalize(url: str) -> str:
     if not _HOST_RE.match(host) or ('.' not in host and host != 'localhost'):
         return ''
 
-    path = parts.path.rstrip('/')
-
     kept = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
             if not _is_tracking(k)]
+    host, path, kept = _canonical(host, unquote(parts.path).rstrip('/'), kept)
     query = urlencode(sorted(kept))
 
     return f'{host}{path}' + (f'?{query}' if query else '')

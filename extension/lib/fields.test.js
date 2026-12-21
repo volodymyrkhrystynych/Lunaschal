@@ -1,13 +1,17 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  autocompleteOf,
   classify,
   collectFields,
   deriveLabel,
   findResumeInputs,
+  hasValue,
   humanizeName,
   isFillable,
+  isInViewport,
   optionsFor,
+  matchOption,
 } from './fields.js';
 
 /**
@@ -252,6 +256,47 @@ describe('collectFields', () => {
     expect(fields[0].options).toEqual(['Yes', 'No']);
   });
 
+  it.each([
+    [
+      'a legend',
+      `<fieldset><legend>Gender *</legend>
+       <label><input type="radio" name="g"> Male</label>
+       <label><input type="radio" name="g"> Female</label></fieldset>`,
+    ],
+    [
+      'a named radiogroup',
+      `<p id="t">Gender</p><div role="radiogroup" aria-labelledby="t">
+       <label><input type="radio" name="g"> Male</label>
+       <label><input type="radio" name="g"> Female</label></div>`,
+    ],
+    [
+      'text above the group, each button in its own row',
+      `<p>Something else</p><div><p>Gender</p>
+       <div><input type="radio" name="g" id="m"><label for="m">Male</label></div>
+       <div><input type="radio" name="g" id="f"><label for="f">Female</label></div></div>`,
+    ],
+  ])('asks a radio group by its question, from %s', (_, html) => {
+    mount(html);
+    const [field] = collectFields(document);
+    expect([field.label, field.options]).toEqual([
+      'Gender',
+      ['Male', 'Female'],
+    ]);
+  });
+
+  it('never passes an option off as the question', () => {
+    mount(`<label><input type="radio" name="q_12"> Male</label>
+           <label><input type="radio" name="q_12"> Female</label>`);
+    expect(collectFields(document)[0].label).toBe('Q 12');
+  });
+
+  it('matches an answer to an option exactly', () => {
+    expect(matchOption(['Female', 'Male'], 'male')).toBe(1);
+    expect(matchOption(['Yes *', 'No'], 'Yes')).toBe(0);
+    expect(matchOption(['Northern Ireland', 'Norway'], 'No')).toBe(-1);
+    expect(matchOption(['Yes', 'No'], '')).toBe(-1);
+  });
+
   it('drops fields with no derivable label rather than asking about ""', () => {
     mount('<form><input><input aria-label="Real"></form>');
     expect(collectFields(document).map(f => f.label)).toEqual(['Real']);
@@ -302,5 +347,96 @@ describe('humanizeName', () => {
     ['', ''],
   ])('%s -> %s', (input, expected) => {
     expect(humanizeName(input)).toBe(expected);
+  });
+});
+
+describe('what a fill needs to know about a field', () => {
+  it('reads the autocomplete hint, ignoring on and off', () => {
+    mount(`
+      <input id="a" autocomplete="postal-code">
+      <input id="b" autocomplete="off">
+      <input id="c">`);
+    expect(autocompleteOf(q('#a'))).toBe('postal-code');
+    expect(autocompleteOf(q('#b'))).toBe('');
+    expect(autocompleteOf(q('#c'))).toBe('');
+  });
+
+  it('tells an empty field from one that already holds something', () => {
+    mount(`
+      <input id="empty">
+      <input id="typed" value="Ada">
+      <input id="spaces" value="   ">
+      <select id="placeholder"><option value="">Select…</option><option value="on">Ontario</option></select>
+      <select id="chosen"><option value="">Select…</option><option value="on" selected>Ontario</option></select>
+      <input type="checkbox" id="box">
+      <input type="radio" name="g" id="r1"><input type="radio" name="g" id="r2" checked>`);
+    expect(hasValue(q('#empty'))).toBe(false);
+    expect(hasValue(q('#typed'))).toBe(true);
+    expect(hasValue(q('#spaces'))).toBe(false);
+    expect(hasValue(q('#placeholder'))).toBe(false);
+    expect(hasValue(q('#chosen'))).toBe(true);
+    expect(hasValue(q('#box'))).toBe(false);
+    // One button in a group being chosen fills the whole question.
+    expect(hasValue(q('#r1'))).toBe(true);
+  });
+
+  it('carries the hint and the filled flag on each collected field', () => {
+    mount(`
+      <label for="z">Postal code</label><input id="z" autocomplete="postal-code">
+      <label for="n">Name</label><input id="n" value="Ada">`);
+    const found = collectFields(document);
+    expect(found.map(f => [f.label, f.autocomplete, f.filled])).toEqual([
+      ['Postal code', 'postal-code', false],
+      ['Name', '', true],
+    ]);
+  });
+
+  it('knows whether a field is on screen', () => {
+    mount('<input id="f">');
+    const el = q('#f');
+    const at = (top, height = 30) => {
+      el.getBoundingClientRect = () => ({
+        top,
+        bottom: top + height,
+        left: 0,
+        right: 200,
+        width: 200,
+        height,
+      });
+    };
+    const view = { width: 390, height: 844 };
+    at(100);
+    expect(isInViewport(el, view)).toBe(true);
+    at(900);
+    expect(isInViewport(el, view)).toBe(false);
+    at(-40);
+    expect(isInViewport(el, view)).toBe(false);
+    at(830);
+    expect(isInViewport(el, view)).toBe(true);
+  });
+
+  it('measures from the visible area when the keyboard has pushed it down', () => {
+    mount('<input id="f">');
+    const el = q('#f');
+    const at = top => {
+      el.getBoundingClientRect = () => ({
+        top,
+        bottom: top + 30,
+        left: 0,
+        right: 200,
+        width: 200,
+        height: 30,
+      });
+    };
+    // iPhone with the keyboard up: the visible band is 300–750 of the page.
+    const view = { width: 390, height: 450, top: 300, left: 0 };
+    at(100);
+    expect(isInViewport(el, view)).toBe(false);
+    at(500);
+    expect(isInViewport(el, view)).toBe(true);
+    at(740);
+    expect(isInViewport(el, view)).toBe(true);
+    at(760);
+    expect(isInViewport(el, view)).toBe(false);
   });
 });

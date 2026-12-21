@@ -196,3 +196,17 @@ def test_the_retention_sweep_leaves_recorded_answers_alone(client, application):
         f'/api/jobs/applications/{application}/recorded-answers'
     ).get_json()['answers']
     assert [a['answer'] for a in listed] == ['Because.']
+
+
+def test_only_a_persons_own_words_are_reusable(client, application):
+    """A 'profile' or fuzzy 'bank' fill, or a model draft, is not a saved answer."""
+    from backend.jobs import answers as answers_mod
+    record(client, application, [
+        {'question': 'Q generated', 'answer': 'g', 'source': 'generated'},
+        {'question': 'Q profile', 'answer': 'p', 'source': 'profile'},
+        {'question': 'Q bank', 'answer': 'b', 'source': 'bank'},
+        {'question': 'Q edited', 'answer': 'e', 'source': 'edited'},
+        {'question': 'Q typed', 'answer': 't', 'source': 'typed'},
+    ])
+    got = {a['question'] for a in answers_mod.recorded_answer_bank(get_db())}
+    assert got == {'Q edited', 'Q typed'}

@@ -1,4 +1,4 @@
-"""Check the built device archive, including the embedded Watch bundle, its complications, the share extension and the Home Screen widgets."""
+"""Check the built device archive, including the embedded Watch bundle, its complications, the share extension, the Home Screen widgets and the Safari extension."""
 import pathlib
 import plistlib
 import re
@@ -70,6 +70,24 @@ def check_archive(root, build=None):
         raise ValueError("Widget extension is missing its exempt-encryption declaration")
     if not (widgets / "PrivacyInfo.xcprivacy").is_file():
         raise ValueError("Widget extension is missing its privacy manifest")
+    safari = app / "PlugIns/LunaschalSafari.appex"
+    info = plistlib.loads((safari / "Info.plist").read_bytes())
+    if (info["CFBundleIdentifier"] != "com.lunaschal.mobile.safari"
+            or info["CFBundleSupportedPlatforms"] != ["iPhoneOS"]
+            or info.get("NSExtension", {}).get("NSExtensionPointIdentifier") != "com.apple.Safari.web-extension"):
+        raise ValueError("Unexpected Safari extension identity or platform")
+    if (info["CFBundleShortVersionString"], info["CFBundleVersion"]) != versions[0]:
+        raise ValueError("Phone and Safari extension versions differ")
+    if info.get("ITSAppUsesNonExemptEncryption") is not False:
+        raise ValueError("Safari extension is missing its exempt-encryption declaration")
+    if not (safari / "PrivacyInfo.xcprivacy").is_file():
+        raise ValueError("Safari extension is missing its privacy manifest")
+    # The web half is copied in by a build script, so a failed copy builds an
+    # extension that installs and does nothing. Check what it loads is there.
+    for name in ("manifest.json", "background.js", "content.js", "content.css",
+                 "lib/apply.js", "lib/fields.js", "lib/fill.js", "lib/overlay.js", "lib/filename.js"):
+        if not (safari / name).is_file():
+            raise ValueError(f"Safari extension is missing {name}")
     watch_info = plistlib.loads((watch / "Info.plist").read_bytes())
     if watch_info.get("WKCompanionAppBundleIdentifier") != "com.lunaschal.mobile":
         raise ValueError("Watch companion points to another app")
@@ -77,4 +95,4 @@ def check_archive(root, build=None):
 
 if __name__ == "__main__":
     check_archive(pathlib.Path(sys.argv[1]), sys.argv[2] if len(sys.argv) > 2 else None)
-    print("Device archive contains matching phone, Watch, complication, share and widget bundles, assets, and privacy manifests.")
+    print("Device archive contains matching phone, Watch, complication, share, widget and Safari bundles, assets, and privacy manifests.")

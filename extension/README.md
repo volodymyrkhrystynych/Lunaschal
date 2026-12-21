@@ -4,8 +4,9 @@ The last mile of the Jobs feature. The backend can discover postings, score
 them and tailor a resume, but it cannot fill in a Greenhouse form behind your
 logged-in session. This can.
 
-Desktop only: Chrome on Android and iOS have no extensions, which is why the
-phone's job is triage (the feed's Queue/Dismiss) and the desktop's is applying.
+On the desktop it is an unpacked Chrome extension. On the iPhone the same code
+runs as a **Safari extension inside the Lunaschal app** — see
+[Safari on iOS](#safari-on-ios) below.
 
 ## Installing
 
@@ -36,6 +37,75 @@ Workday forms work.
 Answers are recorded against the application as they are filled, so they are
 still there a year later when someone asks what you told them. Nothing is ever
 submitted for you — the extension fills, you press the button.
+
+### The floating bar
+
+Once a page has a form, a small bar sits over it (drag it anywhere; it
+remembers where, per site, and stays above the iPhone keyboard):
+
+- **Fill visible** — the empty fields on screen, from your profile and saved
+  answers only. No model call, so it is instant, and it only ever says things
+  you have already said. Fields it could not answer are outlined.
+- **Draft field** — the field you were last in, written for this job by the
+  model. Demographic and legal questions (gender, race, disability, veteran
+  status, sponsorship, criminal record…) are never drafted: those are yours.
+- **Next empty** — jumps to the next empty field below where you are.
+- **Resume** — attaches the tailored PDF.
+- **Undo** — takes back the last fill.
+
+Three rules apply to every fill, including the toolbar's Fill this form:
+
+- **A field that already holds something is never overwritten** — you typed it,
+  or the job site filled it from your uploaded resume.
+- **A dropdown only ever gets one of its own options.**
+- **Only your own words are reused.** A recorded answer is marked `edited` if
+  you changed what was filled and `typed` if you wrote it yourself; the server
+  reuses those (and profile/saved answers) on later forms, but never a model
+  draft that went in untouched.
+
+The pure parts are `lib/fill.js` (what a fill may touch, what to call the
+result) and `lib/overlay.js` (where the bar sits), both Vitest-covered. The
+application handlers both browsers share are `lib/apply.js`.
+
+## Safari on iOS
+
+The same `content.js` and `lib/` files, built into the app as
+`LunaschalSafari` (`apple/project.yml` copies them in at build time, so there is
+one copy of the form code). Only two files are Safari's own, under
+`apple/Safari/`:
+
+- `Resources/background.js` — gives `lib/apply.js` an `api()` that goes
+  **through the app** (`browser.runtime.sendNativeMessage`) rather than
+  `fetch`. The native side, `SafariWebExtensionHandler.swift`, makes each
+  request with the sign-in the app keeps in the `group.com.lunaschal.mobile`
+  App Group, and Core's `ApplyBridge` allows only GET/POST under `/api/jobs/`.
+  So there is no server address or password in the extension, and nothing a
+  page's script relays can reach the rest of the server.
+- `Resources/manifest.json` — **declares the content script on the common job
+  boards** (Greenhouse, Lever, Ashby, Workday, iCIMS, SmartRecruiters,
+  Workable, BambooHR), unlike the desktop's inject-on-click: tapping through
+  Safari's extension menu on every page of a Workday form is too much on a
+  phone. Anywhere else, tap Lunaschal in that menu and the bar appears. It runs in
+  frames too, so a board embedded in a company's own page gets its bar.
+
+To turn it on: Settings → Apps → Safari → Extensions → Lunaschal, then allow it
+on the job sites (or all websites). No context menu, no dictation (the
+keyboard's own does that) and no screenshot with the fill record — iOS Safari
+offers none of the three.
+
+The bar's top line says **which application the form is for**, since everything
+filled is recorded against it. It is matched from the posting's address as soon
+as the page opens, and kept through the steps after it; a new posting in the
+same tab is matched afresh, even at the same company. When nothing matches it
+says "Choose application…", and tapping it lists the ones with a resume ready.
+
+A fill rechecks each field right before writing, so typing while the answers
+load wins. Undo skips fields changed since. The panel and bar are closed shadow
+roots whose buttons ignore clicks the page makes up, so a page cannot read the
+candidate's answers off them or press Fill itself.
+
+Not verified on a device yet: everything above passes its unit tests and the
+archive check, but no live form has been filled in Safari on an iPhone.
 
 ## Archiving journal links
 
@@ -68,17 +138,17 @@ is on the server, and the crawl resumes when the tab reconnects.
 
 ## How it is put together
 
-| file                      | role                                                         |
-| ------------------------- | ------------------------------------------------------------ |
-| `background.js`           | service worker: the only thing that talks to Lunaschal       |
-| `content.js`              | injected on demand; reads and fills the page                 |
-| `lib/fields.js`           | pure: label derivation, field classification. Vitest-covered |
-| `lib/filename.js`         | pure: mirrors `backend/jobs/render.py`'s sanitizer           |
-| `lib/archive.js`          | journal link archive: wall classifier + print runner, tested |
-| `archive.html` / `.js`    | the archive control tab that owns the poll timer             |
-| `lib/canon.js`            | canon wiki crawl: URL check, batch fetch, runner, tested     |
-| `canon.html` / `.js`      | the canon control tab: poll timer, permission, Retry         |
-| `popup.js` / `options.js` | extension pages                                              |
+| file                      | role                                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------ |
+| `background.js`           | service worker: the only thing that talks to Lunaschal                                     |
+| `content.js`              | injected on demand; reads and fills the page                                               |
+| `lib/fields.js`           | pure: label derivation, field classification. Vitest-covered                               |
+| `lib/filename.js`         | pure: mirrors `backend/jobs/render.py`'s sanitizer; background-only, so not web-accessible |
+| `lib/archive.js`          | journal link archive: wall classifier + print runner, tested                               |
+| `archive.html` / `.js`    | the archive control tab that owns the poll timer                                           |
+| `lib/canon.js`            | canon wiki crawl: URL check, batch fetch, runner, tested                                   |
+| `canon.html` / `.js`      | the canon control tab: poll timer, permission, Retry                                       |
+| `popup.js` / `options.js` | extension pages                                                                            |
 
 Three constraints shaped all of it:
 
