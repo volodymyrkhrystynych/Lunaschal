@@ -88,13 +88,14 @@ endpoint; it converts the host's JSON Schemas to omp's Zod builder and registers
 Qwen Code has neither, so it has no lookups. The host runs them with the app's own toolboxes
 (`backend/codeagent/lookups.py`):
 
-| Tool                                  | Backed by                                                                                  | Offered when                                                        |
-| ------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
-| `library_search` / `library_read`     | the offline library: Kiwix plus the docs packages                                          | always                                                              |
-| `web_research`                        | the Chat tab's research delegate, searching through **Tavily on the code agent's own key** | Settings → Research → Code agent is on (default) and a key is saved |
-| `repo_wiki_search` / `repo_wiki_read` | the repo's nightly code-wiki notes plus research notes                                     | the repo has notes                                                  |
-| `code_map`                            | the repo's graphify graph (of the mirror, so main, not the agent's edits)                  | the repo has a graph                                                |
-| `github_issue_create`                 | GitHub's issues API, called by the host as the machine account                             | a `github_agent_token` is saved and the repo's remote is on GitHub  |
+| Tool                                                                          | Backed by                                                                                  | Offered when                                                                     |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `library_search` / `library_read`                                             | the offline library: Kiwix plus the docs packages                                          | always                                                                           |
+| `web_research`                                                                | the Chat tab's research delegate, searching through **Tavily on the code agent's own key** | Settings → Research → Code agent is on (default) and a key is saved              |
+| `repo_wiki_search` / `repo_wiki_read`                                         | the repo's nightly code-wiki notes plus research notes                                     | the repo has notes                                                               |
+| `code_map`                                                                    | the repo's graphify graph (of the mirror, so main, not the agent's edits)                  | the repo has a graph                                                             |
+| `github_issue_create`                                                         | GitHub's issues API, called by the host as the machine account                             | a `github_agent_token` is saved and the repo's remote is on GitHub               |
+| `server_logs` / `inference_activity` / `app_state` / `db_schema` / `db_query` | the **running** app, read-only (`backend/codeagent/live.py`)                               | the repo is Lunaschal itself (its `schema.sql` and `codeagent/lookups.py` exist) |
 
 Rules:
 
@@ -124,6 +125,29 @@ Rules:
   neither spent nor needed. Pages are still fetched by the host's SSRF-guarded fetcher. The search
   circuit breaker is shared with the app's provider, so a Tavily outage also pauses the app's search
   for the cooldown.
+- **The live tools only read, and only when the repo is this app.** Journals use Settings → Logs's
+  unit allowlist and argv builder (the agent names a key, never a unit or time) and are scrubbed of
+  credential-shaped text. The database is a second `mode=ro` connection with `query_only` and an
+  authorizer allowing `SELECT` only. **Tables are an allowlist** (`live.ALLOWED_TABLES`: `llm_jobs`,
+  `server_oddities*`, `newspaper_*`, `knowledge_*`, `agent_*`, `merged_prs`, `mobile_sync_state`, the
+  fanfic scan/limit ledgers, `job_email_scans`, plus the schema); every content table (journal, email,
+  chat, food, spending, location, health, writing...), every FTS and shadow table, credentials and
+  profile text are refused by default, so a new table is invisible until someone allows it. **Every
+  allowed table is also a column allowlist** (`live.COLUMN_ALLOWLIST`; `settings` uses
+  `SETTINGS_ALLOWLIST`): only ids, kinds, statuses, counters, timestamps and the like are readable, all
+  other columns read NULL so `SELECT *` still works, and a column added later is hidden until allowed.
+  Content-bearing ones (`llm_jobs.payload`/`error`, `fanfic_browser_requests.html`/`url`,
+  `newspaper_issues.markup`, `agent_tasks.prompt`/`plan`/`test_output`, `agent_task_events.payload`,
+  `agent_approvals.request`/`response`, `merged_prs.body`, source/meta4 URLs) are never exposed.
+  `dbstat` and `sqlite_dbpage` are denied; `sqlite_master` remains readable (the schema tools need it),
+  so table names are visible, which is accepted since the DDL is in the repo. `pragma_*` table functions are denied, cells are clipped
+  to 160 characters, rows capped at 50, and queries are interrupted after 3 s (checked every 1000 VM
+  instructions). 60 live reads per task, charged only once the arguments validate. `redact()` also
+  scrubs env-style names (`LLAMA_API_KEY=`, `JWT_SECRET=`), whole `Cookie`/`Set-Cookie`/`Authorization` header values to end of line, URL userinfo, `sessionid=` and a bare `password x`. A checkout counts as this app only if its
+  `schema.sql` defines `llm_jobs` and `codeagent/live.py` exists (forks still qualify; it is a
+  marker, not a security boundary). There is deliberately **no live write**: a fix
+  reaches the app only as a reviewed pull request. A fresh session on this repo is told what it can
+  see (`driver.LUNASCHAL_NOTE`), including to keep the user's personal text out of commits and issues.
 - **Slow lookups send whitespace keepalives** before their JSON: Node's `fetch` gives up on a
   response that is silent for five minutes, and a web run can take longer.
 
