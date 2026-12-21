@@ -262,6 +262,10 @@ class Lookups:
                 return 200, {'text': 'The web research budget for this task is spent. '
                                      'Use the library or work with what you have.', 'ok': False}
             if name in live.TOOLS:
+                # Only a call that can run is charged to the live budget.
+                bad = live.validate(name, args)
+                if bad:
+                    return 200, {'text': bad, 'ok': False}
                 if self.live_runs >= MAX_LIVE:
                     return 200, {'text': 'The budget for reading the running app is spent '
                                          'for this task. Work with what you have.', 'ok': False}

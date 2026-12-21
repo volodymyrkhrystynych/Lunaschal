@@ -22,10 +22,10 @@ def clean_service():
 
 @pytest.fixture
 def lunaschal_root(tmp_path):
-    for rel in ('backend/db/schema.sql', 'backend/codeagent/lookups.py'):
+    for rel in ('backend/db/schema.sql', 'backend/codeagent/live.py'):
         f = tmp_path / rel
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text('')
+        f.write_text('CREATE TABLE IF NOT EXISTS llm_jobs (id TEXT);')
     return tmp_path
 
 
@@ -41,6 +41,14 @@ def test_offered_only_for_this_app(monkeypatch, lunaschal_root, tmp_path_factory
     other = tmp_path_factory.mktemp('other')
     assert not set(live.TOOLS) & set(make(monkeypatch, other).names)
     assert not set(live.TOOLS) & set(make(monkeypatch, None).names)
+
+
+def test_a_stub_with_the_right_filenames_is_not_this_app(monkeypatch, tmp_path):
+    for rel in ('backend/db/schema.sql', 'backend/codeagent/live.py'):
+        f = tmp_path / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text('')
+    assert not live.is_lunaschal_checkout(tmp_path)
 
 
 def test_endpoint_refuses_live_tools_for_another_repo(monkeypatch, tmp_path):
@@ -214,3 +222,106 @@ def test_prompt_note_only_on_a_fresh_session_for_this_app(monkeypatch, lunaschal
     assert d._prompt_for(task, False) == 'BODY'
     monkeypatch.setattr(registry, 'repo_root', lambda rid: None)
     assert d._prompt_for(task, True) == 'BODY'
+
+
+# ------------------------------------------------------------ review findings
+
+def test_malformed_calls_are_not_charged_to_the_live_budget(monkeypatch, lunaschal_root):
+    lks = make(monkeypatch, lunaschal_root)
+    for args in ({}, {'unit': 'ssh'}):
+        assert not lks.call('server_logs', args)[1]['ok']
+    assert not lks.call('db_query', {'sql': 'DELETE FROM x'})[1]['ok']
+    assert not lks.call('db_query', {})[1]['ok']
+    assert lks.live_runs == 0
+    assert lks.call('db_schema', {})[1]['ok'] and lks.live_runs == 1
+
+
+@pytest.mark.parametrize('col', ['code_agent_tavily_key', 'research_search_key',
+                                 'websearch_search_key', 'adzuna_app_key', 'github_agent_token',
+                                 'hf_token', 'google_oauth_client_secret', 'network_code'])
+def test_settings_secrets_read_as_null_whatever_their_name(client, col):
+    db = get_db()
+    if not _has(db, 'settings', col):
+        pytest.skip(f'no {col} column')
+    db.execute(f"UPDATE settings SET {col}='SUPERSECRETVALUE'")
+    db.commit()
+    text, ev = live.db_query(f'SELECT {col} FROM settings')
+    assert ev['ok'] and 'SUPERSECRETVALUE' not in text
+    text, ev = live.db_query('SELECT * FROM settings')
+    assert 'SUPERSECRETVALUE' not in text
+
+
+def test_settings_is_an_allowlist(client):
+    cols = [r[1] for r in get_db().execute('PRAGMA table_info(settings)')]
+    text, _ = live.db_query('SELECT * FROM settings')
+    header = text.splitlines()[0].split(' | ')
+    assert header == cols  # SELECT * still works...
+    visible = {c for c, v in zip(cols, text.splitlines()[1].split(' | ')) if v != 'NULL'}
+    assert visible <= set(live.SETTINGS_ALLOWLIST)  # ...but only these can carry a value
+
+
+@pytest.mark.parametrize('name', ['LLAMA_API_KEY=abcd1234', 'github_agent_token=xyz98765',
+                                  'JWT_SECRET=hunter2', 'code_agent_tavily_key: abcd1234',
+                                  'export HF_TOKEN="abcd1234"', 'OPENAI_API_KEY = abcd1234'])
+def test_redact_env_style_names(name):
+    out = live.redact(name)
+    for leaked in ('abcd1234', 'xyz98765', 'hunter2'):
+        assert leaked not in out
+    assert '[redacted]' in out
+
+
+def test_redact_leaves_ordinary_text():
+    assert live.redact('job j1 failed after 3 tries') == 'job j1 failed after 3 tries'
+
+
+@pytest.mark.parametrize('table', ['journal_entries', 'emails', 'messages', 'food_entries',
+                                   'spending_logs', 'location_points', 'journal_fts',
+                                   'journal_fts_data', 'journal_fts_content', 'messages_fts',
+                                   'emails_fts', 'conversations', 'health_samples'])
+def test_personal_tables_are_refused(seeded, table):
+    text, ev = live.db_query(f'SELECT * FROM {table}')
+    assert not ev['ok'], table
+    assert not live.db_schema(table)[1]['ok']
+    assert table not in live.db_schema(None)[0].split(', ')
+
+
+def test_every_table_not_allowlisted_is_refused_and_unlisted(client):
+    listed = set(live.db_schema(None)[0].split(', '))
+    assert listed <= live.ALLOWED_TABLES and 'llm_jobs' in listed
+    assert not any(t.endswith(('_fts', '_data', '_idx', '_content')) for t in listed)
+
+
+def test_a_join_or_subquery_cannot_reach_a_denied_table(seeded):
+    for sql in ('SELECT j.id FROM llm_jobs j, journal_entries e',
+                'SELECT id FROM llm_jobs WHERE id IN (SELECT id FROM journal_entries)',
+                'WITH t AS (SELECT content FROM journal_entries) SELECT * FROM t'):
+        assert not live.db_query(sql)[1]['ok'], sql
+
+
+@pytest.mark.parametrize('sql', [
+    "SELECT * FROM pragma_table_info('llm_jobs')",
+    "SELECT * FROM pragma_database_list",
+    "SELECT name FROM pragma_table_list",
+    "SELECT * FROM pragma_function_list",
+    "SELECT load_extension('x')",
+])
+def test_pragma_table_functions_are_blocked(seeded, sql):
+    text, ev = live.db_query(sql)
+    assert not ev['ok']
+
+
+def test_authorizer_denies_pragma_functions_directly():
+    deny = sqlite3.SQLITE_DENY
+    assert live._authorizer(sqlite3.SQLITE_FUNCTION, None, 'pragma_table_info', None, None) == deny
+    assert live._authorizer(sqlite3.SQLITE_FUNCTION, None, 'count', None, None) == sqlite3.SQLITE_OK
+
+
+def test_time_limit_is_checked_often(client, monkeypatch):
+    import time as _t
+    assert live.PROGRESS_STEPS <= 1000
+    monkeypatch.setattr(live, 'QUERY_SECONDS', 0.05)
+    started = _t.monotonic()
+    text, ev = live.db_query('WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) '
+                             'SELECT count(*) FROM c')
+    assert not ev['ok'] and 'time limit' in text
+    assert _t.monotonic() - started < 1.0

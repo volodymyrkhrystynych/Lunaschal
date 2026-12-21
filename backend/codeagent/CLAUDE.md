@@ -29,8 +29,12 @@ ACP, with its model calls routed through the app's model service. Design record 
   `github.find_issue` settles it: never re-send on a timeout. Text from a `requests` exception never
   reaches the agent, since it can quote the token.
 - **Live reads (`live.py`) never write.** Offered only for a checkout that is this app. The DB is a
-  separate `mode=ro` connection behind a SELECT-only authorizer (secret columns NULL, secret tables
-  refused); journals go through the fixed unit allowlist; settings are an allowlist, not a redaction.
+  separate `mode=ro` connection behind a SELECT-only authorizer. **Tables are an allowlist**
+  (`live.ALLOWED_TABLES`: operational ledgers like `llm_jobs`, `server_oddities*`, `*_downloads`,
+  `agent_*`; content, FTS/shadow tables and credentials are denied by default, so a new table stays
+  invisible until allowed); `settings` is a column allowlist (`SETTINGS_ALLOWLIST`, others read NULL);
+  `pragma_*` functions are denied; journals go through the fixed unit allowlist; a call is charged to
+  the live budget only after `live.validate` passes.
   `test_codeagent_live.py` tries every write path.
 - **Agent configs track the server**: pi's and omp's `contextWindow` (and Qwen Code's
   `contextWindowSize`) equal `[qwen36]`'s `ctx-size`, and all three compact at `llm.COMPACT_AT` of it,

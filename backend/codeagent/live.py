@@ -51,25 +51,43 @@ SETTINGS_ALLOWLIST = (
     'inference_paused', 'newspapers_auto_download', 'code_agent_web',
 )
 
-# Whole tables the agent is not shown: credentials, and the user's own
-# profile text, which has nothing to do with a bug in the code.
-DENIED_TABLES = frozenset({
-    'site_cookies', 'push_devices', 'email_accounts', 'mcp_servers',
-    'job_profile', 'profile_answers', 'application_answers',
-    'user_memory', 'user_memory_revisions',
+# The tables the agent may read: an ALLOWLIST of operational ones (queues,
+# progress and status ledgers, the model service's and the agent's own rows).
+# Everything else is refused by default: the user's content (journal, email,
+# chat, food, spending, location, health, writing, ...), every FTS and shadow
+# table, credentials and profile text. A new table is invisible until somebody
+# decides it is operational; a bug in a content feature is debugged from its
+# job rows, logs and statuses, never from the user's words.
+ALLOWED_TABLES = frozenset({
+    'llm_jobs', 'server_oddities', 'server_oddity_days', 'server_oddity_scans',
+    'newspaper_downloads', 'newspaper_issues', 'newspaper_frontpages',
+    'knowledge_downloads', 'knowledge_archives', 'knowledge_docpacks',
+    'agent_tasks', 'agent_task_events', 'agent_approvals', 'agent_task_issues',
+    'merged_prs', 'mobile_sync_state', 'fanfic_site_limits', 'fanfic_watched_scans',
+    'fanfic_bookmark_scans', 'fanfic_collection_scans', 'fanfic_browser_requests',
+    'job_email_scans',
+    'settings',
+    # the schema itself, for db_schema and for reading a column list
+    'sqlite_master', 'sqlite_schema',
 })
 
-# A column that reads like a credential comes back NULL. Deliberately broad:
-# `token_expires_at` going dark costs nothing, a missed secret costs a lot.
+# Table-valued and other functions that reach outside the allowlist.
+_DENIED_FUNCTION_PREFIXES = ('pragma_', 'load_extension', 'readfile', 'writefile')
+
+# Inside an allowed table a column that reads like a credential still comes
+# back NULL. Deliberately broad: a missed secret costs a lot. `settings` is
+# stricter: only SETTINGS_ALLOWLIST columns are visible at all.
 _SECRET_COLUMN = re.compile(
-    r'(token|secret|passw|cookie|credential|api_?key|network_code|screenshot_key)', re.I)
+    r'(token|secret|passw|cookie|credential|key$|_key|network_code)', re.I)
 
 _SECRET_TEXT = [
     (re.compile(r'(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}'), 'Bearer [redacted]'),
     (re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}'), '[jwt redacted]'),
     (re.compile(r'\b(?:sk|tvly|ghp|github_pat|xox[bp])[-_][A-Za-z0-9_-]{12,}'), '[key redacted]'),
-    (re.compile(r'(?i)\b(api[_-]?key|token|secret|password|passwd|cookie|authorization)'
-                r'(["\']?\s*[=:]\s*["\']?)[^\s"\',;&]+'), r'\1\2[redacted]'),
+    # env-style names too (LLAMA_API_KEY=x, github_agent_token=x, JWT_SECRET=y):
+    # \b does not fire after an underscore, so the name is matched whole.
+    (re.compile(r'(?i)([A-Za-z0-9_-]*(?:api[_-]?key|[_-]key|token|secret|password|passwd|cookie'
+                r'|authorization))(["\']?\s*[=:]\s*["\']?)[^\s"\',;&]+'), r'\1\2[redacted]'),
 ]
 
 
@@ -87,8 +105,14 @@ def is_lunaschal_checkout(root: Path | None) -> bool:
     if root is None:
         return False
     try:
-        return ((Path(root) / 'backend' / 'db' / 'schema.sql').is_file()
-                and (Path(root) / 'backend' / 'codeagent' / 'lookups.py').is_file())
+        root = Path(root)
+        schema = root / 'backend' / 'db' / 'schema.sql'
+        # Files plus a marker in the schema that is this app's own (its model
+        # job queue), so a stub with two empty files is not enough. Forks and
+        # renames still pass: that is the point. Not a security boundary on
+        # its own — the tools only ever read the host's allowlisted tables.
+        return (schema.is_file() and (root / 'backend' / 'codeagent' / 'live.py').is_file()
+                and 'CREATE TABLE IF NOT EXISTS llm_jobs' in schema.read_text(errors='ignore'))
     except OSError:
         return False
 
@@ -171,6 +195,21 @@ def arg_summary(name: str, args: dict) -> str:
     if name == 'db_schema':
         return str(args.get('table') or 'tables')[:200]
     return name
+
+
+def validate(name: str, args: dict) -> str | None:
+    """Why a call's arguments are unusable, or None. Checked before a call is
+    charged to the live budget, so a malformed one costs nothing."""
+    args = args if isinstance(args, dict) else {}
+    if name == 'server_logs':
+        from backend.ops.journal_logs import UNITS
+        if args.get('unit') not in UNITS:
+            return f'unit must be one of: {", ".join(UNITS)}.'
+    elif name == 'db_query':
+        err = _check_sql(args.get('sql'))
+        if err:
+            return err
+    return None
 
 
 def run(name: str, args: dict) -> tuple[str, dict]:
@@ -306,12 +345,25 @@ def app_state() -> tuple[str, dict]:
 
 # ------------------------------------------------------------------- database
 
-def _authorizer(action, arg1, arg2, dbname, source):
-    if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE):
+def _authorizer(action, arg1, arg2, dbname, source, real_tables=None):
+    # `real_tables` is every table/view in the file. A name outside it is a
+    # CTE alias (a recursive CTE "reads" itself), which reads nothing real; a
+    # CTE named like a real table is simply treated as that table, so it can
+    # only over-deny. With no set given, every unlisted name is refused.
+    if action == sqlite3.SQLITE_FUNCTION:
+        if arg2 and str(arg2).lower().startswith(_DENIED_FUNCTION_PREFIXES):
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+    if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE):
         return sqlite3.SQLITE_OK
     if action == sqlite3.SQLITE_READ:
-        if arg1 in DENIED_TABLES:
+        if arg1 not in ALLOWED_TABLES:
+            if (real_tables is not None and arg1 not in real_tables
+                    and not str(arg1 or '').lower().startswith(_DENIED_FUNCTION_PREFIXES)):
+                return sqlite3.SQLITE_OK
             return sqlite3.SQLITE_DENY
+        if arg1 == 'settings':
+            return sqlite3.SQLITE_OK if arg2 in SETTINGS_ALLOWLIST else sqlite3.SQLITE_IGNORE
         if arg2 and _SECRET_COLUMN.search(arg2):
             return sqlite3.SQLITE_IGNORE  # reads as NULL
         return sqlite3.SQLITE_OK
@@ -325,7 +377,8 @@ def _open_readonly() -> sqlite3.Connection:
                            check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute('PRAGMA query_only = ON')
-    conn.set_authorizer(_authorizer)
+    real = {r[0] for r in conn.execute('SELECT name FROM sqlite_master')}
+    conn.set_authorizer(lambda *a: _authorizer(*a, real_tables=real))
     return conn
 
 
@@ -338,18 +391,29 @@ def _cell(value) -> str:
     return text[:MAX_CELL_CHARS] + ('…' if len(text) > MAX_CELL_CHARS else '')
 
 
-def db_query(sql, opener=_open_readonly) -> tuple[str, dict]:
+PROGRESS_STEPS = 1000  # VM instructions between time checks
+
+
+def _check_sql(sql) -> str | None:
     sql = str(sql or '').strip().rstrip(';').strip()
     if not sql:
-        return 'db_query needs a SELECT statement.', {'ok': False}
+        return 'db_query needs a SELECT statement.'
     if not re.match(r'(?is)^(select|with)\b', sql):
-        return 'Only a single SELECT (or WITH … SELECT) is allowed.', {'ok': False}
+        return 'Only a single SELECT (or WITH … SELECT) is allowed.'
+    return None
+
+
+def db_query(sql, opener=_open_readonly) -> tuple[str, dict]:
+    err = _check_sql(sql)
+    if err:
+        return err, {'ok': False}
+    sql = str(sql).strip().rstrip(';').strip()
     try:
         conn = opener()
     except sqlite3.Error as e:
         return f'The database could not be opened read-only: {e}', {'ok': False}
     deadline = time.monotonic() + QUERY_SECONDS
-    conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10_000)
+    conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, PROGRESS_STEPS)
     try:
         cur = conn.execute(sql)
         names = [d[0] for d in cur.description or []]
@@ -376,7 +440,7 @@ def db_schema(table, opener=_open_readonly) -> tuple[str, dict]:
     try:
         if table:
             name = str(table).strip()[:100]
-            if name in DENIED_TABLES:
+            if name not in ALLOWED_TABLES or name.startswith('sqlite_'):
                 return f'{name} is not available to this tool.', {'ok': False}
             row = conn.execute("SELECT sql FROM sqlite_master WHERE name = ? AND type IN "
                                "('table','view')", (name,)).fetchone()
@@ -390,5 +454,5 @@ def db_schema(table, opener=_open_readonly) -> tuple[str, dict]:
         return f'Schema read failed: {e}', {'ok': False}
     finally:
         conn.close()
-    names = [n for n in names if n not in DENIED_TABLES]
+    names = [n for n in names if n in ALLOWED_TABLES]
     return ', '.join(names), {'ok': True, 'count': len(names)}
