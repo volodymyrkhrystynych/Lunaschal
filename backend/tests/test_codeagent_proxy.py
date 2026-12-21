@@ -254,3 +254,25 @@ def test_a_call_logs_what_was_prefilled_and_what_came_from_the_cache(events):
     [ev] = events
     assert ev['prefilled'] == 1200 and ev['cached'] == 148000
     assert 'timings' not in done  # ours, never the agent's
+
+
+def test_a_replay_after_a_model_swap_names_the_new_model(events, monkeypatch):
+    """A preempted call replayed once service.exclusive() has swapped the alias
+    must ask for the alias now configured, not the one it first resolved."""
+    current = {'alias': 'qwen4'}
+    monkeypatch.setattr(proxy, 'get_model', lambda *a, **k: current['alias'])
+    from backend.ai import provider
+    monkeypatch.setattr(provider, 'get_model', lambda *a, **k: current['alias'])
+    up = Upstream('block', chunks(content='again'))
+    gen = gen_for(up, events)
+    result = {}
+    t = threading.Thread(target=lambda: result.update(done=gen.once(BODY)))
+    t.start()
+    deadline = time.time() + 2
+    while not up.bodies and time.time() < deadline:
+        time.sleep(0.01)
+    with service.slot(lane=service.GPU, label='chat', priority=service.Priority.INTERACTIVE):
+        current['alias'] = 'qwen4-away'        # the swap happened while chat held the lane
+        time.sleep(0.05)
+    t.join(3)
+    assert [b['model'] for b in up.bodies] == ['qwen4', 'qwen4-away']

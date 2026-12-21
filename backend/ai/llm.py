@@ -430,6 +430,11 @@ def _complete(*, messages: list[dict], label: str, model: str | None = None,
     alias = model or get_model(c)
     extra = {'tools': tools} if tools else {}
     with service.slot(lane=service.lane_for(alias), label=label) as cancel:
+        if model is None:
+            # Read again once admitted: the chat model may have been swapped
+            # while this call queued (`service.exclusive`), and naming the old
+            # alias would make the router load it back beside the new one.
+            alias = get_model(get_provider_config())
         stream = client.chat.completions.create(
             model=alias, messages=messages, stream=True, timeout=request_timeout(timeout),
             **extra, **request_kwargs,
@@ -548,6 +553,7 @@ def chat_stream_events(messages: list[dict]):
     # GeneratorExit too, so an SSE client that disconnects mid-reply releases
     # the lane instead of holding it until the TTL sweep.
     with service.slot(lane=service.lane_for(alias), label='chat_stream') as cancel:
+        alias = get_model(get_provider_config())   # see `_complete`: it may have been swapped
         stream = client.chat.completions.create(
             model=alias, messages=messages, stream=True, timeout=request_timeout(_TIMEOUT),
             **_request_kwargs(**default_generation_opts(), model=alias),

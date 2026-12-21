@@ -411,6 +411,17 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertTrue(app.textFields["Name for \(flights)"].exists)
     }
 
+    func testAwayProfileOpensFromSettingsWithoutAServer() {
+        let app = XCUIApplication()
+        app.launch()
+        openMore(app, "Settings")
+        let link = app.buttons["settings-away"]
+        for _ in 0..<6 where !link.isHittable { app.swipeUp() }
+        link.tap()
+        XCTAssertTrue(app.staticTexts["away-problem"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.switches["away-enabled"].exists, "no switch without knowing how it stands")
+    }
+
     // Folding an expanded to-do takes its title field away, so an edit still
     // in the field has to be saved by the fold. With no server, the attempt
     // shows as the notice a rename gives offline.

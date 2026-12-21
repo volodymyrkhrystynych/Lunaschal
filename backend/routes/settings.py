@@ -392,6 +392,82 @@ def _router_post(path: str, body: dict, timeout: float = 10.0) -> tuple[bool, st
         return False, str(e) or 'Request failed'
 
 
+def switch_chat_model(alias: str) -> str:
+    """Point the chat alias at `alias` and free the old one from the router.
+    Returns the alias it replaced.
+
+    The same two steps `update_ai` takes when the Settings dropdown changes,
+    for a caller that is not a request (the away profile). Writing the alias
+    first is what matters — the next call names the new one — and the unload
+    is best effort, as there: both chat presets are GPU presets, the router
+    evicts by count rather than VRAM, and the old one left resident would make
+    the new one fail to load beside it. Nothing here pauses inference or loads
+    the new model; the next request does that, lazily.
+    """
+    from backend.ai.provider import get_model
+    previous = get_model()
+    if alias == previous:
+        return previous
+    db = get_db()
+    db.execute('INSERT OR IGNORE INTO settings(id, created_at, updated_at) VALUES (1, ?, ?)',
+               (int(time.time()),) * 2)
+    db.execute('UPDATE settings SET llama_model=? WHERE id=1', (alias,))
+    db.commit()
+    _router_post('/models/unload', {'model': previous})
+    return previous
+
+
+def _router_models() -> dict[str, dict]:
+    """The router's presets by alias, each with its `status` (`value` is
+    unloaded / loading / loaded, plus `failed` after a load that died)."""
+    s = _get_settings()
+    llama_url = (s.get('llama_url') if s else None) or 'http://localhost:8080'
+    from backend.ai.provider import llama_headers
+    req = urllib.request.Request(f'{llama_url}/models', headers=llama_headers())
+    with urllib.request.urlopen(req, timeout=5) as r:
+        data = json.loads(r.read()).get('data') or []
+    return {m['id']: m.get('status') or {} for m in data if isinstance(m, dict) and m.get('id')}
+
+
+def check_chat_model(alias: str) -> None:
+    """Raise unless `alias` could be switched to and loaded right now."""
+    from backend.ai import service
+    if service.is_paused():
+        # Loading it would take the card back from whoever paused it.
+        raise RuntimeError('GPU inference is paused')
+    if alias not in _router_models():
+        raise RuntimeError(f'llama-server has no preset called {alias}')
+
+
+def load_chat_model(alias: str, timeout: float = 240.0, poll: float = 2.0) -> None:
+    """Load `alias` now rather than on the next request, and wait for it.
+
+    For the caller that has to know whether it loads at all. Raises with the
+    reason when it does not, or when it is still loading at the deadline.
+    """
+    from backend.ai import service
+    service.invalidate_pause_cache()
+    if service.is_paused():
+        raise RuntimeError('GPU inference is paused')
+    _router_post('/models/load', {'model': alias})  # "already loading" is a refusal too
+    deadline = time.monotonic() + timeout
+    while True:
+        time.sleep(poll)
+        status = _router_models().get(alias, {})
+        if status.get('value') == 'loaded':
+            service.invalidate_pause_cache()
+            if service.is_paused():
+                # Paused while it loaded: the pause's unload ran before this
+                # load finished and freed nothing. Free it now.
+                _router_post('/models/unload', {'model': alias})
+                raise RuntimeError('GPU inference was paused while the model loaded')
+            return
+        if status.get('failed'):
+            raise RuntimeError(f"{alias} did not load (exit code {status.get('exit_code')})")
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f'{alias} was still not loaded after {timeout:.0f} seconds')
+
+
 def _inference_state() -> dict:
     from backend.ai import jobs, service
     from backend.ai.provider import get_model

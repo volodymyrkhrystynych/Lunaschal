@@ -130,6 +130,15 @@ def test_the_lane_is_chosen_by_alias_not_by_feature(client, router):
     assert service.lane_for('embed') == service.CPU
 
 
+def test_both_presets_of_the_chat_model_are_gpu_calls(client, router, monkeypatch):
+    """After the away profile swaps the alias, a call naming the home one is still GPU."""
+    from backend.ai import provider
+    monkeypatch.setattr(provider, 'get_model', lambda *a, **k: 'qwen4-away')
+    assert service.lane_for('qwen4') == service.GPU
+    assert service.lane_for('qwen4-away') == service.GPU
+    assert service.lane_for('embed') == service.CPU
+
+
 # ------------------------------------------------------------------- the queue
 
 def test_a_queued_job_stays_pending_while_paused(client, router):
@@ -538,3 +547,23 @@ def test_saving_settings_without_a_model_change_unloads_nothing(client, router):
     client.patch('/api/settings/ai', json={'llmThinking': True})
 
     assert router == []
+
+
+def test_loading_the_away_model_refuses_when_paused_and_undoes_a_pause_that_lands_mid_load(
+        client, router, monkeypatch):
+    from backend.routes import settings as settings_routes
+    monkeypatch.setattr(settings_routes.time, 'sleep', lambda s: None)
+    monkeypatch.setattr(settings_routes, '_router_models', lambda: {'qwen4-away': {'value': 'loaded'}})
+    state = {'paused': True}
+    monkeypatch.setattr(service, 'is_paused', lambda: state['paused'])
+    with pytest.raises(RuntimeError, match='paused'):
+        settings_routes.load_chat_model('qwen4-away')
+    assert router == []                                   # nothing was asked of the router
+    state['paused'] = False
+    state['paused'] = False
+    # The pause lands while the model loads, however often is_paused is asked.
+    monkeypatch.setattr(settings_routes, '_router_models', lambda: (
+        state.update(paused=True) or {'qwen4-away': {'value': 'loaded'}}))
+    with pytest.raises(RuntimeError, match='paused while the model loaded'):
+        settings_routes.load_chat_model('qwen4-away')
+    assert [c[0] for c in router] == ['/models/load', '/models/unload']

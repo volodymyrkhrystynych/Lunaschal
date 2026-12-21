@@ -145,6 +145,10 @@ class _Lane:
         # ever has. Feeds `idle_seconds`, which is how a scheduler asks "has the
         # user stopped" before committing to a long background job.
         self.released_at = 0.0
+        # When the last call of either priority finished. Feeds `quiet_seconds`.
+        self.finished_at = 0.0
+        # Label of an `exclusive()` holder. While set, nothing is admitted.
+        self.exclusive: str | None = None
 
 
 _cond = threading.Condition()
@@ -250,10 +254,15 @@ def _gpu_aliases() -> set[str]:
     """Aliases served from VRAM. Everything else is CPU-resident by preset."""
     from backend.ai.provider import get_model
     try:
-        return {get_model()}
+        current = get_model()
     except Exception:
         from backend.ai.provider import DEFAULT_MODEL
-        return {DEFAULT_MODEL}
+        current = DEFAULT_MODEL
+    # The away profile swaps the chat alias between a preset and its `-away`
+    # sibling (backend/away/); a call naming either one is a GPU call whichever
+    # is configured at the moment.
+    base = current.removesuffix('-away')
+    return {current, base, base + '-away'}
 
 
 def lane_for(model: str | None) -> str:
@@ -537,7 +546,7 @@ def _live(lane: _Lane, now: float) -> list[_Entry]:
 
 def _next_admissible(lane: _Lane, now: float) -> _Entry | None:
     """The one waiter that may start, or None. Caller holds `_cond`."""
-    if not lane.waiting:
+    if not lane.waiting or lane.exclusive is not None:
         return None
     lane.waiting.sort(key=lambda e: (e.priority, e.seq))
     candidate = lane.waiting[0]
@@ -608,6 +617,10 @@ def slot(*, lane: str, label: str, priority: Priority | None = None,
         _next_seq += 1
         lane_state = _lanes[lane]
         lane_state.waiting.append(entry)
+        # Was this call made to wait at all (behind a hold or another call)?
+        # Decided here, by whether it was admissible at once, not by a clock
+        # reading: a queued call re-checks the pause once admitted.
+        queued = _next_admissible(lane_state, time.monotonic()) is not entry
         if priority == Priority.INTERACTIVE:
             _preempt_locked(lane_state, label)
         _cond.notify_all()
@@ -641,6 +654,13 @@ def slot(*, lane: str, label: str, priority: Priority | None = None,
     outcome = 'ok'
     detail = None
     try:
+        if lane == GPU and queued and is_paused():
+            # Queued behind a hold (a model swap) or another call, and a pause
+            # landed meanwhile: the check before queueing is stale by now, and
+            # running would load the model back onto the card it just freed.
+            logger.info('Refused %s after waiting: GPU inference was paused', label)
+            _record('refused', lane=lane, label=label, priority=int(priority), reason='paused while queued')
+            raise InferencePaused('GPU inference is paused')
         yield entry.cancel
     except Preempted:
         outcome = 'preempted'
@@ -684,6 +704,7 @@ def slot(*, lane: str, label: str, priority: Priority | None = None,
             if entry.priority == Priority.INTERACTIVE and not any(
                     e.priority == Priority.INTERACTIVE for e in state.running):
                 state.released_at = time.monotonic()
+            state.finished_at = time.monotonic()
             _cond.notify_all()
         _record('call', lane=lane, label=label, priority=int(priority),
                 waited=round(waited, 2), ran=round(ran, 2),
@@ -733,6 +754,66 @@ def idle_seconds(lane: str = GPU) -> float:
         return now - state.released_at
 
 
+class LaneBusy(RuntimeError):
+    """`exclusive()` gave up waiting for the calls in flight to finish."""
+
+
+@contextmanager
+def exclusive(*, lane: str = GPU, label: str, timeout: float = 120.0):
+    """Hold `lane` with nothing else running on it, for swapping its model.
+
+    Admission stops at once, so nothing new starts against the model about to
+    be unloaded; preemptible background calls in flight are cancelled the way
+    an interactive call cancels them (their jobs go back to `pending`, not
+    `error`); everything else in flight — a reply being streamed, a job that
+    has escalated to non-preemptible — is waited for, up to `timeout`, after
+    which this raises `LaneBusy` and admission resumes unchanged. Callers that
+    queued meanwhile are admitted once the holder lets go.
+    """
+    deadline = time.monotonic() + timeout
+    with _cond:
+        state = _lanes[lane]
+        while state.exclusive is not None:
+            if not _cond.wait(max(0.0, deadline - time.monotonic())) and time.monotonic() >= deadline:
+                raise LaneBusy(f'{lane} lane is held by {state.exclusive}')
+        state.exclusive = label
+        try:
+            _preempt_locked(state, label)
+            while _live(state, time.monotonic()):
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise LaneBusy(f'{lane} lane still busy after {timeout:.0f}s: '
+                                   + ', '.join(e.label for e in state.running))
+                _cond.wait(min(1.0, left))
+        except BaseException:
+            state.exclusive = None
+            _cond.notify_all()
+            raise
+    _record('exclusive', lane=lane, label=label, priority=int(Priority.INTERACTIVE))
+    try:
+        yield
+    finally:
+        with _cond:
+            state.exclusive = None
+            _cond.notify_all()
+
+
+def quiet_seconds(lane: str = GPU) -> float:
+    """Seconds since *any* call on `lane` finished, background ones included.
+
+    0.0 while one is running or queued, `inf` when none has ever run. For the
+    caller about to take the model away from the lane: an unload drops a
+    background generation as surely as an interactive one, and a briefing is
+    many calls with short gaps between them.
+    """
+    now = time.monotonic()
+    with _cond:
+        state = _lanes[lane]
+        if _live(state, now) or state.waiting:
+            return 0.0
+        return float('inf') if state.finished_at == 0.0 else now - state.finished_at
+
+
 def status() -> dict:
     """Queue depths and what is in flight, for the Settings panel."""
     now = time.monotonic()
@@ -766,6 +847,8 @@ def reset() -> None:
             lane.running.clear()
             lane.waiting.clear()
             lane.released_at = 0.0
+            lane.finished_at = 0.0
+            lane.exclusive = None
         _next_seq = 1
         _cond.notify_all()
     with _events_lock:
