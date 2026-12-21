@@ -1,0 +1,216 @@
+"""The coding agent's read-only window onto the running app (codeagent/live.py)."""
+import json
+import sqlite3
+
+import pytest
+
+from backend.ai import service
+from backend.codeagent import driver, live
+from backend.codeagent import lookups as lk
+from backend.db import connection
+from backend.db.connection import get_db
+
+OFF = {'web': False, 'tavily_key': ''}
+
+
+@pytest.fixture(autouse=True)
+def clean_service():
+    service.reset()
+    yield
+    service.reset()
+
+
+@pytest.fixture
+def lunaschal_root(tmp_path):
+    for rel in ('backend/db/schema.sql', 'backend/codeagent/lookups.py'):
+        f = tmp_path / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text('')
+    return tmp_path
+
+
+def make(monkeypatch, root, **kw):
+    monkeypatch.setattr(lk.Lookups, '_repo_root', lambda self: root)
+    return lk.Lookups(None, lambda *a: None, settings=OFF, **kw)
+
+
+# ------------------------------------------------------------------ offering
+
+def test_offered_only_for_this_app(monkeypatch, lunaschal_root, tmp_path_factory):
+    assert set(live.TOOLS) <= set(make(monkeypatch, lunaschal_root).names)
+    other = tmp_path_factory.mktemp('other')
+    assert not set(live.TOOLS) & set(make(monkeypatch, other).names)
+    assert not set(live.TOOLS) & set(make(monkeypatch, None).names)
+
+
+def test_endpoint_refuses_live_tools_for_another_repo(monkeypatch, tmp_path):
+    status, body = make(monkeypatch, tmp_path).call('db_query', {'sql': 'select 1'})
+    assert status == 404 and not body['ok']
+
+
+def test_live_budget(monkeypatch, lunaschal_root):
+    lks = make(monkeypatch, lunaschal_root)
+    for _ in range(lk.MAX_LIVE):
+        assert lks.call('app_state', {})[1]['ok']
+    status, body = lks.call('app_state', {})
+    assert status == 200 and not body['ok'] and 'budget' in body['text']
+    # the ordinary lookups are not charged to it
+    assert lks.live_runs == lk.MAX_LIVE
+
+
+# ---------------------------------------------------------------------- logs
+
+def entry(msg, p=6):
+    return {'ts': '2026-12-20T10:00:00+00:00', 'priority': p, 'message': msg}
+
+
+def test_log_lines_hide_requests_and_filter():
+    entries = [entry('1.2.3.4 - - [x] "GET /api/x HTTP/1.1" 200 -'),
+               entry('Traceback boom', 3), entry('fine')]
+    assert live.format_log_lines(entries) == [
+        '2026-12-20 10:00:00 p3 Traceback boom', '2026-12-20 10:00:00 p6 fine']
+    assert len(live.format_log_lines(entries, requests=True)) == 3
+    assert live.format_log_lines(entries, grep='BOOM') == ['2026-12-20 10:00:00 p3 Traceback boom']
+
+
+def test_logs_redact_credentials():
+    out = live.format_log_lines([entry('Authorization: Bearer abcdefghijklmnop token=hunter2xyz '
+                                       'key sk-abcdefghijklmnopqrst')])[0]
+    for leaked in ('abcdefghijklmnop', 'hunter2xyz', 'sk-abcdefghijklmnopqrst'):
+        assert leaked not in out
+
+
+def test_server_logs_argv_is_built_from_the_allowlist():
+    seen = []
+
+    def journal(argv):
+        seen.append(argv)
+        return json.dumps({'MESSAGE': 'oops', 'PRIORITY': '3',
+                           '__REALTIME_TIMESTAMP': '1766000000000000'})
+
+    text, ev = live.server_logs({'unit': 'lunaschal-llama', 'since': '1h', 'priority': 3}, journal)
+    assert ev['ok'] and 'oops' in text
+    assert 'lunaschal-llama.service' in seen[0] and '1 hour ago' in seen[0]
+    # a unit or time the agent invented never reaches the command line
+    text, ev = live.server_logs({'unit': 'ssh.service; rm -rf /'}, journal)
+    assert not ev['ok'] and len(seen) == 1
+    live.server_logs({'unit': 'lunaschal', 'since': '1 year ago; x'}, journal)
+    assert '--since' not in seen[-1]
+
+
+def test_server_logs_without_a_journal():
+    text, ev = live.server_logs({'unit': 'lunaschal'}, lambda argv: None)
+    assert not ev['ok'] and 'not readable' in text
+
+
+# ------------------------------------------------------------------ database
+
+@pytest.fixture
+def seeded(client):
+    db = get_db()
+    db.execute("INSERT INTO llm_jobs (id, kind, status, error, created_at, finished_at, cancels) "
+                "VALUES ('j1','journal.polish','error','boom sk-abcdefghijklmnopqrst',1,2,0)")
+    db.execute("UPDATE settings SET openai_api_key='sk-secretsecretsecret1', llama_model='qwen36'")
+    db.execute("INSERT INTO site_cookies (id, site, cookie, created_at, updated_at) "
+                "VALUES ('c1','sb','COOKIEVALUE',1,1)") if _has(db, 'site_cookies', 'site') else None
+    db.commit()
+
+
+def _has(db, table, col):
+    return col in [r[1] for r in db.execute(f'PRAGMA table_info({table})')]
+
+
+def test_query_reads_rows(seeded):
+    text, ev = live.db_query("SELECT id, kind, status FROM llm_jobs WHERE id='j1'")
+    assert ev['ok'] and 'j1 | journal.polish | error' in text
+
+
+def test_query_redacts_credential_columns_and_text(seeded):
+    text, ev = live.db_query('SELECT * FROM settings')
+    assert ev['ok'] and 'sk-secretsecretsecret1' not in text and 'qwen36' in text
+    text, _ = live.db_query('SELECT error FROM llm_jobs')
+    assert 'sk-abcdefghijklmnopqrst' not in text
+
+
+def test_query_refuses_credential_tables(seeded):
+    for table in ('site_cookies', 'push_devices', 'email_accounts'):
+        text, ev = live.db_query(f'SELECT * FROM {table}')
+        assert not ev['ok'], table
+    assert 'site_cookies' not in live.db_schema(None)[0]
+    assert not live.db_schema('email_accounts')[1]['ok']
+
+
+@pytest.mark.parametrize('sql', [
+    "DELETE FROM llm_jobs", "UPDATE llm_jobs SET status='done'",
+    "INSERT INTO llm_jobs (id) VALUES ('x')", "DROP TABLE llm_jobs",
+    "PRAGMA writable_schema=1", "ATTACH DATABASE '/tmp/x' AS x",
+    "SELECT 1; DELETE FROM llm_jobs",
+    "WITH t AS (DELETE FROM llm_jobs RETURNING *) SELECT * FROM t",
+    "VACUUM", "",
+])
+def test_query_cannot_write(seeded, sql):
+    before = get_db().execute('SELECT count(*) FROM llm_jobs').fetchone()[0]
+    text, ev = live.db_query(sql)
+    assert not ev['ok']
+    assert get_db().execute('SELECT count(*) FROM llm_jobs').fetchone()[0] == before
+    assert get_db().execute("SELECT status FROM llm_jobs WHERE id='j1'").fetchone()[0] == 'error'
+
+
+def test_the_connection_itself_is_read_only(seeded):
+    # Even if the prefix check and authorizer were bypassed, the file is mode=ro.
+    conn = live._open_readonly()
+    conn.set_authorizer(None)
+    with pytest.raises(sqlite3.OperationalError):
+        conn.execute("UPDATE llm_jobs SET status='done'")
+    conn.close()
+
+
+def test_rows_and_cells_are_capped(client):
+    db = get_db()
+    for i in range(80):
+        db.execute("INSERT INTO llm_jobs (id, kind, created_at) VALUES (?,?,1)",
+                   (f'id{i}', 'x' * 500))
+    db.commit()
+    text, ev = live.db_query('SELECT id, kind FROM llm_jobs')
+    assert ev['count'] == live.MAX_ROWS and 'narrow the query' in text
+    assert 'x' * (live.MAX_CELL_CHARS + 1) not in text
+
+
+def test_runaway_query_is_interrupted(client, monkeypatch):
+    monkeypatch.setattr(live, 'QUERY_SECONDS', 0.05)
+    text, ev = live.db_query('WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) '
+                             'SELECT count(*) FROM c')
+    assert not ev['ok'] and 'time limit' in text
+
+
+def test_schema(client):
+    tables, ev = live.db_schema(None)
+    assert ev['ok'] and 'llm_jobs' in tables
+    create, _ = live.db_schema('llm_jobs')
+    assert 'CREATE TABLE' in create
+    assert not live.db_schema('nope')[1]['ok']
+
+
+# ---------------------------------------------------------- activity and state
+
+def test_inference_activity_and_state(seeded):
+    text, ev = live.run('inference_activity', {})
+    assert ev['ok'] and 'Counters since' in text and 'journal.polish error' in text
+    assert 'sk-abcdefghijklmnopqrst' not in text
+    text, ev = live.run('app_state', {})
+    assert ev['ok'] and 'paused' in text and 'setting llama_model = qwen36' in text
+    assert 'sk-secret' not in text and 'openai_api_key' not in text
+
+
+# ---------------------------------------------------------------- the prompt
+
+def test_prompt_note_only_on_a_fresh_session_for_this_app(monkeypatch, lunaschal_root):
+    d = driver.Driver.__new__(driver.Driver)
+    monkeypatch.setattr(driver.Driver, '_prompt_body', lambda self, t, f, s=None: 'BODY')
+    from backend.repos import registry
+    monkeypatch.setattr(registry, 'repo_root', lambda rid: lunaschal_root)
+    task = {'repoId': 'r'}
+    assert 'server_logs' in d._prompt_for(task, True)
+    assert d._prompt_for(task, False) == 'BODY'
+    monkeypatch.setattr(registry, 'repo_root', lambda rid: None)
+    assert d._prompt_for(task, True) == 'BODY'

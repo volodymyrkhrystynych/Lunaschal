@@ -28,6 +28,10 @@ ACP, with its model calls routed through the app's model service. Design record 
   **before** the request, and a lost answer leaves it unconfirmed (`number` NULL) until
   `github.find_issue` settles it: never re-send on a timeout. Text from a `requests` exception never
   reaches the agent, since it can quote the token.
+- **Live reads (`live.py`) never write.** Offered only for a checkout that is this app. The DB is a
+  separate `mode=ro` connection behind a SELECT-only authorizer (secret columns NULL, secret tables
+  refused); journals go through the fixed unit allowlist; settings are an allowlist, not a redaction.
+  `test_codeagent_live.py` tries every write path.
 - **Agent configs track the server**: pi's and omp's `contextWindow` (and Qwen Code's
   `contextWindowSize`) equal `[qwen36]`'s `ctx-size`, and all three compact at `llm.COMPACT_AT` of it,
   which must leave `proxy.MIN_MAX_TOKENS` free. `test_codeagent_container.py` holds all of it.

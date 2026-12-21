@@ -146,6 +146,19 @@ with one line that starts with QUESTION: and asks it.
 
 {check}"""
 
+# Appended to a fresh session on this app's own repository, where the lookups
+# include reads of the running server (backend/codeagent/live.py).
+LUNASCHAL_NOTE = """
+
+This repository is Lunaschal itself, and the app is running. For a bug, look at the evidence \
+before the code: server_logs (start with priority 3, the unit that owns the symptom), \
+inference_activity (why a model call did not happen), app_state, and db_schema then db_query \
+for the rows involved. These only read; nothing you do reaches the running app, and your \
+changes take effect only through a reviewed pull request. The database holds the user's \
+personal data: read what you need to explain the bug, and keep it out of commits, tests and \
+issues (use made-up values in fixtures). Follow CLAUDE.md's conventions, and add a test that \
+reproduces the bug."""
+
 FOLLOWUP_PROMPT = """{last_check}{text}
 
 When you are done, commit any changes and finish with a short summary. If you need a \
@@ -419,6 +432,22 @@ class Driver:
         return session_id, True
 
     def _prompt_for(self, task: dict, fresh: bool, script: str | None = None) -> str:
+        text = self._prompt_body(task, fresh, script)
+        # A fresh session has not been told what it can see of the running app.
+        if fresh and self._is_lunaschal(task):
+            text += LUNASCHAL_NOTE
+        return text
+
+    @staticmethod
+    def _is_lunaschal(task: dict) -> bool:
+        try:
+            from backend.codeagent import live
+            from backend.repos import registry
+            return live.is_lunaschal_checkout(registry.repo_root(task.get('repoId')))
+        except Exception:
+            return False
+
+    def _prompt_body(self, task: dict, fresh: bool, script: str | None = None) -> str:
         pending = task.get('pendingInput')
         thread = tasks.question_thread(task['id'])
         context = FRESH_CONTEXT.format(prompt=_task_text(task, thread)) if fresh else ''

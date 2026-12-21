@@ -41,6 +41,10 @@ MAX_ARG_CHARS = 500
 # per task and counted from agent_task_issues, so a resumed session or a
 # restarted server cannot earn a fresh allowance.
 MAX_ISSUES = 3
+# Reads of the running app (backend/codeagent/live.py): journals, model-service
+# activity, state, the database. Read-only, but each one costs a journalctl
+# process or a query against the user's real database, so they are bounded.
+MAX_LIVE = 60
 MAX_ISSUE_TITLE = 256
 MAX_ISSUE_BODY = 60_000  # GitHub's limit is 65,536; the footer needs room
 # How long after a request whose answer was lost GitHub's "no such issue" is
@@ -141,6 +145,10 @@ TOOLS: dict[str, dict] = {
     },
 }
 
+from backend.codeagent import live  # noqa: E402
+
+TOOLS.update(live.TOOLS)
+
 _KNOWLEDGE_NAMES = {'library_search': 'local_knowledge_search',
                     'library_read': 'local_knowledge_read'}
 _WIKI_NAMES = {'repo_wiki_search': 'wiki_search', 'repo_wiki_read': 'wiki_read'}
@@ -184,6 +192,7 @@ class Lookups:
         self.research = ResearchTools(checkpoint=make_checkpoint(self.stopped))
         self.lookups = 0
         self.web_runs = 0
+        self.live_runs = 0
         self._lock = threading.Lock()
         # Its own lock: it is held across GitHub requests, and `_lock` guards
         # every other lookup's budget.
@@ -217,6 +226,11 @@ class Lookups:
             from backend.repos import graph
             if graph.has_graph(root) and graph.graphify_bin():
                 names.append('code_map')
+        # Only when the repository *is* this app: its journals and database
+        # mean nothing to any other project, and offering them would be a
+        # window onto the user's data for a task that cannot use it.
+        if live.is_lunaschal_checkout(root):
+            names += list(live.TOOLS)
         return names
 
     def _github(self) -> tuple[str, str] | None:
@@ -247,6 +261,11 @@ class Lookups:
             if name == 'web_research' and self.web_runs >= MAX_WEB:
                 return 200, {'text': 'The web research budget for this task is spent. '
                                      'Use the library or work with what you have.', 'ok': False}
+            if name in live.TOOLS:
+                if self.live_runs >= MAX_LIVE:
+                    return 200, {'text': 'The budget for reading the running app is spent '
+                                         'for this task. Work with what you have.', 'ok': False}
+                self.live_runs += 1
             self.lookups += 1
         started = time.monotonic()
         try:
@@ -293,6 +312,9 @@ class Lookups:
             from backend.research.wiki import WikiTools
             key = 'query' if name == 'repo_wiki_search' else 'slug'
             return WikiTools(self.repo_id).run_tool(_WIKI_NAMES[name], {key: _clip(args.get(key))})
+        if name in live.TOOLS:
+            text, event = live.run(name, args)
+            return text, {**event, 'arg': live.arg_summary(name, args)}
         if name == 'code_map':
             from backend.research.code import CodeTools
             root = self._repo_root()
