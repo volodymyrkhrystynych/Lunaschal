@@ -80,33 +80,54 @@ def attendance(fixes, roles, day: str, now: float) -> dict | None:
 
 
 def first_visit(fixes, roles, day: str, now: float) -> dict | None:
-    """The day's first stay at a Work place: when it began and, once the phone
-    has reported the exit, when it ended. Only a workday counts (the same
-    `MIN_WORK_S` floor as `attendance`), so a drive-by never flips the state."""
-    if attendance(fixes, roles, day, now) is None:
-        return None
+    """The day's first stay at a Work place long enough to be a workday (the
+    same `MIN_WORK_S` floor as `attendance`, applied to the stay itself, so a
+    five-minute stop before the real workday never becomes the arrival): when
+    it began and, once the phone has reported the exit, when it ended.
+    `left` is None while the stay is open, including one that runs past the
+    day's 04:00 end, which has no departure *on this day*."""
     works = [r for r in roles if r.role == 'work']
-    spans = whereabouts.intervals(whereabouts.stays(fixes, works, now))
+    if not works:
+        return None
+    spans = sorted(whereabouts.intervals(whereabouts.stays(fixes, works, now)), key=lambda s: s.start)
     bounds = day_bounds(day)
-    first = min(spans, key=lambda s: s.start)
-    arrived, left = first.clipped(bounds, now)
-    return {'arrived': arrived, 'left': None if first.end is None else left}
+    for span in spans:
+        arrived, left = span.clipped(bounds, now)
+        if left - arrived < MIN_WORK_S:
+            continue
+        open_at_end = span.end is None or span.end >= bounds[1]
+        return {'arrived': arrived, 'left': None if open_at_end else left}
+    return None
+
+
+def _hand_switch_after(db, day: str, since: float) -> bool:
+    """A switch the user made themselves (not one of ours) at or after the
+    automatic arrival, within the day. That is the user's word on the day."""
+    _, end = day_bounds(day)
+    return db.execute("SELECT 1 FROM activity_states WHERE id NOT LIKE 'trail-%' AND at>=? AND at<?",
+                      (int(since), end)).fetchone() is not None
 
 
 def sync_activity(db, day: str, fixes, *, now: float | None = None) -> dict | None:
-    """Switch the activity state to work at the day's first arrival at Work and
-    to leisure at its first departure. Only the first of each, on purpose: a
-    lunch trip is not tracked, and a day that starts or ends elsewhere simply
-    gets fewer switches. The ids are per-day, so a replay moves the existing
-    switch to the corrected time rather than adding another, and it writes
-    even over a switch the user made by hand."""
+    """Switch the activity state to work at the day's first workday-length
+    arrival at Work and to leisure at its departure. Only the first stay, on
+    purpose: a lunch trip is not tracked. The ids are per-day, so a replay
+    moves the existing switch rather than adding another. Like the calendar
+    half, a hand edit releases the day for good: a switch the user made after
+    the arrival, or a day whose calendar occurrence was released, is left
+    alone and nothing here is written or moved."""
     now = time.time() if now is None else now
     seen = first_visit(fixes, roles_for_day(list_periods(db), day), day, now)
     if seen is None:
         return None
+    record = db.execute('SELECT released FROM work_attendance WHERE day_key=?', (day,)).fetchone()
+    if (record is not None and record['released']) or _hand_switch_after(db, day, seen['arrived']):
+        return None
     wrote = {}
     for state, ts in (('work', seen['arrived']), ('leisure', seen['left'])):
         if ts is None:
+            # A stay that reopened: its earlier departure is no longer true.
+            db.execute('DELETE FROM activity_states WHERE id=?', (f'trail-{state}-{day}',))
             continue
         db.execute(
             # 'phone': the CHECK on `source` has no value for the server, and
@@ -232,9 +253,11 @@ def sync_days(db, day_keys) -> None:
     from backend.location import days
     for day in day_keys:
         fixes = days.fixes(day)
-        sync_day(db, day, fixes)
-        try:
-            sync_activity(db, day, fixes)
-        except Exception:
-            # The calendar half has committed; one failing must not hide the other.
-            log.exception('activity state sync failed for %s', day)
+        # Independent: one failing must not hide the other, and a failed
+        # half must not leave a transaction open for the next.
+        for step in (sync_day, sync_activity):
+            try:
+                step(db, day, fixes)
+            except Exception:
+                db.rollback()
+                log.exception('%s failed for %s', step.__name__, day)

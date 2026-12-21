@@ -292,12 +292,86 @@ def test_a_short_visit_to_the_office_sets_no_state(client, places):
     assert switches() == []
 
 
-def test_the_automatic_switch_overrides_a_hand_switch(client, places):
+def effective(at_ts):
+    """The state in force at `at_ts`, by the API's own latest-switch rule."""
+    row = get_db().execute('SELECT state FROM activity_states WHERE at<=? ORDER BY at DESC, id DESC LIMIT 1',
+                           (int(at_ts),)).fetchone()
+    return row['state'] if row else None
+
+
+def test_a_hand_switch_after_arrival_releases_the_day(client, places):
     get_db().execute("INSERT INTO activity_states(id, state, at, source, created_at)"
                      " VALUES ('MANUAL','mix',?, 'phone', 0)", (int(at('09:30')),))
     get_db().commit()
     workday(client, arrive='09:12', leave='17:41')
-    assert ('work', int(at('09:12'))) in switches()
+    assert switches() == [('mix', int(at('09:30')))]
+    assert effective(at('12:00')) == 'mix'
+
+
+def test_a_hand_switch_made_after_ours_is_never_overwritten(client, places):
+    workday(client, arrive='09:12', leave=None)
+    get_db().execute("INSERT INTO activity_states(id, state, at, source, created_at)"
+                     " VALUES ('MANUAL','leisure',?, 'phone', 0)", (int(at('11:00')),))
+    get_db().commit()
+    client.post('/api/location/points', json={'points': [
+        region('region-office', 'PLACE-OFFICE', at('09:12'), at('18:02'), OFFICE)]})
+    assert ('leisure', int(at('18:02'))) not in switches()
+    assert effective(at('12:00')) == 'leisure'
+
+
+def test_a_hand_switch_before_arrival_does_not_block_it(client, places):
+    get_db().execute("INSERT INTO activity_states(id, state, at, source, created_at)"
+                     " VALUES ('MANUAL','leisure',?, 'phone', 0)", (int(at('07:00')),))
+    get_db().commit()
+    workday(client, arrive='09:12', leave='17:41')
+    assert effective(at('10:00')) == 'work' and effective(at('18:00')) == 'leisure'
+
+
+def test_a_released_calendar_day_leaves_the_activity_alone(client, places):
+    work_series()
+    workday(client, arrive='09:12', leave=None)
+    client.patch(f'/api/calendar/WORK/occurrence/{DAY}', json={'newTime': '09:00', 'newEndTime': '17:00'})
+    client.post('/api/location/points', json={'points': [
+        region('region-office', 'PLACE-OFFICE', at('09:12'), at('18:02'), OFFICE)]})
+    assert get_db().execute('SELECT released FROM work_attendance').fetchone()[0] == 1
+    assert switches() == [('work', int(at('09:12')))]
+
+
+def test_a_short_stop_before_the_real_workday_is_not_the_arrival(client, places):
+    workday(client, arrive='08:00', leave='08:05', home_again='08:20')
+    client.post('/api/location/points', json={'points': [
+        region('region-office-pm', 'PLACE-OFFICE', at('13:00'), at('17:00'), OFFICE)]})
+    assert switches() == [('work', int(at('13:00'))), ('leisure', int(at('17:00')))]
+
+
+def test_a_stay_past_4am_writes_no_leisure_for_that_day(client, places):
+    workday(client, arrive='20:00', leave=None, home_again=None)
+    nxt = '2026-07-09'
+    client.post('/api/location/points', json={'points': [
+        region('region-office', 'PLACE-OFFICE', at('20:00'), at('06:00', nxt), OFFICE)]})
+    assert switches() == [('work', int(at('20:00')))]
+
+
+def test_a_reopened_stay_removes_its_stale_leisure(client, places):
+    workday(client, arrive='09:12', leave='17:41')
+    assert ('leisure', int(at('17:41'))) in switches()
+    client.post('/api/location/points', json={'points': [
+        region('region-office', 'PLACE-OFFICE', at('09:12'), None, OFFICE)]})
+    assert switches() == [('work', int(at('09:12')))]
+
+
+def test_a_failing_half_does_not_hide_the_other_and_rolls_back(client, places, monkeypatch):
+    from backend.location import work_calendar
+    workday(client)
+    calls = []
+    monkeypatch.setattr(work_calendar, 'sync_day', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('x')))
+    real = work_calendar.sync_activity
+    monkeypatch.setattr(work_calendar, 'sync_activity', lambda *a, **k: calls.append(1) or real(*a, **k))
+    rolled = []
+    db = get_db()
+    monkeypatch.setattr(db, 'rollback', lambda: rolled.append(1), raising=False)
+    work_calendar.sync_days(db, [DAY])
+    assert calls == [1] and rolled == [1]
 
 
 def test_an_occurrence_the_user_already_moved_is_theirs(client, places):
