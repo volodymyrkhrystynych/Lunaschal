@@ -7,6 +7,7 @@ import {
   type GamingExercise,
 } from '../../hooks/api';
 import { duration, exerciseLine } from '../../lib/gamingLock';
+import { ExerciseHowTo } from '../ExerciseGuide';
 import { CategoryTagPicker } from '../Calendar/EventFormFields';
 import {
   isEventCategory,
@@ -907,9 +908,12 @@ function GamingFields({
               : 'Do this exercise (log it in your workouts):'}
           </p>
           {exercise.items.map(i => (
-            <p key={i.name} className={`text-sm ${i.met ? 'opacity-60' : ''}`}>
-              <span aria-hidden>{i.met ? '☑' : '☐'}</span> {exerciseLine(i)}
-            </p>
+            <div key={i.name} className="space-y-1">
+              <p className={`text-sm ${i.met ? 'opacity-60' : ''}`}>
+                <span aria-hidden>{i.met ? '☑' : '☐'}</span> {exerciseLine(i)}
+              </p>
+              {i.guide && !i.met && <ExerciseHowTo guide={i.guide} />}
+            </div>
           ))}
         </div>
       )}

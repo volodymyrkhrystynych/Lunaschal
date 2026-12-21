@@ -43,7 +43,7 @@ struct GamingLockScreen: View {
                             .accessibilityIdentifier("gaming-exercise-enabled")
                     }
                 } footer: {
-                    Text("Your server closes Steam, Battle.net, Lutris and Heroic until a session is open. On workdays you open one by telling the chat you're done with work, and finishing a to-do; on other days by asking to play. A session is two hours of play, then an hour per finished to-do — up to five hours on a workday, ten on a day off — and ends at the stop time you pick. Habits marked “Required before gaming” (hold one in the habit list) have to be ticked first, every day. Every unlock and every extra hour also costs three exercises from your home workouts, a little more over time — log them in the workout log and they tick off.")
+                    Text("Your server closes Steam, Battle.net, Lutris and Heroic until a session is open. On workdays you open one by telling the chat you're done with work, and finishing a to-do; on other days by asking to play. A session is two hours of play, then an hour per finished to-do — up to five hours on a workday, ten on a day off — and ends at the stop time you pick. Habits marked “Required before gaming” (hold one in the habit list) have to be ticked first, every day. Every unlock and every extra hour also costs three home exercises (two 20 lb dumbbells at most, each shown with how to do it), a little more over time — log them in the workout log and they tick off.")
                 }
                 Section("Today") {
                     Text(status.summary()).accessibilityIdentifier("gaming-lock-status")
@@ -54,6 +54,7 @@ struct GamingLockScreen: View {
                         ForEach(exercise.items) { item in
                             Label(item.line, systemImage: item.met ? "checkmark.circle.fill" : "circle")
                                 .accessibilityIdentifier("gaming-exercise")
+                            if let guide = item.guide, !item.met { ExerciseHowTo(guide: guide) }
                         }
                     }
                     if let failure, !overriding {

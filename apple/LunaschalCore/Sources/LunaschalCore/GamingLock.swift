@@ -96,15 +96,19 @@ public struct GamingExerciseItem: Codable, Equatable, Hashable, Identifiable {
     public var target: Int
     public var done: Int
     public var met: Bool
+    /// How to do it: the diagram and form cues. Nil for an exercise outside
+    /// the server's library, or from a server that doesn't send one.
+    public var guide: ExerciseGuide?
 
     public var id: String { name }
 
-    public init(name: String, label: String, target: Int, done: Int, met: Bool) {
+    public init(name: String, label: String, target: Int, done: Int, met: Bool, guide: ExerciseGuide? = nil) {
         self.name = name
         self.label = label
         self.target = target
         self.done = done
         self.met = met
+        self.guide = guide
     }
 
     /// "Squat 12/20", the reps done capped at the target. `exerciseLine` in
@@ -133,7 +137,8 @@ public struct GamingExercise: Codable, Equatable {
         let parsed = items.compactMap { item -> GamingExerciseItem? in
             guard let name = item["name"]?.string, let target = item["target"]?.int else { return nil }
             return GamingExerciseItem(name: name, label: item["label"]?.string ?? name, target: target,
-                                      done: item["done"]?.int ?? 0, met: item["met"]?.bool == true)
+                                      done: item["done"]?.int ?? 0, met: item["met"]?.bool == true,
+                                      guide: ExerciseGuide.from(item["guide"]))
         }
         guard !parsed.isEmpty else { return nil }
         return GamingExercise(step: value["step"]?.int ?? 0, items: parsed,

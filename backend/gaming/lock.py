@@ -180,13 +180,19 @@ def exercise_state(db, day: str, row: dict | None, now: int | None = None) -> di
     exercise is switched off or there is no step to buy (an override opens no
     session). Step 0 is the unlock; the Nth hour bought is step N."""
     now = _now(now)
-    if not exercise.enabled(db):
+    # Only a step that can be bought has a plan: a read at an unbuyable one
+    # (lock off, cap reached, stop time first) would otherwise store a plan
+    # nobody ever does, and the next day's rotation would avoid it.
+    if not exercise.enabled(db) or not applies(db, day):
         return None
     if row is None:
         step = 0
     elif row['method'] == 'override':
         return None
     else:
+        current = session_state(db, row, now)
+        if current is None or not current['canExtend']:
+            return None
         step = len(session.extensions(db, day)) + 1
     return exercise.progress(db, day, step, min(paid_since(db, day, row), now), now)
 

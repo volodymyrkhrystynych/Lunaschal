@@ -3198,8 +3198,8 @@ def seed_coach(db):
     # The exercise each of yesterday's two steps cost (backend/gaming/exercise.py),
     # both done, so today's plan rotates away from the second and ticks up.
     for step, items in enumerate((
-            [('squat', 12), ('push up', 6), ('sit up', 9)],
-            [('lunge', 10), ('glute bridge', 9), ('calf raise', 12)])):
+            [('goblet squat', 12), ('push up', 6), ('sit up', 9)],
+            [('reverse lunge', 10), ('glute bridge', 9), ('calf raise', 12)])):
         db.execute("INSERT INTO gaming_exercise_plans (id,day,step,items,created_at,completed_at) "
                    "VALUES (?,?,?,?,?,?)",
                    (new_id(), today_key(1), step,

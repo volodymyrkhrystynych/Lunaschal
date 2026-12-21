@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type GamingChoice, type GamingStatus } from '../../hooks/api';
+import { ExerciseHowTo } from '../ExerciseGuide';
 import {
   WEEKDAY_LABELS,
   acceptableReason,
@@ -102,8 +103,9 @@ export function GamingLockSection() {
             checked={settings.exercise !== false}
             onChange={e => save.mutate({ exercise: e.target.checked })}
           />
-          Exercise before every unlock and extra hour (three exercises from your
-          home workouts, a little more over time)
+          Exercise before every unlock and extra hour (three home exercises with
+          two 20 lb dumbbells at most, shown with how to do them, a little more
+          over time)
         </label>
       )}
       <p data-testid="gaming-status">{gamingSummary(status)}</p>
@@ -115,9 +117,12 @@ export function GamingLockSection() {
               : 'Exercise for the next hour — log these in your workouts:'}
           </p>
           {status.exercise.items.map(i => (
-            <p key={i.name}>
-              {i.met ? '☑' : '☐'} {exerciseLine(i)}
-            </p>
+            <div key={i.name} className="space-y-1">
+              <p>
+                {i.met ? '☑' : '☐'} {exerciseLine(i)}
+              </p>
+              {i.guide && !i.met && <ExerciseHowTo guide={i.guide} />}
+            </div>
           ))}
         </div>
       )}

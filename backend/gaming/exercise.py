@@ -7,23 +7,27 @@ phone, web, Watch — is what ticks them off.
 
 Three rules shape the plan, and all of it is derived from rows:
 
-* **An assortment, never the same set twice running.** The plan for a step
-  excludes whatever the previous plan (this day's earlier step, else the last
-  day's) asked for, and prefers what was asked for longest ago. The pool is
-  the bodyweight exercises logged at home lately, topped up from `DEFAULTS`
-  only until there are enough to rotate through. Ties break on a seed of the
-  day and step, so the same step is the same set however often it is read.
+* **An assortment, never the same set twice running.** The pool is the
+  library (`library.py`: things doable at home with two 20 lb dumbbells, each
+  with a diagram and form cues). The plan for a step excludes whatever the
+  previous plan (this day's earlier step, else the last day's) asked for,
+  prefers what was asked for longest ago, and takes at most one per muscle
+  group until it has to double up. Ties break on a seed of the day and step,
+  so the same step is the same set however often it is read.
 * **A plan is kept once shown** (`gaming_exercise_plans`, UNIQUE(day, step)),
   so the card and the check can't disagree and the next plan has something to
   avoid.
 * **Targets creep up.** An exercise starts at `START_FRACTION` of what a home
-  session usually holds of it, and each later time it is asked for the target
+  session usually holds of it (the library's own number when there is no
+  history), and each later time it is asked for the target
   is the last one plus `PROGRESSION` (at least a rep) — but only when that
   last plan was completed. Missing one holds the target rather than raising it.
 
 Reps count only from sets logged since the step was last paid for
 (`lock.paid_since`), told apart by the time in a set's ULID because an
 exercise row is reused through a session and only remembers its latest set.
+A logged name counts toward an exercise through `library.matches`, not
+equality, because the log folds names onto what was trained before.
 """
 import json
 import random
@@ -32,6 +36,7 @@ from datetime import date, timedelta
 
 from ulid import ULID
 
+from backend.gaming import library
 from backend.lifestyle.exercises import normalize_exercise
 
 EXERCISES = 3
@@ -41,9 +46,6 @@ PROGRESSION = 0.03
 MIN_TARGET = 5
 # Where a bodyweight session is "at home": quick entries start unassigned.
 HOME_LOCATIONS = ('lifting_home', 'unassigned')
-# Starting targets for when there is no history to draw on, in canonical form.
-DEFAULTS = (('squat', 20), ('push up', 10), ('sit up', 15), ('lunge', 16), ('glute bridge', 15),
-            ('calf raise', 20), ('mountain climber', 20), ('burpee', 5), ('jumping jack', 30))
 
 
 def enabled(db) -> bool:
@@ -52,12 +54,14 @@ def enabled(db) -> bool:
 
 
 def label(name: str) -> str:
-    return name[:1].upper() + name[1:]
+    entry = library.find(name)
+    return entry.label if entry else name[:1].upper() + name[1:]
 
 
 def _history(db, day: str) -> dict[str, int]:
-    """Canonical name -> the usual reps of it in one home session, from the
-    last `HISTORY_DAYS` days of bodyweight sets."""
+    """Library name -> the usual reps of it in one home session, from the last
+    `HISTORY_DAYS` days. Any weight counts: the dumbbell moves are logged with
+    one."""
     start = (date.fromisoformat(day) - timedelta(days=HISTORY_DAYS)).isoformat()
     totals: dict[str, list[int]] = {}
     for r in db.execute(
@@ -65,22 +69,20 @@ def _history(db, day: str) -> dict[str, int]:
             ' JOIN workout_sessions w ON w.id = e.session_id'
             ' JOIN workout_sets s ON s.exercise_id = e.id'
             f' WHERE w.location_type IN ({",".join("?" * len(HOME_LOCATIONS))}) AND w.date >= ? AND w.date <= ?'
-            ' AND (s.weight IS NULL OR s.weight = 0) AND s.reps > 0 GROUP BY e.id',
+            ' AND s.reps > 0 GROUP BY e.id',
             (*HOME_LOCATIONS, start, day)):
-        name = normalize_exercise(r['name'])
-        if name:
-            totals.setdefault(name, []).append(int(r['reps']))
+        entry = next((e for e in library.ENTRIES if library.matches(e, r['name'])), None)
+        if entry:
+            totals.setdefault(entry.name, []).append(int(r['reps']))
     return {name: round(statistics.median(reps)) for name, reps in totals.items()}
 
 
 def pool(db, day: str) -> dict[str, int]:
-    """Exercises that may be asked for, each with the target it would start at."""
-    found = {name: max(MIN_TARGET, round(usual * START_FRACTION)) for name, usual in _history(db, day).items()}
-    for name, target in DEFAULTS:
-        if len(found) >= 2 * EXERCISES:
-            break
-        found.setdefault(name, target)
-    return found
+    """Exercises that may be asked for, each with the target it would start at:
+    60% of the usual session's reps of it, else the library's own number."""
+    usual = _history(db, day)
+    return {e.name: max(MIN_TARGET, round(usual[e.name] * START_FRACTION)) if e.name in usual else e.start
+            for e in library.ENTRIES}
 
 
 def _before(db, day: str, step: int) -> list[dict]:
@@ -115,7 +117,17 @@ def _build(db, day: str, step: int) -> list[dict]:
     # Longest ago first (never asked for first of all), a seeded shuffle among equals.
     ranked = sorted(candidates, key=lambda n: (-age.get(n, len(plans) + 1), rng.random()))
     fresh = [n for n in ranked if n not in last]
-    chosen = (fresh + [n for n in ranked if n in last])[:EXERCISES]
+    # One of each muscle group first, then whatever is next in line.
+    chosen: list[str] = []
+    groups: set[str] = set()
+    for n in fresh:
+        group = library.find(n).group
+        if len(chosen) < EXERCISES and group not in groups:
+            chosen.append(n)
+            groups.add(group)
+    for n in fresh + [n for n in ranked if n in last]:
+        if len(chosen) < EXERCISES and n not in chosen:
+            chosen.append(n)
     return [{'name': n, 'target': _target(plans, n, candidates[n])} for n in chosen]
 
 
@@ -134,13 +146,17 @@ def reps_since(db, name: str, since: int) -> int:
     """Reps of `name` in sets logged at or after `since`. A set cannot have
     been logged after the latest time its exercise row was touched, so the
     earlier of that and the set's own ULID time is when it happened."""
+    entry = library.find(name)
+    wanted = normalize_exercise(name)
     total = 0
     for r in db.execute(
-            'SELECT s.id, s.reps, COALESCE(e.logged_at, w.created_at) AS at FROM workout_sets s'
+            'SELECT e.name_canonical AS name, s.id, s.reps, COALESCE(e.logged_at, w.created_at) AS at'
+            ' FROM workout_sets s'
             ' JOIN workout_exercises e ON e.id = s.exercise_id'
             ' JOIN workout_sessions w ON w.id = e.session_id'
-            ' WHERE e.name_canonical = ? AND s.reps > 0 AND COALESCE(e.logged_at, w.created_at) >= ?',
-            (name, since)):
+            ' WHERE s.reps > 0 AND COALESCE(e.logged_at, w.created_at) >= ?', (since,)):
+        if not (library.matches(entry, r['name']) if entry else normalize_exercise(r['name']) == wanted):
+            continue
         happened = r['at']
         try:
             happened = min(happened, ULID.from_str(r['id']).timestamp)
@@ -157,8 +173,10 @@ def progress(db, day: str, step: int, since: int, now: int) -> dict:
     items = []
     for item in json.loads(plan(db, day, step, now)['items']):
         done = reps_since(db, item['name'], since)
+        entry = library.find(item['name'])
         items.append({'name': item['name'], 'label': label(item['name']), 'target': item['target'],
-                      'done': done, 'met': done >= item['target']})
+                      'done': done, 'met': done >= item['target'],
+                      'guide': library.guide(entry.id) if entry else None})
     return {'step': step, 'items': items, 'met': all(i['met'] for i in items)}
 
 

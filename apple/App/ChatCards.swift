@@ -389,10 +389,13 @@ private struct GamingCardFields: View {
             Text(exercise.met ? "Exercise done:" : "Do this exercise (log it in your workouts):")
                 .font(.caption.weight(.medium))
             ForEach(exercise.items) { item in
-                Label(item.line, systemImage: item.met ? "checkmark.circle.fill" : "circle")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .foregroundStyle(item.met ? .secondary : .primary)
-                    .accessibilityIdentifier("gaming-exercise")
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(item.line, systemImage: item.met ? "checkmark.circle.fill" : "circle")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(item.met ? .secondary : .primary)
+                        .accessibilityIdentifier("gaming-exercise")
+                    if let guide = item.guide, !item.met { ExerciseHowTo(guide: guide) }
+                }
             }
         }
         if let problem { Text(problem).font(.caption).foregroundStyle(.red) }

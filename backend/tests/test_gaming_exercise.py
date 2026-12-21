@@ -7,7 +7,7 @@ from ulid import ULID
 
 from backend.coach import tools
 from backend.db.connection import get_db
-from backend.gaming import enforcer, exercise, lock, session
+from backend.gaming import enforcer, exercise, library, lock, session
 from backend.tests.test_gaming_session import DAY, NOW, STOP, finish, todo
 
 
@@ -64,25 +64,32 @@ def test_consecutive_plans_never_share_an_exercise_even_across_days():
         assert not before & after
 
 
-def test_the_pool_is_home_bodyweight_history_and_ignores_the_gym_and_weights():
-    log('wall sit', 40, NOW - 86400 * 2, sets=1)
-    log('bicep curl', 10, NOW - 86400 * 2, weight=20)            # weighted: not bodyweight
-    log('bench press', 10, NOW - 86400 * 2, location='goodlife_alone')
+def test_the_pool_is_the_library_and_history_only_sets_where_it_starts():
+    log('wall sit', 40, NOW - 86400 * 2, sets=1)                 # not in the library: never asked for
+    log('dumbbell bicep curl', 10, NOW - 86400 * 2, weight=20)   # weighted moves count: that is how they are logged
+    log('bicep curl', 30, NOW - 86400 * 2, location='goodlife_alone')    # the gym is not "at home"
     found = exercise.pool(get_db(), DAY)
-    assert found['wall sit'] == round(40 * exercise.START_FRACTION)
-    assert 'bicep curl' not in found and 'bench press' not in found
-    assert len(found) >= 2 * exercise.EXERCISES          # topped up from the defaults to rotate through
+    assert set(found) == {e.name for e in library.ENTRIES}
+    assert found['bicep curl'] == max(exercise.MIN_TARGET, round(10 * exercise.START_FRACTION))
+    assert found['push up'] == library.find('push up').start       # no history: the library's own number
 
 
 def test_history_sets_the_starting_target_from_the_usual_session():
     for reps in (30, 40, 50):
         log('squat', reps, NOW - 86400 * 3, day='2026-11-08')
-    assert exercise.pool(get_db(), DAY)['squat'] == round(40 * exercise.START_FRACTION)
+    assert exercise.pool(get_db(), DAY)['goblet squat'] == round(40 * exercise.START_FRACTION)
+
+
+def test_a_plan_takes_one_exercise_per_muscle_group_while_it_can():
+    db = get_db()
+    for step in range(6):
+        groups = [library.find(n).group for n in names(exercise.plan(db, DAY, step, NOW))]
+        assert len(set(groups)) == 3
 
 
 def test_a_target_ticks_up_only_after_a_completed_plan():
     db = get_db()
-    start = exercise.pool(db, '2026-11-10')['squat']
+    start = exercise.pool(db, '2026-11-10')['goblet squat']
     db.execute('INSERT INTO gaming_exercise_plans (id,day,step,items,created_at,completed_at) VALUES (?,?,?,?,?,?)',
                (str(ULID()), '2026-11-10', 0, json.dumps([{'name': 'squat', 'target': 20}]), NOW, None))
     db.commit()
@@ -93,12 +100,12 @@ def test_a_target_ticks_up_only_after_a_completed_plan():
     assert exercise._target(exercise._before(db, DAY, 0), 'squat', start) == 103
 
 
-def test_the_same_day_asks_for_the_same_target_of_an_exercise_it_repeats():
+def test_a_completed_step_raises_the_target_for_the_next_step_of_the_same_day():
     db = get_db()
     db.execute('INSERT INTO gaming_exercise_plans (id,day,step,items,created_at,completed_at) VALUES (?,?,?,?,?,?)',
                (str(ULID()), DAY, 0, json.dumps([{'name': 'squat', 'target': 20}]), NOW, NOW))
     db.commit()
-    # No bump from a plan on the same day: only an earlier day's plan raises it.
+    # A completed earlier step raises it even on the same day; nothing is before step 0.
     assert exercise._target(exercise._before(db, DAY, 1), 'squat', 5) == 21
     assert exercise._target(exercise._before(db, DAY, 0), 'squat', 5) == 5
 
@@ -237,3 +244,25 @@ def test_an_extend_card_with_no_todo_open_is_staged_for_the_exercise_not_granted
     assert event['proposal']['kind'] == 'extend_gaming'
     assert event['proposal']['data']['choices'] == []
     assert len(session.extensions(db, DAY)) == 0
+
+
+# --- only a step that can be bought has a plan --------------------------------------
+
+def test_reading_a_card_when_nothing_more_can_be_bought_stores_no_plan():
+    db = get_db()
+    do_plan(db)
+    lock.lift(db, 'review', stop_at=STOP, now=NOW + 20)
+    lock.update_settings(db, {'enabled': False})
+    messages = [{'metadata': json.dumps({'proposals': [
+        {'kind': 'extend_gaming', 'status': 'pending', 'data': {'day': DAY, 'choices': []}}]})}]
+    before = db.execute('SELECT COUNT(*) FROM gaming_exercise_plans').fetchone()[0]
+    card = json.loads(session.refresh_required(db, messages, DAY)[0]['metadata'])['proposals'][0]
+    assert 'exercise' not in card['data']
+    assert db.execute('SELECT COUNT(*) FROM gaming_exercise_plans').fetchone()[0] == before
+
+
+def test_every_item_carries_the_guide_for_its_diagram():
+    state = exercise.progress(get_db(), DAY, 0, NOW - 60, NOW)
+    for item in state['items']:
+        assert item['guide']['label'] == item['label']
+        assert len(item['guide']['frames']) == 2 and item['guide']['cues']
