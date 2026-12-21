@@ -58,7 +58,7 @@ def update_settings(db, changes: dict) -> dict:
 
 
 _FRESH = {'id': 1, 'applied': 'home', 'pending_since': None, 'applied_at': None, 'home_model': None,
-          'applied_model': None, 'snapshot': None, 'last_error': None, 'updated_at': None}
+          'applied_model': None, 'snapshot': None, 'last_error': None, 'updated_at': None, 'retry_after': None}
 
 
 def state(db) -> dict:

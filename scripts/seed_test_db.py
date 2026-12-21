@@ -3167,7 +3167,7 @@ def seed_away(db):
     db.execute("UPDATE settings SET away_profile_enabled=0, away_profile_mode='auto', away_after_minutes=20,"
                " away_model='qwen4-away', away_close_apps=1 WHERE id=1")
     db.execute("INSERT OR REPLACE INTO away_profile_state (id, applied, pending_since, applied_at, home_model,"
-               " snapshot, last_error, updated_at) VALUES (1,'home',NULL,?,NULL,NULL,NULL,?)", (ts(1), ts(0)))
+               " snapshot, last_error, updated_at, retry_after) VALUES (1,'home',NULL,?,NULL,NULL,NULL,?,NULL)", (ts(1), ts(0)))
     db.commit()
 
 

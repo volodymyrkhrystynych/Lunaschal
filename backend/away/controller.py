@@ -39,9 +39,11 @@ no phone. Rules the tests pin:
   COURTESY_CAP_S (background calls can otherwise keep the lane from ever being
   quiet for QUIET_SECONDS); past it only an interactive call defers the swap.
 * `applied='away'` is written only when closing the apps and entering the model
-  both succeeded. A failure (a game running under Steam, the lane busy, a
+  both succeeded (or the model was already the away one, or none is configured). A failure (a game running under Steam, the lane busy, a
   missing preset, a model that will not load) is recorded in `last_error` and
-  tried again after RETRY_BACKOFF_S, never filed as done. Coming home does not wait —
+  tried again after RETRY_BACKOFF_S (`retry_after`), never filed as done. That
+  includes a model that was deliberately not switched (`ModelNotSwitched`):
+  apps not closed, or a current model that is not the home preset of the away one. Coming home does not wait —
   somebody is back and wants their apps, and the swap is safe either way. A
   manual override never waits: it was asked for.
 """
@@ -162,23 +164,42 @@ def _go_away(db, cfg, st, now, desktop, seams) -> list[str] | None:
         logger.exception('away profile: switching the model failed')
         errors.append(f'switching the model: {e}')
     if errors:
-        profile.save_state(db, last_error='; '.join(errors), updated_at=now)
+        profile.save_state(db, last_error='; '.join(errors), retry_after=now + RETRY_BACKOFF_S)
         return errors
-    profile.save_state(db, applied='away', applied_at=now, pending_since=None, last_error=None)
+    profile.save_state(db, applied='away', applied_at=now, pending_since=None, last_error=None,
+                       retry_after=None)
     return errors
 
 
+class ModelNotSwitched(RuntimeError):
+    """The away model was wanted and could not be entered, for a reason that is
+    not a failure of the swap itself. `_go_away` records it, leaves `applied`
+    at home and backs off, so the profile never claims a swap that did not
+    happen."""
+
+
 def _enter_model(db, target: str, cleared: bool, seams) -> None:
+    """Every outcome is explicit: it returns only when the machine is on `target`
+    (or no model was asked for), and raises `ModelNotSwitched` otherwise.
+
+    * no away model configured: nothing to do, which is not a failure;
+    * already on `target`: nothing to swap;
+    * apps not closed (`closeApps` off, or a desktop that cannot be seen): the
+      bigger batch does not fit beside them, and Settings says the model
+      changes only if they were closed, so it is not tried;
+    * the current model is not the one `target` is the away version of: the
+      user chose another model, and the router may not load this one.
+    """
     current = seams['get_model']()
     if not target or target == current:
         return
     if not cleared:
-        # With the desktop's apps still on the card the bigger batch does not fit.
         logger.info('away profile: keeping %s, the apps were not closed', current)
-        return
+        raise ModelNotSwitched(f'kept {current}: the apps were not closed, and {target} does not fit beside them')
     if target.endswith(AWAY_SUFFIX) and current != target.removesuffix(AWAY_SUFFIX):
         logger.info('away profile: keeping %s, %s is not its away preset', current, target)
-        return
+        raise ModelNotSwitched(f'kept {current}: {target} is the away version of '
+                               f'{target.removesuffix(AWAY_SUFFIX)}, not of {current}')
     with seams['hold_gpu']('away profile: switching to ' + target):
         seams['check_model'](target)
         profile.save_state(db, home_model=current, applied_model=target)
@@ -283,7 +304,9 @@ def tick(db, now: int | None = None, *, desktop: Desktop, switch_model, get_mode
     deferred = {'action': 'deferred', 'applied': st['applied'],
                 'reason': f'{why}; waiting for the GPU to go quiet', 'errors': []}
     if want == 'away' and st['applied'] != 'away':
-        if st['last_error'] and st['updated_at'] and 0 <= now - st['updated_at'] < RETRY_BACKOFF_S:
+        # A manual 'away' was asked for and acts at once; only the automatic
+        # path waits out a failed attempt.
+        if cfg['mode'] != 'away' and st['retry_after'] and now < st['retry_after']:
             return {'action': 'backoff', 'applied': st['applied'], 'errors': [],
                     'reason': f"{why}; the last attempt failed, waiting to retry"}
         if cfg['mode'] == 'auto' and not _may_swap(cfg, st, now, seams):

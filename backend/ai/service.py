@@ -617,6 +617,10 @@ def slot(*, lane: str, label: str, priority: Priority | None = None,
         _next_seq += 1
         lane_state = _lanes[lane]
         lane_state.waiting.append(entry)
+        # Was this call made to wait at all (behind a hold or another call)?
+        # Decided here, by whether it was admissible at once, not by a clock
+        # reading: a queued call re-checks the pause once admitted.
+        queued = _next_admissible(lane_state, time.monotonic()) is not entry
         if priority == Priority.INTERACTIVE:
             _preempt_locked(lane_state, label)
         _cond.notify_all()
@@ -650,7 +654,7 @@ def slot(*, lane: str, label: str, priority: Priority | None = None,
     outcome = 'ok'
     detail = None
     try:
-        if lane == GPU and waited > 0 and is_paused():
+        if lane == GPU and queued and is_paused():
             # Queued behind a hold (a model swap) or another call, and a pause
             # landed meanwhile: the check before queueing is stale by now, and
             # running would load the model back onto the card it just freed.

@@ -2490,6 +2490,9 @@ def _ensure_away_profile_settings(db: sqlite3.Connection) -> None:
     if state and 'applied_model' not in state:
         db.execute('ALTER TABLE away_profile_state ADD COLUMN applied_model TEXT')
         db.commit()
+    if state and 'retry_after' not in state:
+        db.execute('ALTER TABLE away_profile_state ADD COLUMN retry_after INTEGER')
+        db.commit()
 
 
 def _ensure_gaming_session(db: sqlite3.Connection) -> None:

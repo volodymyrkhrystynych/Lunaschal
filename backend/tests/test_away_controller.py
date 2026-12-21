@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import pytest
 
 from backend.away import controller, profile
+from backend.away.desktop import DesktopError
 from backend.away.presence import Presence
 from backend.db.connection import get_db
 
@@ -247,7 +248,9 @@ def test_a_model_with_no_away_preset_is_left_alone(rig):
     rig.model = 'qwen36'
     rig.away()
     rig.tick(T0)
-    assert rig.tick(T0 + 20 * MIN)['action'] == 'went_away'
+    result = rig.tick(T0 + 20 * MIN)
+    assert result['action'] == 'away_failed' and result['applied'] == 'home'
+    assert 'kept qwen36' in profile.state(rig.db)['last_error']
     assert rig.switches == [] and rig.model == 'qwen36'
     assert profile.state(rig.db)['home_model'] is None
     rig.home()
@@ -273,8 +276,9 @@ def test_a_machine_whose_windows_cannot_be_seen_keeps_its_model(rig):
     rig.desktop.available = False
     rig.away()
     rig.tick(T0)
-    rig.tick(T0 + 20 * MIN)
-    assert rig.switches == []
+    result = rig.tick(T0 + 20 * MIN)
+    assert rig.switches == [] and result['applied'] == 'home' and result['action'] == 'away_failed'
+    assert 'apps were not closed' in result['errors'][0]
 
 
 def test_an_alias_the_router_does_not_list_is_never_switched_to(rig):
@@ -391,9 +395,11 @@ def test_close_apps_off_leaves_the_windows_alone(rig):
     profile.update_settings(rig.db, {'closeApps': False})
     rig.away()
     rig.tick(T0)
-    rig.tick(T0 + 20 * MIN)
+    result = rig.tick(T0 + 20 * MIN)
     assert rig.desktop.closed_calls == [] and rig.desktop.open.keys() == {'discord', 'steam'}
     assert rig.model == 'qwen4'                # it would not load beside them
+    # said so, and not filed as away: nothing was done
+    assert result['applied'] == 'home' and 'apps were not closed' in profile.state(rig.db)['last_error']
 
 
 def test_no_away_model_configured_leaves_the_model_alone(rig):
@@ -411,8 +417,9 @@ def test_already_on_the_away_model_does_not_switch_or_remember_it(rig):
     rig.model = 'qwen4-away'
     rig.away()
     rig.tick(T0)
-    rig.tick(T0 + 20 * MIN)
+    result = rig.tick(T0 + 20 * MIN)
     assert rig.switches == [] and profile.state(rig.db)['home_model'] is None
+    assert result['applied'] == 'away'
 
 
 def test_an_idle_tick_while_away_does_nothing_more(rig):
@@ -574,7 +581,7 @@ def test_apps_that_could_not_be_closed_are_retried_and_the_model_waits(rig):
         names = [e['name'] for e in snapshot if not (state['busy'] and e['name'] == 'steam')]
         close([e for e in snapshot if e['name'] in names])
         if state['busy']:
-            raise RuntimeError('steam left open: a game is running')
+            raise DesktopError('steam left open: a game is running')
     rig.desktop.close = close_unless_busy
     rig.away()
     rig.tick(T0)
@@ -602,3 +609,26 @@ def test_an_interactive_call_still_defers_after_the_courtesy_cap(rig):
     rig.tick(T0)
     assert rig.tick(T0 + 20 * MIN + controller.COURTESY_CAP_S + MIN)['action'] == 'deferred'
     assert rig.switches == []
+
+
+def test_a_manual_away_hold_ignores_the_retry_backoff(rig):
+    rig.load_error = 'out of memory'
+    profile.update_settings(rig.db, {'mode': 'away'})
+    assert rig.tick(T0)['action'] == 'away_failed'
+    rig.load_error = None
+    result = rig.tick(T0 + MIN)                        # well inside the 5 minutes
+    assert result['action'] == 'went_away' and rig.model == 'qwen4-away'
+
+
+def test_the_backoff_is_its_own_clock_not_every_save_and_works_under_five_minutes(rig):
+    profile.update_settings(rig.db, {'afterMinutes': 1})
+    rig.load_error = 'out of memory'
+    rig.away()
+    rig.tick(T0)
+    assert rig.tick(T0 + MIN)['action'] == 'away_failed'
+    profile.save_state(rig.db, applied_at=None, updated_at=T0 + 4 * MIN)   # an unrelated save
+    assert rig.tick(T0 + 2 * MIN)['action'] == 'backoff'
+    rig.load_error = None
+    assert rig.tick(T0 + MIN + controller.RETRY_BACKOFF_S - 1)['action'] == 'backoff'
+    assert rig.tick(T0 + MIN + controller.RETRY_BACKOFF_S)['action'] == 'went_away'
+    assert profile.state(rig.db)['retry_after'] is None

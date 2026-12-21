@@ -519,3 +519,25 @@ def test_a_steam_that_ignores_sigterm_is_reported_never_killed(world):
         world.hypr().close(_steam_snapshot(world))
     assert signal.SIGKILL not in {sig for _, sig in world.signals}
     assert signal.SIGTERM in {sig for _, sig in world.signals}
+
+
+@pytest.mark.parametrize('helper', [
+    ['bwrap', '--unshare-pid'], ['pv-bwrap', '--x'], ['/usr/lib/pressure-vessel/x/bin/pressure-vessel-adverb'],
+    ['steam-runtime-supervisor', '--'], ['srt-logger'], ['reaper', 'SteamLaunch', 'AppId=0'],
+    ['gameoverlayui', '-pid', '1'], ['steamerrorreporter'],
+])
+def test_idle_steam_container_helpers_do_not_block_closing_it(world, helper):
+    world.proc_add(420, 400, helper[0].rsplit('/', 1)[-1], helper)
+    world.hypr().close(_steam_snapshot(world))
+    assert not [c for c in world.clients if c['class'] == 'steam']
+
+
+def test_a_game_under_the_container_helpers_still_blocks_and_is_named(world, caplog):
+    import logging
+    world.proc_add(420, 400, 'pv-bwrap', ['pv-bwrap', '--'])
+    world.proc_add(421, 420, 'reaper', ['reaper', 'SteamLaunch', 'AppId=1245620', '--'])
+    world.proc_add(422, 421, 'eldenring.exe', ['Z:\\games\\eldenring.exe'])
+    with caplog.at_level(logging.INFO, logger='backend.away.desktop'):
+        with pytest.raises(DesktopError, match='steam.*left open'):
+            world.hypr().close(_steam_snapshot(world))
+    assert 'eldenring.exe' in caplog.text and world.signals == []

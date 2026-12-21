@@ -54,6 +54,8 @@ class AppSpec:
     # (a game under Steam): the programs that are the app's own plumbing. Any
     # other process in its tree is somebody's session, and the app is left open.
     plumbing: frozenset[str] | None = None
+    # Program-name prefixes that count as plumbing too (`pressure-vessel-*`).
+    plumbing_prefixes: tuple[str, ...] = ()
     # Never escalate to SIGKILL: a polite stop that did not work is reported.
     graceful_only: bool = False
 
@@ -79,7 +81,13 @@ APPS: tuple[AppSpec, ...] = (
             family=frozenset({'steam', 'steam.sh', 'bin_steam.sh', 'steamwebhelper'}),
             plumbing=frozenset({'steam', 'steam.sh', 'bin_steam.sh', 'steamwebhelper', 'srt-logger',
                                 'steam-runtime-launcher-service', 'pv-adverb', 'steamerrorreporter',
-                                'fossilize_replay', 'gldriverquery', 'vulkandriverquery'}),
+                                'fossilize_replay', 'gldriverquery', 'vulkandriverquery',
+                                # the container runtime and launch wrappers a game is started through;
+                                # a game itself is a child of these and so still blocks
+                                'bwrap', 'pv-bwrap', 'reaper', 'steam-runtime-supervisor',
+                                'steam-runtime-launch-client', 'steam-launch-wrapper',
+                                'gameoverlayui', 'gameoverlayui64', 'steam-runtime-system-info'}),
+            plumbing_prefixes=('pressure-vessel-', 'pv-'),
             graceful_only=True),
     # This app's own window, a client of the server: relaunched exactly as it was run.
     AppSpec('lunaschal', _lunaschal, lambda argv: argv, keep_cwd=True),
@@ -299,7 +307,7 @@ class Hyprland:
                 return False
             self._sleep(0.5)
 
-    def _session_in(self, root: int, plumbing: frozenset[str]) -> str | None:
+    def _session_in(self, root: int, plumbing: frozenset[str], prefixes: tuple[str, ...] = ()) -> str | None:
         """The program of a process under `root` that is not the app's own
         plumbing — a running game, its reaper, its compat layer — or None. An
         unfamiliar helper counts as a session: the cost of that is Steam left
@@ -308,7 +316,7 @@ class Hyprland:
             if pid == root:
                 continue
             program = program_of(self._argv(pid))
-            if program and program not in plumbing:
+            if program and program not in plumbing and not program.startswith(prefixes):
                 return program
         return None
 
@@ -323,9 +331,10 @@ class Hyprland:
                 if spec.plumbing is not None:
                     # Before even the polite shutdown, which also ends a game.
                     session = self._session_in(self._family_root(entry['pid'], spec.family),
-                                               spec.plumbing)
+                                               spec.plumbing, spec.plumbing_prefixes)
                     if session:
-                        logger.info('away profile: leaving %s open, %s is running under it', name, session)
+                        logger.info('away profile: leaving %s open, %s (program %r) is running under it',
+                                    name, session, session)
                         still.append(f'{name} (left open: {session} is running under it)')
                         continue
                 if spec.shutdown:

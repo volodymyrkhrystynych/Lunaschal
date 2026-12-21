@@ -3454,7 +3454,8 @@ CREATE TABLE IF NOT EXISTS away_profile_state (
     applied_model TEXT,
     snapshot TEXT,
     last_error TEXT,
-    updated_at INTEGER
+    updated_at INTEGER,
+    retry_after INTEGER
 );
 
 CREATE TRIGGER IF NOT EXISTS text_authorship_calendar_events_delete

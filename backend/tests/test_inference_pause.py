@@ -560,8 +560,10 @@ def test_loading_the_away_model_refuses_when_paused_and_undoes_a_pause_that_land
         settings_routes.load_chat_model('qwen4-away')
     assert router == []                                   # nothing was asked of the router
     state['paused'] = False
-    calls = iter([False, True])                           # clear at the start, paused once loaded
-    monkeypatch.setattr(service, 'is_paused', lambda: next(calls))
+    state['paused'] = False
+    # The pause lands while the model loads, however often is_paused is asked.
+    monkeypatch.setattr(settings_routes, '_router_models', lambda: (
+        state.update(paused=True) or {'qwen4-away': {'value': 'loaded'}}))
     with pytest.raises(RuntimeError, match='paused while the model loaded'):
         settings_routes.load_chat_model('qwen4-away')
     assert [c[0] for c in router] == ['/models/load', '/models/unload']
