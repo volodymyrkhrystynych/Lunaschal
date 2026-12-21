@@ -79,19 +79,19 @@ function Figure({
 export function ExerciseDiagram({ guide }: { guide: ExerciseGuide }) {
   return (
     <svg
-      viewBox={`0 0 ${100 * guide.frames.length} 100`}
+      viewBox={`0 0 ${100 * guide.frames.length} 112`}
       role="img"
       aria-label={`${guide.label}: ${guide.frames.map(f => f.label.toLowerCase()).join(' and ')} positions`}
-      className="h-20 w-auto shrink-0"
+      className="h-24 w-auto shrink-0"
     >
       {guide.frames.map((frame, i) => (
         <g key={frame.label} transform={`translate(${100 * i} 0)`}>
           <Figure frame={frame} guide={guide} />
           <text
             x={50}
-            y={98}
+            y={109}
             textAnchor="middle"
-            fontSize={9}
+            fontSize={10}
             fill="currentColor"
             opacity={0.6}
           >

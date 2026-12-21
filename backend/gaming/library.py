@@ -16,13 +16,23 @@ The one scale and offset is shared by both frames of an exercise, so the figure
 moves between them instead of jumping.
 
 **Names are the log's canonical names, and matching is looser than equality**:
-`canonicalize` folds a name onto whatever the user has trained before ("squat"
-becomes "jump squat" if that is all they log), so the same exercise reaches the
-log as several strings. `matches` counts a logged set toward an entry when its
-name equals the entry's name or an alias, or contains every word of a
-multi-word one ("dumbbell bent over row" counts as "bent over row").
+`canonicalize` folds a name onto whatever the user has trained before ("squats"
+becomes "back squat" if that is what they log at the gym), so the same exercise
+reaches the log as several strings. A logged name is scored against every entry
+and credited to the best one only, so one set never counts twice:
+
+* 3: the name or an alias exactly ("situps", "push-ups");
+* 2: it contains every word of a multi-word name ("dumbbell bent over row"),
+  the entry with the most matched words winning;
+* 1: it ends in the entry's *tail* word ("back squat" ends in "squat"), unless it
+  holds an excluding word ("leg curl" is not a biceps curl). This is what catches
+  a name the log folded onto something longer.
+
+A tie at the top credits nothing, which is safer than crediting the wrong one.
+`family` groups the exercises whose strength moves together (the two curls), so
+the plan can carry progress from one to the other.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from math import cos, radians, sin
 
@@ -73,6 +83,9 @@ class Entry:
     cues: tuple[str, ...]
     frames: tuple[Frame, Frame]
     aliases: tuple[str, ...] = field(default_factory=tuple)
+    family: str = ''   # exercises whose strength moves together; '' stands alone
+    tails: tuple[str, ...] = ()      # last words that still count (see the module docstring)
+    excludes: tuple[str, ...] = ()   # words that stop a tail from counting
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -170,7 +183,7 @@ def guide(entry_id: str) -> dict | None:
 
 _EQUIP_NOTE = 'one 20 lb dumbbell'
 
-ENTRIES: tuple[Entry, ...] = (
+_ENTRIES: tuple[Entry, ...] = (
     Entry('goblet-squat', 'goblet squat', 'Goblet squat', 'legs', 'dumbbells', 'Quads, glutes', 12, (
         f'Hold {_EQUIP_NOTE} upright against your chest, elbows pointing down.',
         'Feet a little wider than your hips, toes turned slightly out.',
@@ -271,7 +284,7 @@ ENTRIES: tuple[Entry, ...] = (
     ), (
         Frame('Down', 90, 270, 270, 272, 272, bell=True),
         Frame('Curl', 90, 270, 270, 272, 70, bell=True),
-    ), ('dumbbell curl', 'curl')),
+    ), ('curl',)),
     Entry('hammer-curl', 'hammer curl', 'Hammer curl', 'pull', 'dumbbells', 'Biceps, forearms', 12, (
         'Stand tall, dumbbells at your sides with your palms facing each other.',
         'Keep your elbows pinned to your sides.',
@@ -311,27 +324,69 @@ ENTRIES: tuple[Entry, ...] = (
     )),
 )
 
+_EXTRA = {
+    'goblet-squat': dict(family='squat', tails=('squat',), excludes=('hack', 'pistol', 'bulgarian', 'split')),
+    'reverse-lunge': dict(family='squat', tails=('lunge',)),
+    'romanian-deadlift': dict(family='hinge'),
+    'glute-bridge': dict(family='hinge'),
+    'push-up': dict(family='press'),
+    'floor-press': dict(family='press'),
+    'overhead-press': dict(family='press'),
+    'tricep-extension': dict(family='press'),
+    'front-raise': dict(family='press'),
+    'bent-over-row': dict(tails=('row',), excludes=('upright',)),
+    'bicep-curl': dict(family='curl', tails=('curl',), excludes=('leg', 'wrist', 'hamstring', 'nordic')),
+    'hammer-curl': dict(family='curl'),
+    'sit-up': dict(family='core'),
+    'mountain-climber': dict(family='core'),
+}
+ENTRIES: tuple[Entry, ...] = tuple(replace(e, **_EXTRA.get(e.id, {})) for e in _ENTRIES)
+
 BY_ID = {e.id: e for e in ENTRIES}
+# Every normalized name and alias, computed once: matching runs per logged set.
+_NAMES = {e.id: tuple((n, frozenset(n.split(' '))) for n in dict.fromkeys(normalize_exercise(x) for x in e.names))
+          for e in ENTRIES}
+_BY_NAME = {n: e for e in ENTRIES for n, _ in _NAMES[e.id]}
 
 
 def find(name: str) -> Entry | None:
     """The entry a stored plan item names (its canonical name or an alias)."""
-    wanted = normalize_exercise(name)
-    for entry in ENTRIES:
-        if wanted in {normalize_exercise(n) for n in entry.names}:
-            return entry
-    return None
+    return _BY_NAME.get(normalize_exercise(name))
+
+
+def siblings(entry: Entry) -> list[Entry]:
+    """The other exercises in its family."""
+    return [e for e in ENTRIES if entry.family and e.family == entry.family and e.id != entry.id]
+
+
+def _score(entry: Entry, have: str, words: frozenset[str], last: str) -> tuple[int, int] | None:
+    best: tuple[int, int] | None = None
+    for name, name_words in _NAMES[entry.id]:
+        if name == have:
+            return (3, len(name_words))
+        if len(name_words) > 1 and name_words <= words:
+            best = max(best or (0, 0), (2, len(name_words)))
+    if best is None and last in entry.tails and not words & set(entry.excludes):
+        best = (1, 0)
+    return best
+
+
+def best_entry(logged: str) -> Entry | None:
+    """The one entry a set logged as `logged` counts toward, or None when it
+    matches nothing or two entries equally well."""
+    have = normalize_exercise(logged)
+    if not have:
+        return None
+    parts = have.split(' ')
+    words, last = frozenset(parts), parts[-1]
+    scored = [(score, e) for e in ENTRIES if (score := _score(e, have, words, last)) is not None]
+    if not scored:
+        return None
+    top = max(score for score, _ in scored)
+    winners = [e for score, e in scored if score == top]
+    return winners[0] if len(winners) == 1 else None
 
 
 def matches(entry: Entry, logged: str) -> bool:
-    """Whether a set logged under `logged` counts toward `entry`: the name or an
-    alias exactly, or every word of a multi-word name among the logged words."""
-    have = normalize_exercise(logged)
-    if not have:
-        return False
-    words = set(have.split(' '))
-    for name in entry.names:
-        wanted = normalize_exercise(name)
-        if wanted == have or (' ' in wanted and set(wanted.split(' ')) <= words):
-            return True
-    return False
+    """Whether a set logged under `logged` counts toward `entry`."""
+    return best_entry(logged) is entry

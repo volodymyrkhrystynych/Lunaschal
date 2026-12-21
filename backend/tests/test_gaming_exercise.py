@@ -266,3 +266,99 @@ def test_every_item_carries_the_guide_for_its_diagram():
     for item in state['items']:
         assert item['guide']['label'] == item['label']
         assert len(item['guide']['frames']) == 2 and item['guide']['cues']
+
+
+# --- what the log folded, and what the plan remembers ----------------------------------
+
+def test_a_set_logged_under_a_name_the_log_folded_onto_a_gym_lift_still_ticks():
+    db = get_db()
+    log('back squat', 9, NOW + 5)                    # "squats 9" folded onto the gym name
+    assert exercise.reps_since(db, 'goblet squat', NOW) == 9
+    log('dumbbell hammer curl', 7, NOW + 6)
+    assert exercise.reps_since(db, 'hammer curl', NOW) == 7
+    assert exercise.reps_since(db, 'bicep curl', NOW) == 0       # not credited twice
+
+
+def test_a_plan_made_before_the_library_still_rotates_and_raises_its_targets():
+    db = get_db()
+    old = json.dumps([{'name': 'squat', 'target': 20}, {'name': 'lunge', 'target': 16},
+                      {'name': 'calf raise', 'target': 12}])
+    db.execute('INSERT INTO gaming_exercise_plans (id,day,step,items,created_at,completed_at) VALUES (?,?,?,?,?,?)',
+               (str(ULID()), '2026-11-10', 0, old, NOW, NOW))
+    db.commit()
+    items = {i['name']: i['target'] for i in json.loads(exercise.plan(db, DAY, 0, NOW)['items'])}
+    assert not set(items) & {'goblet squat', 'reverse lunge', 'calf raise'}      # no repeat of the old set
+    items = exercise._target(exercise._before(db, DAY, 0), 'goblet squat', 12)
+    assert items == 21                                                           # 'squat' 20, done: +1
+
+
+# --- related exercises move together ----------------------------------------------------
+
+def test_an_exercise_never_logged_starts_where_its_family_says():
+    for reps in (30, 30, 30):
+        log('bicep curl', reps, NOW - 86400 * 3, day='2026-11-08')
+    found = exercise.pool(get_db(), DAY)
+    curls = round(30 * exercise.START_FRACTION)                     # 18, against the library's 12
+    assert found['bicep curl'] == curls
+    assert found['hammer curl'] == round(library.find('hammer curl').start * curls / library.find('bicep curl').start)
+    assert found['hammer curl'] > library.find('hammer curl').start
+    assert found['calf raise'] == library.find('calf raise').start            # no family: untouched
+
+
+def test_a_sibling_with_its_own_history_keeps_it():
+    log('bicep curl', 30, NOW - 86400 * 3, day='2026-11-08')
+    log('hammer curl', 10, NOW - 86400 * 3, day='2026-11-08')
+    assert exercise.pool(get_db(), DAY)['hammer curl'] == max(exercise.MIN_TARGET, round(10 * exercise.START_FRACTION))
+
+
+def test_creeping_up_on_one_curl_pulls_the_other_up_by_the_same_percentage():
+    db = get_db()
+    base = exercise.pool(db, DAY)
+    plans = [{'items': json.dumps([{'name': 'bicep curl', 'target': 100}]), 'completed_at': NOW}]
+    # Bicep curl has gone from its start to (100 + 3) x; the hammer curl follows by that ratio.
+    moved = exercise._target(plans, 'bicep curl', None) / base['bicep curl']
+    entry = library.find('hammer curl')
+    assert exercise._follow(entry, base, plans) == pytest.approx(min(moved, exercise.FAMILY_CAP))
+    assert exercise._follow(library.find('calf raise'), base, plans) == 1.0       # no family
+    assert exercise._follow(entry, base, []) == 1.0                                # nothing asked yet
+
+
+def test_a_family_follows_a_small_climb_in_proportion_and_never_drops():
+    db = get_db()
+    base = exercise.pool(db, DAY)
+    start = base['bicep curl']
+    plans = [{'items': json.dumps([{'name': 'bicep curl', 'target': start}]), 'completed_at': NOW}]
+    factor = exercise._follow(library.find('hammer curl'), base, plans)
+    assert factor == pytest.approx((start + max(1, round(start * exercise.PROGRESSION))) / start)
+    held = [{'items': json.dumps([{'name': 'bicep curl', 'target': start}]), 'completed_at': None}]
+    assert exercise._follow(library.find('hammer curl'), base, held) == 1.0      # a missed plan raises nothing
+
+
+def test_a_plan_asks_for_the_followed_target_not_the_bare_start():
+    db = get_db()
+    base = exercise.pool(db, DAY)
+    db.execute('INSERT INTO gaming_exercise_plans (id,day,step,items,created_at,completed_at) VALUES (?,?,?,?,?,?)',
+               (str(ULID()), '2026-11-10', 0,
+                json.dumps([{'name': 'bicep curl', 'target': base['bicep curl'] * 2}]), NOW, NOW))
+    db.commit()
+    for step in range(1, 12):
+        plan_items = {i['name']: i['target'] for i in json.loads(exercise.plan(db, '2026-11-12', step, NOW)['items'])}
+        if 'hammer curl' in plan_items:
+            assert plan_items['hammer curl'] > base['hammer curl']
+            return
+    pytest.fail('a hammer curl never came up in a dozen plans')
+
+
+# --- the boundaries of "an hour can be bought" ----------------------------------------------
+
+def test_with_the_stop_time_first_nothing_more_can_be_bought_and_no_plan_is_stored():
+    from datetime import datetime
+    db = get_db()
+    do_plan(db)
+    lock.lift(db, 'review', stop_at=STOP, now=NOW + 20)
+    row = lock.unlock_row(db, DAY)
+    assert lock.exercise_state(db, DAY, row, NOW + 30) is not None          # an hour is still buyable
+    plans = db.execute('SELECT COUNT(*) FROM gaming_exercise_plans').fetchone()[0]
+    past_stop = int(datetime(2026, 11, 12, 4, 30).timestamp())             # the 4am day has ended
+    assert lock.exercise_state(db, DAY, row, past_stop) is None
+    assert db.execute('SELECT COUNT(*) FROM gaming_exercise_plans').fetchone()[0] == plans

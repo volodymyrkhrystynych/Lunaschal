@@ -43,6 +43,8 @@ EXERCISES = 3
 HISTORY_DAYS = 90
 START_FRACTION = 0.6
 PROGRESSION = 0.03
+# However far a sibling has moved, the others follow by at most this factor.
+FAMILY_CAP = 2.0
 MIN_TARGET = 5
 # Where a bodyweight session is "at home": quick entries start unassigned.
 HOME_LOCATIONS = ('lifting_home', 'unassigned')
@@ -71,7 +73,7 @@ def _history(db, day: str) -> dict[str, int]:
             f' WHERE w.location_type IN ({",".join("?" * len(HOME_LOCATIONS))}) AND w.date >= ? AND w.date <= ?'
             ' AND s.reps > 0 GROUP BY e.id',
             (*HOME_LOCATIONS, start, day)):
-        entry = next((e for e in library.ENTRIES if library.matches(e, r['name'])), None)
+        entry = library.best_entry(r['name'])
         if entry:
             totals.setdefault(entry.name, []).append(int(r['reps']))
     return {name: round(statistics.median(reps)) for name, reps in totals.items()}
@@ -79,10 +81,24 @@ def _history(db, day: str) -> dict[str, int]:
 
 def pool(db, day: str) -> dict[str, int]:
     """Exercises that may be asked for, each with the target it would start at:
-    60% of the usual session's reps of it, else the library's own number."""
+    60% of the usual session's reps of it. One never logged starts where its
+    family says it should: the library's number, scaled by how far the
+    siblings that were logged sit above (or below) theirs, so someone who does
+    a lot of curls is not asked for hammer curls like a beginner."""
     usual = _history(db, day)
-    return {e.name: max(MIN_TARGET, round(usual[e.name] * START_FRACTION)) if e.name in usual else e.start
-            for e in library.ENTRIES}
+    base = {n: max(MIN_TARGET, round(reps * START_FRACTION)) for n, reps in usual.items()}
+    out = dict(base)
+    for entry in library.ENTRIES:
+        if entry.name in base:
+            continue
+        levels = [base[s.name] / s.start for s in library.siblings(entry) if s.name in base]
+        out[entry.name] = (max(MIN_TARGET, round(entry.start * _scale(max(levels)))) if levels
+                           else entry.start)
+    return out
+
+
+def _scale(ratio: float) -> float:
+    return max(1 / FAMILY_CAP, min(FAMILY_CAP, ratio))
 
 
 def _before(db, day: str, step: int) -> list[dict]:
@@ -92,17 +108,34 @@ def _before(db, day: str, step: int) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def _target(plans: list[dict], name: str, start: int) -> int:
+def _canon(name: str) -> str:
+    """A stored item's name as the library spells it: a plan made before the
+    library held 'squat' and 'lunge', which are now goblet squat and reverse lunge."""
+    entry = library.find(name)
+    return entry.name if entry else name
+
+
+def _target(plans: list[dict], name: str, start: int | None) -> int | None:
     """What `name` is asked for now: the last plan's target for it, up by
     `PROGRESSION` if that plan was completed, else where it starts."""
     for plan in plans:
         for item in json.loads(plan['items']):
-            if item['name'] == name:
+            if _canon(item['name']) == _canon(name):
                 target = int(item['target'])
                 if plan['completed_at']:
                     target += max(1, round(target * PROGRESSION))
                 return target
     return start
+
+
+def _follow(entry, base: dict[str, int], plans: list[dict]) -> float:
+    """How far its siblings have been moved up from where they started, as a
+    factor of at least 1: an exercise in a family follows the others up by the
+    same percentage, so curls creeping from 12 to 14 pull the hammer curl along
+    even though it was never asked for."""
+    moved = [now / base[s.name] for s in library.siblings(entry)
+             if (now := _target(plans, s.name, None)) is not None]
+    return _scale(max(moved, default=1.0)) if moved and max(moved) > 1 else 1.0
 
 
 def _build(db, day: str, step: int) -> list[dict]:
@@ -111,8 +144,8 @@ def _build(db, day: str, step: int) -> list[dict]:
     age: dict[str, int] = {}
     for position, plan in enumerate(plans):
         for item in json.loads(plan['items']):
-            age.setdefault(item['name'], position)
-    last = {item['name'] for item in json.loads(plans[0]['items'])} if plans else set()
+            age.setdefault(_canon(item['name']), position)
+    last = {_canon(item['name']) for item in json.loads(plans[0]['items'])} if plans else set()
     rng = random.Random(f'{day}:{step}')
     # Longest ago first (never asked for first of all), a seeded shuffle among equals.
     ranked = sorted(candidates, key=lambda n: (-age.get(n, len(plans) + 1), rng.random()))
@@ -128,7 +161,11 @@ def _build(db, day: str, step: int) -> list[dict]:
     for n in fresh + [n for n in ranked if n in last]:
         if len(chosen) < EXERCISES and n not in chosen:
             chosen.append(n)
-    return [{'name': n, 'target': _target(plans, n, candidates[n])} for n in chosen]
+    items = []
+    for n in chosen:
+        followed = round(candidates[n] * _follow(library.find(n), candidates, plans))
+        items.append({'name': n, 'target': max(_target(plans, n, candidates[n]), followed)})
+    return items
 
 
 def plan(db, day: str, step: int, now: int) -> dict:

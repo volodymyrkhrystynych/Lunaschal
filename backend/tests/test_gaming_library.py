@@ -29,10 +29,17 @@ def test_a_name_is_already_the_canonical_form_the_log_stores(entry):
 @pytest.mark.parametrize('logged,expected', [
     ('situps', 'sit up'), ('Sit-ups', 'sit up'), ('crunches', 'sit up'),
     ('pushups', 'push up'), ('Push-ups', 'push up'), ('diamond push ups', 'push up'),
-    ('squats', 'goblet squat'), ('jump squat', None), ('goblet squats', 'goblet squat'),
+    ('squats', 'goblet squat'), ('goblet squats', 'goblet squat'),
+    # What the log folds a name onto when the user has trained a longer one before.
+    ('jump squat', 'goblet squat'), ('back squat', 'goblet squat'), ('walking lunge', 'reverse lunge'),
+    ('barbell row', 'bent over row'), ('barbell curl', 'bicep curl'),
+    ('hack squat', None), ('leg curl', None), ('wrist curl', None), ('upright row', None),
+    # A more specific name is credited to the specific exercise only.
+    ('dumbbell hammer curl', 'hammer curl'), ('hammer curl', 'hammer curl'),
+    ('incline dumbbell curl', 'bicep curl'), ('bicep hammer curl', None),
     ('lunges', 'reverse lunge'), ('dumbbell bent over row', 'bent over row'),
     ('one arm row', 'bent over row'), ('hammer curls', 'hammer curl'), ('curls', 'bicep curl'),
-    ('leg curl', None), ('bench press', None), ('plank', None),
+    ('bench press', None), ('plank', None),
 ])
 def test_a_set_counts_toward_the_exercise_however_the_log_spelled_it(logged, expected):
     got = next((e.name for e in L.ENTRIES if L.matches(e, logged)), None)
@@ -40,9 +47,23 @@ def test_a_set_counts_toward_the_exercise_however_the_log_spelled_it(logged, exp
 
 
 def test_one_logged_name_never_counts_toward_two_exercises():
-    for logged in ('squat', 'bicep curl', 'hammer curl', 'push up', 'sit up', 'bent over row',
-                   'reverse lunge', 'dumbbell floor press', 'overhead tricep extension'):
+    for logged in ('squat', 'bicep curl', 'hammer curl', 'dumbbell hammer curl', 'push up', 'sit up',
+                   'bent over row', 'reverse lunge', 'dumbbell floor press', 'overhead tricep extension',
+                   'back squat', 'jump squat', 'barbell curl'):
         assert sum(L.matches(e, logged) for e in L.ENTRIES) == 1, logged
+
+
+def test_no_name_or_alias_belongs_to_two_entries():
+    assert len(L._BY_NAME) == sum(len(L._NAMES[e.id]) for e in L.ENTRIES)
+
+
+def test_a_family_is_two_or_more_and_siblings_exclude_the_entry_itself():
+    for entry in L.ENTRIES:
+        assert entry not in L.siblings(entry)
+        if entry.family:
+            assert L.siblings(entry), entry.id
+    assert {e.name for e in L.siblings(L.find('hammer curl'))} == {'bicep curl'}
+    assert L.siblings(L.find('calf raise')) == []
 
 
 def test_find_reads_a_stored_name_or_an_alias():
