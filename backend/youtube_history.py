@@ -64,8 +64,9 @@ def ingest(items) -> dict:
 
     Days are YouTube's own calendar dates, not the app's 4am days: the page
     names a watch "Today" from midnight, so keying by 4am day would file the
-    same watch under two dates around 04:00. A day in the future is clamped to
-    today; one more than `MAX_LOOKBACK_DAYS` back is a heading read wrong and
+    same watch under two dates around 04:00. A day more than one day ahead of the
+    server's date (browser and server may sit in different timezones) is
+    clamped to today; one more than `MAX_LOOKBACK_DAYS` back is a heading read wrong and
     the item is skipped.
     """
     if not isinstance(items, list):
@@ -75,6 +76,10 @@ def ingest(items) -> dict:
     now = int(time.time())
     today_date = datetime.fromtimestamp(now).date()
     today = today_date.isoformat()
+    # The browser's calendar date can be a day ahead of the server's (UTC+14
+    # to UTC-12 is 26 hours), so tomorrow is a plausible "Today"; only beyond
+    # that is a heading wrong.
+    latest = (today_date + timedelta(days=1)).isoformat()
     oldest = (today_date - timedelta(days=MAX_LOOKBACK_DAYS)).isoformat()
     db = get_db()
     added = seen = skipped = 0
@@ -87,7 +92,7 @@ def ingest(items) -> dict:
         if day < oldest:
             skipped += 1
             continue
-        if day > today:  # a heading read wrong; the future has no history
+        if day > latest:  # a heading read wrong; the future has no history
             day = today
         title = _text(item.get('title'), MAX_TITLE)
         channel = _text(item.get('channel'), MAX_CHANNEL) or None
@@ -186,9 +191,22 @@ def restore(history_id: str) -> bool:
     return bool(cur.rowcount)
 
 
-def purge(*, dismissed_only: bool = False, before: str | None = None) -> int:
-    """Delete stored history: all of it, only the rows hidden from the list,
-    and/or only watches before a YYYY-MM-DD day. Returns the rows removed."""
+def purge(*, dismissed_only: bool = False, before: str | None = None,
+          everything: bool = False) -> int:
+    """Delete stored history and return the rows removed.
+
+    By default rows that carry state the next sync cannot rebuild are kept:
+    one linked to a journal entry (its `journal_entry_id`) and one the user
+    hid. A row deleted is re-ingested from the YouTube page as brand new —
+    un-journaled and un-hidden — so deleting those would make a written-about
+    video look unwritten and bring hidden ones back. `everything=True` is the
+    explicit full wipe and removes them too.
+
+    `dismissed_only` narrows to hidden rows (still sparing journaled ones
+    unless `everything`); note they reappear, visible, on the next sync while
+    YouTube still lists them. `before` narrows to watches before a YYYY-MM-DD
+    day.
+    """
     where, params = [], []
     if dismissed_only:
         where.append('dismissed_at IS NOT NULL')
@@ -198,6 +216,10 @@ def purge(*, dismissed_only: bool = False, before: str | None = None) -> int:
             raise ValueError('before must be YYYY-MM-DD')
         where.append('watched_day<?')
         params.append(clean)
+    if not everything:
+        where.append('journal_entry_id IS NULL')
+        if not dismissed_only:
+            where.append('dismissed_at IS NULL')
     db = get_db()
     cur = db.execute(
         'DELETE FROM youtube_watch_history'
@@ -208,11 +230,14 @@ def purge(*, dismissed_only: bool = False, before: str | None = None) -> int:
     return cur.rowcount
 
 
-def mark_journaled(video_id: str | None, entry_id: str) -> None:
+def mark_journaled(video_id: str | None, entry_id: str,
+                   attachment_id: str | None = None) -> None:
     """Note that `video_id` was attached to `entry_id`. Marks the most recent
     watch of that video not yet written about — a video watched on three days
     is three lines, and each is journaled by its own attach. A link that is not
-    a video marks nothing."""
+    a video marks nothing. With `attachment_id`, nothing is marked unless that
+    attachment still exists, decided inside the UPDATE itself, so an attachment
+    deleted while its import ran cannot leave a mark behind."""
     if not video_id:
         return
     db = get_db()
@@ -222,8 +247,15 @@ def mark_journaled(video_id: str | None, entry_id: str) -> None:
         (video_id,),
     ).fetchone()
     if row:
-        db.execute('UPDATE youtube_watch_history SET journal_entry_id=? WHERE id=?',
-                   (entry_id, row['id']))
+        guard, extra = '', ()
+        if attachment_id is not None:
+            guard = (' AND EXISTS (SELECT 1 FROM journal_attachments'
+                     ' WHERE id=? AND entry_id=?)')
+            extra = (attachment_id, entry_id)
+        db.execute(
+            'UPDATE youtube_watch_history SET journal_entry_id=? WHERE id=?'
+            ' AND journal_entry_id IS NULL' + guard,
+            (entry_id, row['id'], *extra))
         db.commit()
 
 

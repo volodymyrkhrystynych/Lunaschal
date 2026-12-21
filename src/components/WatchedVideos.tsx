@@ -41,7 +41,7 @@ export function WatchedVideos({
   const clearAll = () => {
     if (
       window.confirm(
-        'Delete the stored watch history from Lunaschal? It stays in your YouTube history, and the next sync reads it again.'
+        'Clear the stored watch history? Videos you have written about and ones you hid are kept. The rest are deleted from Lunaschal but stay in your YouTube history, so the next sync brings them back as new, unwritten-about entries.'
       )
     )
       purge.mutate();

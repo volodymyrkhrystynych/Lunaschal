@@ -5906,11 +5906,16 @@ export const api = {
       post<{ ok: true }>(`/api/youtube-history/${id}/dismiss`),
     restore: (id: string) =>
       post<{ ok: true }>(`/api/youtube-history/${id}/restore`),
-    /** Forget the stored history (all of it, or only hidden rows). */
-    purge: (opts: { dismissedOnly?: boolean } = {}) =>
-      del<{ removed: number }>(
-        `/api/youtube-history${opts.dismissedOnly ? '?dismissed=1' : ''}`
-      ),
+    /** Forget stored history, keeping rows written about or hidden unless `all`. */
+    purge: (opts: { dismissedOnly?: boolean; all?: boolean } = {}) => {
+      const q = new URLSearchParams();
+      if (opts.dismissedOnly) q.set('dismissed', '1');
+      if (opts.all) q.set('all', '1');
+      const qs = q.toString();
+      return del<{ removed: number }>(
+        `/api/youtube-history${qs ? `?${qs}` : ''}`
+      );
+    },
   },
   newspapers: {
     pressreader: () => get<PressReaderStatus>('/api/newspapers/pressreader'),

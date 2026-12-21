@@ -50,12 +50,16 @@ def restore(history_id):
 
 @bp.delete('')
 def purge():
-    """Forget stored history. `?dismissed=1` removes only hidden rows,
-    `?before=YYYY-MM-DD` only older watches; with neither, everything."""
+    """Forget stored history, sparing rows linked to a journal entry and rows
+    the user hid (a re-sync would bring them back as new, unjournaled and
+    visible). `?all=1` is the explicit full wipe. `?dismissed=1` narrows to
+    hidden rows (they reappear visible on the next sync); `?before=YYYY-MM-DD`
+    to older watches."""
     try:
         removed = youtube_history.purge(
             dismissed_only=request.args.get('dismissed') == '1',
             before=request.args.get('before'),
+            everything=request.args.get('all') == '1',
         )
     except ValueError as e:
         return jsonify({'error': str(e)}), 400

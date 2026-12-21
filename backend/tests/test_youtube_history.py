@@ -9,6 +9,7 @@ from backend.journal import youtube_import
 from backend.routes import journal as journal_routes
 
 A, B, C = 'aircAruvnKk', 'dQw4w9WgXcQ', 'jNQXAC9IVRw'
+D = 'M7lc1UVf-VE'
 
 
 def item(video_id, **kw):
@@ -126,7 +127,7 @@ def attach(client, entry_id, video_id, *, imported=True):
     r = client.post(f'/api/journal/{entry_id}/attachments/link', json={'url': url})
     assert r.status_code == 201
     if imported:
-        youtube_import._mark_watched(url, entry_id)
+        youtube_import._mark_watched(url, entry_id, r.get_json()['id'])
     return r.get_json()
 
 
@@ -193,11 +194,24 @@ def test_a_day_near_four_am_is_one_row_not_two(client, monkeypatch):
     assert len(rows) == 1 and rows[0]['watchedDay'] == '2026-12-10'
 
 
-def test_future_day_clamps_to_the_calendar_date_not_the_4am_day(client, monkeypatch):
+def test_future_day_tolerates_one_day_ahead_and_clamps_beyond(client, monkeypatch):
     ts = datetime(2026, 12, 10, 1).timestamp()
     monkeypatch.setattr(youtube_history.time, 'time', lambda: ts)
-    post(client, [item(A, day='2026-12-11'), {'videoId': B, 'title': 'b'}])
-    assert {i['watchedDay'] for i in listed(client)['items']} == {'2026-12-10'}
+    post(client, [item(A, day='2026-12-11'), item(B, day='2026-12-12'),
+                  {'videoId': C, 'title': 'c'}])
+    days = {i['videoId']: i['watchedDay'] for i in listed(client)['items']}
+    # A browser a timezone ahead legitimately says tomorrow; two ahead is wrong.
+    assert days == {A: '2026-12-11', B: '2026-12-10', C: '2026-12-10'}
+
+
+def test_delete_during_import_leaves_no_stranded_mark(client):
+    post(client, [item(A)])
+    entry_id = make_entry(client)
+    att = attach(client, entry_id, A, imported=False)
+    assert client.delete(f"/api/journal/attachments/{att['id']}").status_code == 200
+    # The import finishes after the delete and tries to mark.
+    youtube_import._mark_watched(f'https://youtu.be/{A}', entry_id, att['id'])
+    assert not listed(client)['items'][0]['journaled']
 
 
 def test_a_heading_years_back_is_skipped(client):
@@ -211,12 +225,25 @@ def test_status_total_excludes_dismissed(client):
     assert client.get('/api/youtube-history/status').get_json()['total'] == 1
 
 
-def test_purge_everything_dismissed_only_and_before(client):
-    post(client, [item(A, day='2026-12-01'), item(B, day='2026-12-09'), item(C, day='2026-12-09')])
-    hid = listed(client)['items'][0]['id']
-    client.post(f'/api/youtube-history/{hid}/dismiss')
-    assert client.delete('/api/youtube-history?dismissed=1').get_json() == {'removed': 1}
-    assert client.delete('/api/youtube-history?before=2026-12-05').get_json() == {'removed': 1}
+def test_purge_spares_journaled_and_hidden_rows_unless_all(client):
+    post(client, [item(A, day='2026-12-01'), item(B, day='2026-12-09'), item(C, day='2026-12-09'),
+                  item(D, day='2026-12-09')])
+    by = {i['videoId']: i for i in listed(client)['items']}
+    client.post(f"/api/youtube-history/{by[B]['id']}/dismiss")
+    attach(client, make_entry(client), C)
     assert client.delete('/api/youtube-history?before=bad').status_code == 400
-    assert client.delete('/api/youtube-history').get_json() == {'removed': 1}
-    assert listed(client)['items'] == []
+    # Default: only A and D (plain rows) go; B (hidden) and C (journaled) stay.
+    assert client.delete('/api/youtube-history').get_json() == {'removed': 2}
+    rows = get_db().execute('SELECT video_id FROM youtube_watch_history ORDER BY video_id').fetchall()
+    assert [r['video_id'] for r in rows] == sorted([B, C])
+    assert listed(client)['items'][0]['journaled']
+    # dismissed=1 removes hidden rows that are not journaled.
+    assert client.delete('/api/youtube-history?dismissed=1').get_json() == {'removed': 1}
+    # all=1 is the full wipe, journal links included.
+    assert client.delete('/api/youtube-history?all=1').get_json() == {'removed': 1}
+    assert get_db().execute('SELECT COUNT(*) n FROM youtube_watch_history').fetchone()['n'] == 0
+
+
+def test_purge_before_with_all(client):
+    post(client, [item(A, day='2026-12-01'), item(B, day='2026-12-09')])
+    assert client.delete('/api/youtube-history?before=2026-12-05&all=1').get_json() == {'removed': 1}
