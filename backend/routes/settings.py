@@ -445,12 +445,22 @@ def load_chat_model(alias: str, timeout: float = 240.0, poll: float = 2.0) -> No
     For the caller that has to know whether it loads at all. Raises with the
     reason when it does not, or when it is still loading at the deadline.
     """
+    from backend.ai import service
+    service.invalidate_pause_cache()
+    if service.is_paused():
+        raise RuntimeError('GPU inference is paused')
     _router_post('/models/load', {'model': alias})  # "already loading" is a refusal too
     deadline = time.monotonic() + timeout
     while True:
         time.sleep(poll)
         status = _router_models().get(alias, {})
         if status.get('value') == 'loaded':
+            service.invalidate_pause_cache()
+            if service.is_paused():
+                # Paused while it loaded: the pause's unload ran before this
+                # load finished and freed nothing. Free it now.
+                _router_post('/models/unload', {'model': alias})
+                raise RuntimeError('GPU inference was paused while the model loaded')
             return
         if status.get('failed'):
             raise RuntimeError(f"{alias} did not load (exit code {status.get('exit_code')})")

@@ -50,6 +50,12 @@ class AppSpec:
     # the command line: `kitty -e steam` or a tmux session called "steam" would
     # otherwise count as Steam, and the terminal would be signalled with it.
     family: frozenset[str] = frozenset()
+    # Set for an app that may be hosting something the user is in the middle of
+    # (a game under Steam): the programs that are the app's own plumbing. Any
+    # other process in its tree is somebody's session, and the app is left open.
+    plumbing: frozenset[str] | None = None
+    # Never escalate to SIGKILL: a polite stop that did not work is reported.
+    graceful_only: bool = False
 
 
 def _discord(client, argv):
@@ -70,7 +76,11 @@ APPS: tuple[AppSpec, ...] = (
     AppSpec('discord', _discord, lambda argv: argv[:1]),
     # The window's process is steamwebhelper; the client is started as `steam`.
     AppSpec('steam', _steam, lambda argv: ['steam'], shutdown=('steam', '-shutdown'),
-            family=frozenset({'steam', 'steam.sh', 'bin_steam.sh', 'steamwebhelper'})),
+            family=frozenset({'steam', 'steam.sh', 'bin_steam.sh', 'steamwebhelper'}),
+            plumbing=frozenset({'steam', 'steam.sh', 'bin_steam.sh', 'steamwebhelper', 'srt-logger',
+                                'steam-runtime-launcher-service', 'pv-adverb', 'steamerrorreporter',
+                                'fossilize_replay', 'gldriverquery', 'vulkandriverquery'}),
+            graceful_only=True),
     # This app's own window, a client of the server: relaunched exactly as it was run.
     AppSpec('lunaschal', _lunaschal, lambda argv: argv, keep_cwd=True),
 )
@@ -289,6 +299,19 @@ class Hyprland:
                 return False
             self._sleep(0.5)
 
+    def _session_in(self, root: int, plumbing: frozenset[str]) -> str | None:
+        """The program of a process under `root` that is not the app's own
+        plumbing — a running game, its reaper, its compat layer — or None. An
+        unfamiliar helper counts as a session: the cost of that is Steam left
+        open and reported, the cost of the opposite is a killed game."""
+        for pid in self._tree(root):
+            if pid == root:
+                continue
+            program = program_of(self._argv(pid))
+            if program and program not in plumbing:
+                return program
+        return None
+
     def close(self, snapshot: list[dict]) -> None:
         still = []
         for entry in snapshot:
@@ -297,6 +320,14 @@ class Hyprland:
                 continue
             spec = _SPECS[name]
             try:
+                if spec.plumbing is not None:
+                    # Before even the polite shutdown, which also ends a game.
+                    session = self._session_in(self._family_root(entry['pid'], spec.family),
+                                               spec.plumbing)
+                    if session:
+                        logger.info('away profile: leaving %s open, %s is running under it', name, session)
+                        still.append(f'{name} (left open: {session} is running under it)')
+                        continue
                 if spec.shutdown:
                     try:
                         self._run(list(spec.shutdown), capture_output=True, timeout=15, env=self._env_fn())
@@ -307,6 +338,9 @@ class Hyprland:
                 root = self._family_root(entry['pid'], spec.family)
                 self._signal(self._tree(root), 15)
                 if self._wait(lambda: not self._open(name), self.grace_s):
+                    continue
+                if spec.graceful_only:
+                    still.append(f'{name} (did not exit after SIGTERM, not killed)')
                     continue
                 self._signal(self._tree(root), 9)
                 if not self._wait(lambda: not self._open(name), 3):

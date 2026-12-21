@@ -54,6 +54,7 @@ class Rig:
         self.load_error = None
         self.seen = Presence('home', 'test')
         self.quiet = True
+        self.idle = True
         self.holds, self.held = [], False
         self.hold_error = None
         profile.update_settings(self.db, {'enabled': True, 'awayModel': 'qwen4-away', 'afterMinutes': 20})
@@ -90,7 +91,7 @@ class Rig:
     def tick(self, now):
         return controller.tick(self.db, now, desktop=self.desktop, switch_model=self.switch,
                                get_model=self.get_model, read_presence=lambda db, n: self.seen,
-                               check_model=self.check, load_model=self.load, is_quiet=lambda: self.quiet,
+                               check_model=self.check, load_model=self.load, is_quiet=lambda: self.quiet, is_idle=lambda: self.idle,
                                hold_gpu=self.hold)
 
     def away(self, reason='left'):
@@ -263,7 +264,7 @@ def test_a_failing_close_keeps_the_model_that_fits(rig):
     rig.away()
     rig.tick(T0)
     result = rig.tick(T0 + 20 * MIN)
-    assert result['applied'] == 'away' and rig.switches == []
+    assert result['applied'] == 'home' and result['action'] == 'away_failed' and rig.switches == []
     assert 'closing apps' in result['errors'][0]
     assert 'hyprctl missing' in profile.state(rig.db)['last_error']
 
@@ -282,6 +283,7 @@ def test_an_alias_the_router_does_not_list_is_never_switched_to(rig):
     rig.tick(T0)
     result = rig.tick(T0 + 20 * MIN)
     assert rig.switches == [] and 'no preset called qwen4-away' in result['errors'][0]
+    assert result['applied'] == 'home'
 
 
 def test_a_model_that_will_not_load_is_put_back(rig):
@@ -291,7 +293,7 @@ def test_a_model_that_will_not_load_is_put_back(rig):
     result = rig.tick(T0 + 20 * MIN)
     assert rig.switches == ['qwen4-away', 'qwen4'] and rig.model == 'qwen4'
     assert 'out of memory' in result['errors'][0]
-    assert profile.state(rig.db)['home_model'] is None
+    assert profile.state(rig.db)['home_model'] is None and result['applied'] == 'home'
 
 
 def test_editing_the_away_model_while_away_still_brings_the_old_one_back(rig):
@@ -381,7 +383,7 @@ def test_a_failing_model_switch_is_reported_but_the_apps_stay_closed(rig):
     rig.away()
     rig.tick(T0)
     result = rig.tick(T0 + 20 * MIN)
-    assert result['applied'] == 'away' and rig.desktop.open == {}
+    assert result['applied'] == 'home' and rig.desktop.open == {}
     assert 'switching the model' in result['errors'][0]
 
 
@@ -547,3 +549,56 @@ def test_settings_can_be_written_before_the_row_exists():
     db.execute('DELETE FROM settings')
     db.commit()
     assert profile.update_settings(db, {'enabled': True})['enabled'] is True
+
+
+def test_a_failed_attempt_is_not_filed_as_done_and_is_retried_after_a_backoff(rig):
+    rig.load_error = 'out of memory'
+    rig.away()
+    rig.tick(T0)
+    assert rig.tick(T0 + 20 * MIN)['action'] == 'away_failed'
+    assert profile.state(rig.db)['applied'] == 'home'
+    assert rig.tick(T0 + 21 * MIN)['action'] == 'backoff'          # not loaded once a minute
+    assert rig.loads == ['qwen4-away']
+    rig.load_error = None
+    result = rig.tick(T0 + 20 * MIN + controller.RETRY_BACKOFF_S)
+    assert result['action'] == 'went_away' and result['applied'] == 'away'
+    assert rig.model == 'qwen4-away' and profile.state(rig.db)['last_error'] is None
+
+
+def test_apps_that_could_not_be_closed_are_retried_and_the_model_waits(rig):
+    """Steam with a game running: nothing is switched until the apps are really off."""
+    state = {'busy': True}
+    close = rig.desktop.close
+
+    def close_unless_busy(snapshot):
+        names = [e['name'] for e in snapshot if not (state['busy'] and e['name'] == 'steam')]
+        close([e for e in snapshot if e['name'] in names])
+        if state['busy']:
+            raise RuntimeError('steam left open: a game is running')
+    rig.desktop.close = close_unless_busy
+    rig.away()
+    rig.tick(T0)
+    first = rig.tick(T0 + 20 * MIN)
+    assert first['action'] == 'away_failed' and rig.switches == []
+    state['busy'] = False
+    done = rig.tick(T0 + 40 * MIN)
+    assert done['action'] == 'went_away' and rig.model == 'qwen4-away' and rig.desktop.open == {}
+
+
+def test_background_work_cannot_keep_the_courtesy_wait_going_forever(rig):
+    rig.quiet = False                    # P2 calls keep the lane from ever being quiet
+    rig.idle = True                      # but nobody is chatting
+    rig.away()
+    rig.tick(T0)
+    assert rig.tick(T0 + 20 * MIN)['action'] == 'deferred'
+    assert rig.tick(T0 + 20 * MIN + controller.COURTESY_CAP_S - MIN)['action'] == 'deferred'
+    assert rig.tick(T0 + 20 * MIN + controller.COURTESY_CAP_S)['action'] == 'went_away'
+
+
+def test_an_interactive_call_still_defers_after_the_courtesy_cap(rig):
+    rig.quiet = False
+    rig.idle = False
+    rig.away()
+    rig.tick(T0)
+    assert rig.tick(T0 + 20 * MIN + controller.COURTESY_CAP_S + MIN)['action'] == 'deferred'
+    assert rig.switches == []

@@ -248,3 +248,22 @@ def test_exclusive_gives_up_and_lets_the_lane_go_when_a_reply_runs_long():
     late = Holder('late', admitted).start().wait_in()     # admission resumed
     late.finish()
     chat.finish()
+
+
+def test_a_waiter_admitted_after_a_hold_rechecks_the_pause(monkeypatch):
+    """A pause that lands while a swap holds the lane must refuse the calls queued
+    behind it, or the first one admitted loads the model onto the freed card."""
+    paused = {'on': False}
+    monkeypatch.setattr(service, 'is_paused', lambda: paused['on'])
+    entered, release, errors = threading.Event(), threading.Event(), []
+    t = threading.Thread(target=_hold, args=('swap', 2.0, entered, release, errors), daemon=True)
+    t.start()
+    assert entered.wait(2.0)
+    chat = Holder('chat', []).start()
+    time.sleep(0.1)
+    paused['on'] = True
+    release.set()
+    t.join(2.0)
+    chat.thread.join(2.0)
+    assert isinstance(chat.error, service.InferencePaused)
+    assert not service.status()['gpu']['running']

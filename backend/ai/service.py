@@ -254,10 +254,15 @@ def _gpu_aliases() -> set[str]:
     """Aliases served from VRAM. Everything else is CPU-resident by preset."""
     from backend.ai.provider import get_model
     try:
-        return {get_model()}
+        current = get_model()
     except Exception:
         from backend.ai.provider import DEFAULT_MODEL
-        return {DEFAULT_MODEL}
+        current = DEFAULT_MODEL
+    # The away profile swaps the chat alias between a preset and its `-away`
+    # sibling (backend/away/); a call naming either one is a GPU call whichever
+    # is configured at the moment.
+    base = current.removesuffix('-away')
+    return {current, base, base + '-away'}
 
 
 def lane_for(model: str | None) -> str:
@@ -645,6 +650,13 @@ def slot(*, lane: str, label: str, priority: Priority | None = None,
     outcome = 'ok'
     detail = None
     try:
+        if lane == GPU and waited > 0 and is_paused():
+            # Queued behind a hold (a model swap) or another call, and a pause
+            # landed meanwhile: the check before queueing is stale by now, and
+            # running would load the model back onto the card it just freed.
+            logger.info('Refused %s after waiting: GPU inference was paused', label)
+            _record('refused', lane=lane, label=label, priority=int(priority), reason='paused while queued')
+            raise InferencePaused('GPU inference is paused')
         yield entry.cancel
     except Preempted:
         outcome = 'preempted'

@@ -487,3 +487,35 @@ def test_settling_stops_as_soon_as_the_placement_holds(world):
     world.on_workspace = 8
     world.hypr().reopen([entry(workspace=8)])
     assert [d for d in world.dispatches if d[0].startswith('hl.dsp.window.move')] == []
+
+
+# ------------------------------------------------- a game is not ours to close
+
+def _steam_snapshot(world):
+    return [e for e in world.hypr().snapshot() if e['name'] == 'steam']
+
+
+def test_steam_with_a_game_running_is_left_alone_and_reported(world):
+    """Closing Steam ends the game under it, and nobody is checking the player is away."""
+    world.proc_add(410, 400, 'reaper', ['reaper', 'SteamLaunch', 'AppId=1245620', '--', 'proton'])
+    world.proc_add(411, 410, 'eldenring.exe', ['Z:\\games\\eldenring.exe'])
+    with pytest.raises(DesktopError, match='steam.*left open'):
+        world.hypr().close(_steam_snapshot(world))
+    assert world.signals == [] and ['steam', '-shutdown'] not in world.runs
+    assert [c for c in world.clients if c['class'] == 'steam']
+
+
+def test_steam_with_only_its_own_helpers_still_closes(world):
+    world.proc_add(402, 400, 'steamwebhelper', ['./steamwebhelper', '-type=zygote'])
+    world.proc_add(403, 400, 'srt-logger', ['srt-logger'])
+    world.hypr().close(_steam_snapshot(world))
+    assert not [c for c in world.clients if c['class'] == 'steam']
+
+
+def test_a_steam_that_ignores_sigterm_is_reported_never_killed(world):
+    world.steam_shutdown_works = False
+    world.term_works = False
+    with pytest.raises(DesktopError, match='steam.*not killed'):
+        world.hypr().close(_steam_snapshot(world))
+    assert signal.SIGKILL not in {sig for _, sig in world.signals}
+    assert signal.SIGTERM in {sig for _, sig in world.signals}

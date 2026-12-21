@@ -3159,6 +3159,18 @@ def seed_authorship(db):
         authorship.mark_ai(db, 'ideas', idea['id'], 'content', idea['content'])
 
 
+def seed_away(db):
+    """The away profile (backend/away/): configured but switched OFF. Enabled, a
+    demo machine would close its owner's Discord, Steam and app window as soon as
+    the seeded trail read as away. The state row stays at 'home' — an 'away' row
+    would claim windows were closed that never were."""
+    db.execute("UPDATE settings SET away_profile_enabled=0, away_profile_mode='auto', away_after_minutes=20,"
+               " away_model='qwen4-away', away_close_apps=1 WHERE id=1")
+    db.execute("INSERT OR REPLACE INTO away_profile_state (id, applied, pending_since, applied_at, home_model,"
+               " snapshot, last_error, updated_at) VALUES (1,'home',NULL,?,NULL,NULL,NULL,?)", (ts(1), ts(0)))
+    db.commit()
+
+
 def seed_coach(db):
     """Yesterday's final review and today's draft, a habit cue, and three
     excuses naming the same obstacle — so the review shows an excused item
@@ -3184,14 +3196,6 @@ def seed_coach(db):
                (ts(0), 'A good day: reading and water both done, and the weigh-in was fairly skipped '
                 'while travelling. Try stretching right after brushing your teeth tonight.', today_key(1)))
     review.draft(today_key())
-    # The away profile (backend/away/): switched on, in auto, with the roomier
-    # preset named. The state row stays at 'home' — an 'away' row would claim
-    # windows were closed on a demo machine that never closed any, and the
-    # loop is off here anyway.
-    db.execute("UPDATE settings SET away_profile_enabled=1, away_profile_mode='auto', away_after_minutes=20,"
-               " away_model='qwen4-away', away_close_apps=1 WHERE id=1")
-    db.execute("INSERT OR REPLACE INTO away_profile_state (id, applied, pending_since, applied_at, home_model,"
-               " snapshot, last_error, updated_at) VALUES (1,'home',NULL,?,NULL,NULL,NULL,?)", (ts(1), ts(0)))
     # The gaming lock, switched on with weekday workdays, and yesterday lifted
     # through the end-of-work review: a to-do finished to unlock, a stop time,
     # and one hour bought on top of the free two, nearly all of it played.
@@ -3289,6 +3293,7 @@ def main() -> None:
     seed_merged_prs(db)
     seed_authorship(db)
     seed_coach(db)
+    seed_away(db)
     seed_notebook(db, journal_ids)
     # After seed_notebook: a study source is bound to a note under the same
     # NOTEBOOK_ROOT, so it writes into the tree that one has just created.

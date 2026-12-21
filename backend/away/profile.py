@@ -80,7 +80,7 @@ def save_state(db, **fields) -> None:
     """Write named columns of the state row; `snapshot` takes a list."""
     if 'snapshot' in fields:
         fields['snapshot'] = json.dumps(fields['snapshot']) if fields['snapshot'] else None
-    fields['updated_at'] = int(time.time())
+    fields.setdefault('updated_at', int(time.time()))
     db.execute('INSERT OR IGNORE INTO away_profile_state(id, applied) VALUES (1, ?)', ('home',))
     db.execute(f'UPDATE away_profile_state SET {", ".join(f"{c}=?" for c in fields)} WHERE id=1',
                list(fields.values()))

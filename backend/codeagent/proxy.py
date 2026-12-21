@@ -262,17 +262,23 @@ class Generator:
         self.pause_wait = pause_wait
 
     def once(self, body: dict) -> dict:
-        alias = get_model()
-        lane = service.lane_for(alias)
-        upstream_body = prepare(body, alias)
         cancels = 0
         paused_since = None
         while True:
             started = time.monotonic()
+            # Resolved on every attempt: a replay after a preemption may follow a
+            # model swap (service.exclusive()), and the old alias would make the
+            # router load that model back beside the new one.
+            alias = get_model()
             try:
-                with service.slot(lane=lane, label=LABEL, priority=service.Priority.BACKGROUND,
+                with service.slot(lane=service.lane_for(alias), label=LABEL,
+                                  priority=service.Priority.BACKGROUND,
                                   preemptible=cancels < MAX_CANCELS) as cancel:
                     admitted = time.monotonic()
+                    # And again once admitted, as backend/ai/llm.py does: the swap
+                    # that held this call in the queue has finished by now.
+                    alias = get_model()
+                    upstream_body = prepare(body, alias)
                     completion = assemble(self.upstream(upstream_body, cancel))
                 self.on_event('proxy', {
                     'action': 'call', 'waited': round(admitted - started, 2),
