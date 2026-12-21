@@ -3719,6 +3719,24 @@ export interface GamingSession {
   extensions: number;
 }
 
+/** One exercise a step of game time costs, with the reps logged toward it
+ *  (backend/gaming/exercise.py). */
+export interface GamingExerciseItem {
+  name: string;
+  label: string;
+  target: number;
+  done: number;
+  met: boolean;
+}
+
+/** The exercise the next step costs: three exercises counted from the workout
+ *  log. `step` is 0 for the unlock, N for the Nth hour bought. */
+export interface GamingExercise {
+  step: number;
+  items: GamingExerciseItem[];
+  met: boolean;
+}
+
 /** `GET /api/gaming` (backend/gaming/lock.py). `days` are the workdays, as
  *  Python weekdays: 0 is Monday. */
 export interface GamingStatus {
@@ -3736,7 +3754,14 @@ export interface GamingStatus {
   /** Habits marked required that are still open today: the unlock or start
    *  card is refused until every one is ticked or excused. */
   requiredHabits?: GamingChoice[];
-  settings: { enabled: boolean; days: number[]; patterns: string[] };
+  /** What the next unlock or hour costs in exercise; null when switched off. */
+  exercise?: GamingExercise | null;
+  settings: {
+    enabled: boolean;
+    days: number[];
+    patterns: string[];
+    exercise?: boolean;
+  };
 }
 
 export interface CoachStat {

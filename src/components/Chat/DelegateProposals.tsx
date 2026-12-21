@@ -4,8 +4,9 @@ import {
   api,
   type DelegateProposalRecord,
   type GamingChoice,
+  type GamingExercise,
 } from '../../hooks/api';
-import { duration } from '../../lib/gamingLock';
+import { duration, exerciseLine } from '../../lib/gamingLock';
 import { CategoryTagPicker } from '../Calendar/EventFormFields';
 import {
   isEventCategory,
@@ -845,6 +846,7 @@ function GamingFields({
   });
   const choices = gamingChoices(data);
   const required = gamingChoices(data, 'required');
+  const exercise = data.exercise as GamingExercise | undefined;
   const tick = (c: GamingChoice) => {
     const done = !!c.done || finished.includes(c.id);
     return (
@@ -895,6 +897,20 @@ function GamingFields({
               : 'Finish one of these first:'}
           </p>
           {choices.map(tick)}
+        </div>
+      )}
+      {exercise && exercise.items?.length > 0 && (
+        <div className="space-y-1" data-testid="gaming-exercise">
+          <p className="text-xs font-medium">
+            {exercise.met
+              ? 'Exercise done:'
+              : 'Do this exercise (log it in your workouts):'}
+          </p>
+          {exercise.items.map(i => (
+            <p key={i.name} className={`text-sm ${i.met ? 'opacity-60' : ''}`}>
+              <span aria-hidden>{i.met ? '☑' : '☐'}</span> {exerciseLine(i)}
+            </p>
+          ))}
         </div>
       )}
       {problem && <p className="text-xs text-red-400">{problem}</p>}
@@ -958,7 +974,11 @@ function PendingCard({
         // the live proposal rather than the copy seeded into the edit state.
         data={
           GAMING_CARDS.includes(proposal.kind)
-            ? { ...data, required: proposal.data.required }
+            ? {
+                ...data,
+                required: proposal.data.required,
+                exercise: proposal.data.exercise,
+              }
             : data
         }
         set={set}

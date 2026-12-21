@@ -4,6 +4,7 @@ import { api, type GamingChoice, type GamingStatus } from '../../hooks/api';
 import {
   WEEKDAY_LABELS,
   acceptableReason,
+  exerciseLine,
   gamingSummary,
   toggleDay,
 } from '@/lib/gamingLock';
@@ -94,7 +95,32 @@ export function GamingLockSection() {
         you pick. Habits marked “Before gaming” in the habit list have to be
         ticked first, every day.
       </p>
+      {settings.enabled && (
+        <label className="flex items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={settings.exercise !== false}
+            onChange={e => save.mutate({ exercise: e.target.checked })}
+          />
+          Exercise before every unlock and extra hour (three exercises from your
+          home workouts, a little more over time)
+        </label>
+      )}
       <p data-testid="gaming-status">{gamingSummary(status)}</p>
+      {status.exercise && (
+        <div className="text-xs space-y-0.5" data-testid="gaming-exercise">
+          <p className="text-[var(--color-text-muted)]">
+            {status.exercise.step === 0
+              ? 'Exercise to unlock — log these in your workouts:'
+              : 'Exercise for the next hour — log these in your workouts:'}
+          </p>
+          {status.exercise.items.map(i => (
+            <p key={i.name}>
+              {i.met ? '☑' : '☐'} {exerciseLine(i)}
+            </p>
+          ))}
+        </div>
+      )}
       {!!status.requiredHabits?.length && (
         <p className="text-xs" data-testid="gaming-required">
           Habits to tick first:{' '}

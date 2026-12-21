@@ -29,7 +29,7 @@ def no_push(monkeypatch):
 
 
 def enable():
-    lock.update_settings(get_db(), {'enabled': True, 'days': [0, 1, 2, 3, 4]})
+    lock.update_settings(get_db(), {'enabled': True, 'days': [0, 1, 2, 3, 4], 'exercise': False})
 
 
 def todo(title, *, due=None, priority=3, created=NOW - 1000):
@@ -457,7 +457,7 @@ def _card(kind, data):
 
 
 def test_a_refused_card_stays_pending_and_says_what_to_do(client):
-    lock.update_settings(get_db(), {'enabled': True, 'days': [0, 1, 2, 3, 4, 5, 6]})
+    lock.update_settings(get_db(), {'enabled': True, 'days': [0, 1, 2, 3, 4, 5, 6], 'exercise': False})
     dishes = todo('Dishes')
     url = _card('unlock_gaming', {'day': day_key_for(), 'stopAt': STOP, 'stagedAt': NOW - 10 ** 6,
                                   'choices': [{'kind': 'todo', 'id': dishes, 'title': 'Dishes'}]})
@@ -475,7 +475,7 @@ def test_extend_route(client, monkeypatch):
     # rightly refuses ("Your stop time comes first").
     real, start = time.time, time.time()
     monkeypatch.setattr(time, 'time', lambda: NOW + (real() - start))
-    lock.update_settings(get_db(), {'enabled': True, 'days': [0, 1, 2, 3, 4, 5, 6]})
+    lock.update_settings(get_db(), {'enabled': True, 'days': [0, 1, 2, 3, 4, 5, 6], 'exercise': False})
     assert client.post('/api/gaming/extend', json={}).status_code == 400
     lock.lift(get_db(), 'review', stop_at=STOP)
     dishes = todo('Dishes')

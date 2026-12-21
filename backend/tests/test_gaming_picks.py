@@ -21,7 +21,7 @@ def no_push(monkeypatch):
 
 
 def enable():
-    lock.update_settings(get_db(), {'enabled': True, 'days': [0, 1, 2, 3, 4]})
+    lock.update_settings(get_db(), {'enabled': True, 'days': [0, 1, 2, 3, 4], 'exercise': False})
 
 
 def todo(title, *, minutes=None, important=None, due=None, created=NOW - 1000):

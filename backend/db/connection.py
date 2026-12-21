@@ -2464,6 +2464,7 @@ def _ensure_gaming_lock_settings(db: sqlite3.Connection) -> None:
         ('gaming_lock_enabled', 'INTEGER NOT NULL DEFAULT 0'),
         ('gaming_lock_days', 'TEXT'),
         ('gaming_lock_patterns', 'TEXT'),
+        ('gaming_exercise_enabled', 'INTEGER NOT NULL DEFAULT 1'),
     ):
         if name not in cols:
             db.execute(f'ALTER TABLE settings ADD COLUMN {name} {definition}')

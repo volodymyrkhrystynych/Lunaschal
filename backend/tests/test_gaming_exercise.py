@@ -1,0 +1,239 @@
+"""The exercise every step of game time costs (backend/gaming/exercise.py and
+its use in lock.py, the enforcer and the chat cards)."""
+import json
+
+import pytest
+from ulid import ULID
+
+from backend.coach import tools
+from backend.db.connection import get_db
+from backend.gaming import enforcer, exercise, lock, session
+from backend.tests.test_gaming_session import DAY, NOW, STOP, finish, todo
+
+
+@pytest.fixture(autouse=True)
+def on(monkeypatch):
+    from backend.coach import deliver
+    monkeypatch.setattr(deliver, 'push', lambda *a, **kw: {'pushed': 0, 'errors': []})
+    lock.update_settings(get_db(), {'enabled': True, 'days': [0, 1, 2, 3, 4]})
+
+
+def log(name, reps, at, *, location='lifting_home', weight=None, day=DAY, sets=1):
+    """Log `sets` sets of `reps` at unix time `at`, the way a quick entry does."""
+    db = get_db()
+    sid, eid = str(ULID()), str(ULID())
+    db.execute("INSERT INTO workout_sessions (id,date,location_type,parse_status,created_at,updated_at)"
+               " VALUES (?,?,?,'done',?,?)", (sid, day, location, at, at))
+    db.execute('INSERT INTO workout_exercises (id,session_id,name_raw,name_canonical,position,logged_at)'
+               ' VALUES (?,?,?,?,0,?)', (eid, sid, name, name, at))
+    for order in range(sets):
+        db.execute('INSERT INTO workout_sets (id,exercise_id,weight,reps,set_order) VALUES (?,?,?,?,?)',
+                   (str(ULID.from_timestamp(float(at))), eid, weight, reps, order))
+    db.commit()
+
+
+def do_plan(db, day=DAY, step=0, since=None, at=None):
+    """Log exactly what a step's plan asks, at `at`."""
+    state = exercise.progress(db, day, step, since if since is not None else NOW - 3600, NOW)
+    for item in state['items']:
+        log(item['name'], item['target'], at or NOW + 10)
+    return state
+
+
+def names(plan_row):
+    return [i['name'] for i in json.loads(plan_row['items'])]
+
+
+# --- the plan --------------------------------------------------------------------
+
+def test_a_plan_is_three_different_exercises_and_stable_once_made():
+    db = get_db()
+    first = exercise.plan(db, DAY, 0, NOW)
+    assert len(set(names(first))) == exercise.EXERCISES == 3
+    assert exercise.plan(db, DAY, 0, NOW + 999) == first
+    assert db.execute('SELECT COUNT(*) FROM gaming_exercise_plans').fetchone()[0] == 1
+
+
+def test_consecutive_plans_never_share_an_exercise_even_across_days():
+    db = get_db()
+    seen = []
+    for day, step in [('2026-11-09', 0), ('2026-11-09', 1), ('2026-11-09', 2), ('2026-11-10', 0),
+                      ('2026-11-10', 1), ('2026-11-11', 0), ('2026-11-11', 1), ('2026-11-11', 2)]:
+        seen.append(set(names(exercise.plan(db, day, step, NOW))))
+    for before, after in zip(seen, seen[1:]):
+        assert not before & after
+
+
+def test_the_pool_is_home_bodyweight_history_and_ignores_the_gym_and_weights():
+    log('wall sit', 40, NOW - 86400 * 2, sets=1)
+    log('bicep curl', 10, NOW - 86400 * 2, weight=20)            # weighted: not bodyweight
+    log('bench press', 10, NOW - 86400 * 2, location='goodlife_alone')
+    found = exercise.pool(get_db(), DAY)
+    assert found['wall sit'] == round(40 * exercise.START_FRACTION)
+    assert 'bicep curl' not in found and 'bench press' not in found
+    assert len(found) >= 2 * exercise.EXERCISES          # topped up from the defaults to rotate through
+
+
+def test_history_sets_the_starting_target_from_the_usual_session():
+    for reps in (30, 40, 50):
+        log('squat', reps, NOW - 86400 * 3, day='2026-11-08')
+    assert exercise.pool(get_db(), DAY)['squat'] == round(40 * exercise.START_FRACTION)
+
+
+def test_a_target_ticks_up_only_after_a_completed_plan():
+    db = get_db()
+    start = exercise.pool(db, '2026-11-10')['squat']
+    db.execute('INSERT INTO gaming_exercise_plans (id,day,step,items,created_at,completed_at) VALUES (?,?,?,?,?,?)',
+               (str(ULID()), '2026-11-10', 0, json.dumps([{'name': 'squat', 'target': 20}]), NOW, None))
+    db.commit()
+    assert exercise._target(exercise._before(db, DAY, 0), 'squat', start) == 20          # missed: held
+    db.execute('UPDATE gaming_exercise_plans SET completed_at=?', (NOW,))
+    assert exercise._target(exercise._before(db, DAY, 0), 'squat', start) == 21          # done: +1 rep at least
+    db.execute('UPDATE gaming_exercise_plans SET items=?', (json.dumps([{'name': 'squat', 'target': 100}]),))
+    assert exercise._target(exercise._before(db, DAY, 0), 'squat', start) == 103
+
+
+def test_the_same_day_asks_for_the_same_target_of_an_exercise_it_repeats():
+    db = get_db()
+    db.execute('INSERT INTO gaming_exercise_plans (id,day,step,items,created_at,completed_at) VALUES (?,?,?,?,?,?)',
+               (str(ULID()), DAY, 0, json.dumps([{'name': 'squat', 'target': 20}]), NOW, NOW))
+    db.commit()
+    # No bump from a plan on the same day: only an earlier day's plan raises it.
+    assert exercise._target(exercise._before(db, DAY, 1), 'squat', 5) == 21
+    assert exercise._target(exercise._before(db, DAY, 0), 'squat', 5) == 5
+
+
+# --- counting --------------------------------------------------------------------
+
+def test_reps_count_from_the_window_and_by_the_set_not_the_exercise_row():
+    db = get_db()
+    log('squat', 10, NOW - 600)                        # before the window
+    assert exercise.reps_since(db, 'squat', NOW) == 0
+    log('squat', 7, NOW + 5)
+    assert exercise.reps_since(db, 'squat', NOW) == 7
+    # An exercise row reused later in the same session remembers only its newest set.
+    eid = db.execute("SELECT id FROM workout_exercises WHERE name_canonical='squat' ORDER BY logged_at LIMIT 1"
+                     ).fetchone()['id']
+    db.execute('UPDATE workout_exercises SET logged_at=? WHERE id=?', (NOW + 500, eid))
+    db.commit()
+    assert exercise.reps_since(db, 'squat', NOW) == 7
+
+
+# --- the gate --------------------------------------------------------------------
+
+def test_the_unlock_waits_for_the_exercise_then_goes_through():
+    db = get_db()
+    state = lock.status(db, NOW)['exercise']
+    assert state['step'] == 0 and not state['met'] and len(state['items']) == 3
+    with pytest.raises(ValueError, match='Do these exercises first'):
+        lock.lift(db, 'review', stop_at=STOP, now=NOW)
+    do_plan(db, since=NOW - 3600)
+    assert lock.status(db, NOW + 20)['exercise']['met']
+    lock.lift(db, 'review', stop_at=STOP, now=NOW + 20)
+    assert db.execute('SELECT completed_at FROM gaming_exercise_plans WHERE step=0').fetchone()[0] is not None
+
+
+def test_a_partial_set_does_not_count_and_the_refusal_says_what_is_left():
+    db = get_db()
+    first = exercise.progress(db, DAY, 0, NOW - 60, NOW)['items'][0]
+    log(first['name'], first['target'] - 1, NOW + 5)
+    with pytest.raises(ValueError, match=r'1 more'):
+        lock.lift(db, 'review', stop_at=STOP, now=NOW + 20)
+
+
+def test_every_extra_hour_costs_a_fresh_exercise_that_differs_from_the_last():
+    db = get_db()
+    do_plan(db)
+    lock.lift(db, 'review', stop_at=STOP, now=NOW + 20)
+    chore = todo('Dishes')
+    finish(chore, at=NOW + 60)
+    with pytest.raises(ValueError, match='Do these exercises first'):
+        lock.extend(db, {'kind': 'todo', 'id': chore, 'title': 'Dishes'}, NOW + 70)
+    step_one = lock.status(db, NOW + 70)['exercise']
+    assert step_one['step'] == 1
+    assert not {i['name'] for i in step_one['items']} & {
+        i['name'] for i in json.loads(db.execute('SELECT items FROM gaming_exercise_plans WHERE step=0'
+                                                 ).fetchone()['items'])}
+    # What was done for the unlock cannot be reused for the hour: only sets after it count.
+    assert all(i['done'] == 0 for i in step_one['items'])
+    for item in step_one['items']:
+        log(item['name'], item['target'], NOW + 100)
+    lock.extend(db, {'kind': 'todo', 'id': chore, 'title': 'Dishes'}, NOW + 120)
+    assert len(session.extensions(db, DAY)) == 1
+    assert lock.status(db, NOW + 130)['exercise']['step'] == 2
+
+
+def test_an_hour_with_no_todo_open_still_needs_the_exercise():
+    db = get_db()
+    do_plan(db)
+    lock.lift(db, 'review', stop_at=STOP, now=NOW + 20)
+    assert lock.next_choices(db, DAY, lock.unlock_row(db, DAY)) == []
+    with pytest.raises(ValueError, match='Do these exercises first'):
+        lock.extend(db, {'waived': True}, NOW + 30)
+    card = enforcer.extend_card(db, DAY, NOW + 30)
+    assert card['data']['choices'] == [] and card['data']['exercise']['step'] == 1
+    assert 'Do the exercise' in enforcer._cost_line(card)
+    do_plan(db, step=1, since=NOW + 20, at=NOW + 40)
+    assert enforcer.extend_card(db, DAY, NOW + 50) is None       # nothing left to ask: the hour is granted
+    assert enforcer._offer_more(db, DAY, NOW + 50) == (None, True)
+
+
+def test_switching_it_off_removes_the_requirement_everywhere():
+    db = get_db()
+    lock.update_settings(db, {'exercise': False})
+    assert lock.status(db, NOW)['exercise'] is None
+    lock.lift(db, 'review', stop_at=STOP, now=NOW)
+    assert db.execute('SELECT COUNT(*) FROM gaming_exercise_plans').fetchone()[0] == 0
+    assert lock.settings(db)['exercise'] is False
+
+
+def test_the_override_goes_round_it():
+    db = get_db()
+    lock.lift(db, 'override', reason='something came up today', now=NOW)
+    assert not lock.locked(db, NOW)
+    assert lock.status(db, NOW)['exercise'] is None
+
+
+def test_a_day_off_start_card_needs_it_too():
+    db = get_db()
+    saturday = '2026-11-14'
+    from datetime import datetime
+    at = int(datetime(2026, 11, 14, 18).timestamp())
+    with pytest.raises(ValueError, match='Do these exercises first'):
+        lock.lift(db, 'start', stop_at=STOP, now=at)
+    for item in exercise.progress(db, saturday, 0, at - 3600, at)['items']:
+        log(item['name'], item['target'], at + 5, day=saturday)
+    lock.lift(db, 'start', stop_at=STOP, now=at + 10)
+    assert not lock.locked(db, at + 10)
+
+
+# --- the cards -------------------------------------------------------------------
+
+def test_a_pending_card_is_redrawn_with_the_exercise_as_it_stands():
+    db = get_db()
+    messages = [{'metadata': json.dumps({'proposals': [
+        {'kind': 'unlock_gaming', 'status': 'pending', 'data': {'day': DAY, 'choices': []}}]})}]
+    card = json.loads(session.refresh_required(db, messages, DAY)[0]['metadata'])['proposals'][0]
+    assert card['data']['exercise']['step'] == 0 and not card['data']['exercise']['met']
+    lock.update_settings(db, {'exercise': False})
+    card = json.loads(session.refresh_required(db, messages, DAY)[0]['metadata'])['proposals'][0]
+    assert 'exercise' not in card['data']
+
+
+def test_the_unlock_card_the_chat_stages_carries_the_exercise():
+    result, event = tools.end_workday({}, now=NOW)
+    card = event['proposal']
+    assert card['kind'] == 'unlock_gaming'
+    assert len(card['data']['exercise']['items']) == 3
+    assert json.loads(result)['exercise']
+    assert 'exercise' in tools.answer_note([{'kind': 'unlock_gaming', 'data': card['data']}])
+
+
+def test_an_extend_card_with_no_todo_open_is_staged_for_the_exercise_not_granted():
+    db = get_db()
+    do_plan(db)
+    lock.lift(db, 'review', stop_at=STOP, now=NOW + 20)
+    result, event = tools.end_workday({}, now=NOW + 30)
+    assert event['proposal']['kind'] == 'extend_gaming'
+    assert event['proposal']['data']['choices'] == []
+    assert len(session.extensions(db, DAY)) == 0

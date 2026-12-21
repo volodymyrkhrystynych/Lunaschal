@@ -261,6 +261,9 @@ public struct ChatProposal: Equatable, Identifiable {
     /// The habits an unlock or start card waits on: every one ticked first.
     public var gamingRequired: [GamingChoice] { GamingChoice.list(data["required"]) }
 
+    /// The exercise a gaming card asks for, redrawn by the server on every read.
+    public var gamingExercise: GamingExercise? { GamingExercise.from(data["exercise"]) }
+
     /// Whether this is one of the three gaming cards.
     public var isGamingCard: Bool { ["unlock_gaming", "start_gaming", "extend_gaming"].contains(kind) }
 

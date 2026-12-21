@@ -27,6 +27,7 @@ WARN_AT = (45, 15)
 WORKDAY_CAP = 300
 FREE_DAY_CAP = 600
 CHOICES = 5
+GAMING_CARDS = ('unlock_gaming', 'start_gaming', 'extend_gaming')
 
 
 def parse_stop(value) -> str:
@@ -156,15 +157,18 @@ def required_open(db, day: str) -> list[dict]:
 
 
 def refresh_required(db, messages: list[dict], day: str) -> list[dict]:
-    """Pending unlock and start cards for `day` with `data.required` redrawn from
-    the habits as they are now. The list stored when a card was staged goes
+    """Pending gaming cards for `day` with `data.required` (unlock and start)
+    and `data.exercise` (all three) redrawn from the habits and the workout log
+    as they are now. The list stored when a card was staged goes
     stale as habits are ticked or marked required, and the server checks the
     current list on accept; this keeps what the card shows the same as what
     accept will ask for. Read-time only: nothing is written back."""
+    from backend.gaming import lock
     current = None
+    row = lock.unlock_row(db, day)
     for message in messages:
         raw = message.get('metadata')
-        if not isinstance(raw, str) or ('"unlock_gaming"' not in raw and '"start_gaming"' not in raw):
+        if not isinstance(raw, str) or not any(f'"{k}"' in raw for k in GAMING_CARDS):
             continue
         try:
             meta = json.loads(raw)
@@ -172,12 +176,18 @@ def refresh_required(db, messages: list[dict], day: str) -> list[dict]:
             continue
         changed = False
         for card in meta.get('proposals') or []:
-            if (isinstance(card, dict) and card.get('kind') in ('unlock_gaming', 'start_gaming')
+            if (isinstance(card, dict) and card.get('kind') in GAMING_CARDS
                     and card.get('status') == 'pending' and isinstance(card.get('data'), dict)
                     and card['data'].get('day') == day):
-                if current is None:
-                    current = required_list(db, day)
-                card['data']['required'] = current
+                if card['kind'] != 'extend_gaming':
+                    if current is None:
+                        current = required_list(db, day)
+                    card['data']['required'] = current
+                state = lock.exercise_state(db, day, row)
+                if state is not None:
+                    card['data']['exercise'] = state
+                else:
+                    card['data'].pop('exercise', None)
                 changed = True
         if changed:
             message['metadata'] = json.dumps(meta)
