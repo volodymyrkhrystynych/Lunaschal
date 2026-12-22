@@ -560,10 +560,44 @@ public final class CaptureStore {
         try fm.removeItem(at: manifest(id))
     }
 
+    // MARK: A clip held for Keep / Discard
+
+    /// The Watch stops a clip and asks before filing it. While it asks, the
+    /// clip stays `.recording` on disk and this file names it, so a relaunch
+    /// (the app killed while suspended) asks again instead of turning it into
+    /// an interrupted clip that only a manual recovery would ever send.
+    /// Not a `.json`: `list()` reads every one of those as a capture.
+    private var heldReviewFile: URL { root.appendingPathComponent("held-review.plist") }
+
+    public func holdForReview(_ id: String, length: TimeInterval) throws {
+        lock.lock(); defer { lock.unlock() }
+        try PropertyListEncoder().encode(HeldReview(id: id, length: length)).write(to: heldReviewFile, options: .atomic)
+    }
+
+    /// The clip waiting for a decision, if it is still there to decide on.
+    public func heldReview() -> HeldReview? {
+        lock.lock(); defer { lock.unlock() }
+        guard let data = try? Data(contentsOf: heldReviewFile),
+              let held = try? PropertyListDecoder().decode(HeldReview.self, from: data) else { return nil }
+        guard (try? load(held.id))?.state == .recording else {
+            try? fm.removeItem(at: heldReviewFile)
+            return nil
+        }
+        return held
+    }
+
+    public func clearHeldReview() {
+        lock.lock(); defer { lock.unlock() }
+        try? fm.removeItem(at: heldReviewFile)
+    }
+
     /// Do not automatically upload an unfinalized container after an OS kill.
-    /// The UI offers playback/export and an explicit recovery action.
+    /// The UI offers playback/export and an explicit recovery action. A clip
+    /// held for Keep / Discard was finalised before it was held, and is left
+    /// for that decision.
     public func recoverInterruptedRecordings() throws {
-        for var capture in try list() where capture.state == .recording {
+        let held = heldReview()?.id
+        for var capture in try list() where capture.state == .recording && capture.id != held {
             capture.state = .interrupted
             capture.lastError = "Recording was interrupted. Check playback before keeping it."
             try save(capture)
@@ -595,4 +629,12 @@ public final class CaptureStore {
     }
 
     private func manifest(_ id: String) -> URL { root.appendingPathComponent(id).appendingPathExtension("json") }
+}
+
+/// A stopped clip waiting for Keep or Discard (`CaptureStore.holdForReview`).
+public struct HeldReview: Codable, Equatable, Sendable {
+    public let id: String
+    /// How long it ran, in seconds: the too-short rule is applied on Keep.
+    public let length: TimeInterval
+    public init(id: String, length: TimeInterval) { self.id = id; self.length = length }
 }

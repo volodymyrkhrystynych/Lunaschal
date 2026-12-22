@@ -62,15 +62,20 @@ final class WatchModel: NSObject, ObservableObject, WCSessionDelegate {
         activityOutbox = activity.root
         super.init()
         try store.recoverInterruptedRecordings()
-        recorder.onChange = { [weak self] in self?.reload(); self?.sendPending(); self?.publishRecording() }
+        recorder.onChange = { [weak self] in
+            self?.reload(); self?.sendPending(); self?.publishRecording(); self?.announceReview()
+        }
         recorder.onError = { [weak self] in self?.message = $0.localizedDescription }
         recorder.minimumLength = ShortRecording.minimum
         recorder.onDiscarded = { [weak self] in self?.warnDiscarded() }
+        recorder.reviewOnStop = true
         reload()
         refreshActivity()
         publishRecording() // clears a status left behind by a crash mid-clip
         WCSession.default.delegate = self
         WCSession.default.activate()
+        // A clip still waiting for Keep / Discard when the app was killed asks again.
+        recorder.restoreHeldReview()
     }
 
     /// Every complication and Control reads one shared entry, so they are
@@ -123,26 +128,47 @@ final class WatchModel: NSObject, ObservableObject, WCSessionDelegate {
         await recorder.start(mode: choice.mode, asTodo: choice.asTodo)
     }
 
-    /// A Control stopped the clip with the app out of sight: say there is a
-    /// decision waiting. Tapping the notification opens the Keep / Discard screen.
+    /// The clip `announceReview` last posted a notification for.
+    private var announcedReview: String?
+
+    /// A clip stopped with the app out of sight (a Control, a call, the
+    /// recorder running out): say there is a decision waiting. Tapping the
+    /// notification opens the Keep / Discard screen. Once decided, the
+    /// notification is withdrawn, so it never opens the app onto nothing.
     private func announceReview() {
-        guard WKApplication.shared().applicationState != .active else { return }
+        let center = UNUserNotificationCenter.current()
+        guard let id = recorder.reviewID else {
+            if announcedReview != nil {
+                announcedReview = nil
+                center.removeDeliveredNotifications(withIdentifiers: [Self.reviewNotification])
+                center.removePendingNotificationRequests(withIdentifiers: [Self.reviewNotification])
+            }
+            return
+        }
+        guard announcedReview != id, WKApplication.shared().applicationState != .active else { return }
+        announcedReview = id
         let content = UNMutableNotificationContent()
         content.title = "Keep or discard this recording?"
         content.sound = .default
-        UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: "recording.review", content: content, trigger: nil))
+        center.add(UNNotificationRequest(identifier: Self.reviewNotification, content: content, trigger: nil))
     }
+
+    private static let reviewNotification = "recording.review"
 
     /// A Record, Transcribe or To-do Control: `on` is the toggle's new value,
     /// so a press that arrives after the clip already stopped does nothing.
     static func toggleRecording(_ choice: RecordingChoice, on: Bool) async throws {
         guard case .success(let model) = startup else { throw RecordingIntentError.needsApp }
         if on == (model.recorder.activeID != nil) { return }
+        if on, model.recorder.reviewID != nil {
+            throw RecorderError.message("Keep or discard the last recording first.")
+        }
+        let before = model.message
         await model.toggleRecording(choice)
-        if !on { model.announceReview() }
         if on, model.recorder.activeID == nil {
-            throw model.message.map { RecorderError.message($0) } ?? RecordingIntentError.needsApp
+            // Only an error this start produced: an older one says nothing about it.
+            let fresh = model.message != before ? model.message : nil
+            throw fresh.map { RecorderError.message($0) } ?? RecordingIntentError.needsApp
         }
     }
 
@@ -418,7 +444,8 @@ private struct WatchReview: View {
                 VStack(spacing: 4) {
                     Image(systemName: "checkmark").font(.system(size: 30, weight: .bold))
                     Text("Keep").font(.headline)
-                    Text(Duration.seconds(Int(recorder.reviewLength)), format: .time(pattern: .minuteSecond))
+                    Text(Duration.seconds(Int(recorder.reviewLength)),
+                         format: .time(pattern: recorder.reviewLength >= 3600 ? .hourMinuteSecond : .minuteSecond))
                         .font(.footnote).monospacedDigit().opacity(0.8)
                 }
                 .foregroundStyle(.white)
