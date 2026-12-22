@@ -6,6 +6,13 @@ import LunaschalCore
 final class Recorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     @Published private(set) var activeID: String?
     @Published private(set) var isStarting = false
+    /// A clip whose microphone is off but which has not been kept or thrown
+    /// away yet (`stopForReview`). Its capture stays on disk as `.recording`
+    /// meanwhile, so a crash here leaves it as an interrupted clip with the
+    /// audio retained, never lost.
+    @Published private(set) var reviewID: String?
+    /// How long the clip under review ran, in seconds.
+    @Published private(set) var reviewLength: TimeInterval = 0
     var onChange: (() -> Void)?
     var onError: ((Error) -> Void)?
     /// A standalone clip that ends sooner than this is thrown away, whatever
@@ -120,6 +127,40 @@ final class Recorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             else { try store.finishRecording(id) }
         } catch { onError?(error) }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        onChange?()
+    }
+
+    /// Stops the microphone and holds the clip for a decision: `keep()` files
+    /// it as `stop()` would, `discard()` deletes it. The Watch uses this so a
+    /// press made half asleep cannot file hours of nothing.
+    func stopForReview() {
+        guard let id = activeID else { return }
+        activeID = nil
+        // Read first: a stopped recorder reports zero.
+        reviewLength = recorder?.currentTime ?? 0
+        recorder?.stop()
+        recorder = nil
+        reviewID = id
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        onChange?()
+    }
+
+    /// Files the clip under review, unless it is too short to have been meant.
+    func keep() {
+        guard let id = reviewID else { return }
+        reviewID = nil
+        do {
+            if isStray(reviewLength) { try store.discardRecording(id); onDiscarded?() }
+            else { try store.finishRecording(id) }
+        } catch { onError?(error) }
+        onChange?()
+    }
+
+    /// Deletes the clip under review.
+    func discard() {
+        guard let id = reviewID else { return }
+        reviewID = nil
+        do { try store.discardRecording(id) } catch { onError?(error) }
         onChange?()
     }
 
