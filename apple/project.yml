@@ -220,7 +220,12 @@ targets:
     # app's sign-in from the App Group, through Core's ApplyBridge.
     type: app-extension
     platform: iOS
-    sources: [Safari/SafariWebExtensionHandler.swift, Safari/PrivacyInfo.xcprivacy, Shared/SharedSignIn.swift]
+    sources:
+      [
+        Safari/SafariWebExtensionHandler.swift,
+        Safari/PrivacyInfo.xcprivacy,
+        Shared/SharedSignIn.swift,
+      ]
     dependencies:
       - package: LunaschalCore
     entitlements:
@@ -237,6 +242,9 @@ targets:
           out="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
           mkdir -p "$out/lib"
           cp "$SRCROOT/Safari/Resources/manifest.json" "$SRCROOT/Safari/Resources/background.js" "$out/"
+          # The manifest's `icons` are required by App Store validation.
+          mkdir -p "$out/icons"
+          cp "$SRCROOT"/Safari/Resources/icons/*.png "$out/icons/"
           cp "$SRCROOT/../extension/content.js" "$SRCROOT/../extension/content.css" "$out/"
           for name in fields filename fill overlay apply; do
             cp "$SRCROOT/../extension/lib/$name.js" "$out/lib/"

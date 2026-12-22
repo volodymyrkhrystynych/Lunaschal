@@ -73,6 +73,24 @@ describe('the Safari bundle', () => {
   });
 });
 
+describe('the Safari manifest icons', () => {
+  // App Store validation rejects the archive upload without an `icons` block
+  // ("must include numerically-named properties"), which a build here cannot
+  // show: it only fails at the TestFlight export.
+  it('declares numerically-named icons that exist and are shipped', () => {
+    const sizes = Object.keys(manifest.icons);
+    expect(sizes.length).toBeGreaterThan(0);
+    for (const size of sizes) {
+      expect(size).toMatch(/^\d+$/);
+      const file = manifest.icons[size];
+      const png = readFileSync(resolve(root, 'apple/Safari/Resources', file));
+      expect(png.readUInt32BE(16)).toBe(Number(size));
+      expect(png.readUInt32BE(20)).toBe(Number(size));
+    }
+    expect(project).toMatch(/Safari\/Resources\/icons\/\*\.png/);
+  });
+});
+
 describe('the desktop manifest', () => {
   it('exposes only what the content script imports (use_dynamic_url hides the id, not the file)', () => {
     const desktop = JSON.parse(read('extension/manifest.json'));
