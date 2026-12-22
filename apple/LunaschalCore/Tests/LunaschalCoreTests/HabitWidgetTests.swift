@@ -358,7 +358,10 @@ final class TodoWidgetStoreTests: XCTestCase {
 func DayKeyTests_noon(_ day: String) -> Date {
     let parts = day.split(separator: "-").compactMap { Int($0) }
     return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))!
+}
 
+/// The "Can unlock gaming" switch on habits and to-dos.
+final class TodoGamingSwitchTests: XCTestCase {
     func testTheGamingUnlockSwitchShowsAtOnceAndSurvivesTheOutbox() throws {
         let json = #"[{"id":"T","title":"In bed by ten","position":1,"done":0,"noGaming":true}]"#
         let tasks = try JSONDecoder().decode([DailyTask].self, from: Data(json.utf8))
