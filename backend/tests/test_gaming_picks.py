@@ -36,9 +36,9 @@ def todo(title, *, minutes=None, important=None, due=None, created=NOW - 1000):
 
 def habit(title, *, minutes=None, position=1):
     hid = str(ULID())
-    get_db().execute('INSERT INTO daily_tasks (id,title,position,created_at,updated_at,est_minutes,assessed_text)'
-                     ' VALUES (?,?,?,?,?,?,?)', (hid, title, position, NOW - 9000, NOW - 9000, minutes,
-                                                 title if minutes else None))
+    get_db().execute('INSERT INTO daily_tasks (id,title,position,created_at,updated_at,est_minutes,assessed_text,'
+                     'time_bound) VALUES (?,?,?,?,?,?,?,?)', (hid, title, position, NOW - 9000, NOW - 9000, minutes,
+                                                             title if minutes else None, 0 if minutes else None))
     get_db().commit()
     return hid
 

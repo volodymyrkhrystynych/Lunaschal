@@ -3217,10 +3217,13 @@ def seed_coach(db):
         ('Call the dentist', 10, 1, 'user'), ('Pick up the dry cleaning', 15, 0, 'ai'),
     ]:
         db.execute('UPDATE todos SET est_minutes=?, important=?, assessment_source=?, assessed_at=?,'
-                   " assessed_text=title || COALESCE(char(10) || notes, '') WHERE title=?",
+                   " time_bound=0, assessed_text=title || COALESCE(char(10) || notes, '') WHERE title=?",
                    (minutes, important, source, ts(1), title))
-    db.execute("UPDATE daily_tasks SET est_minutes=10, assessed_at=?, assessed_text=title", (ts(1),))
-    db.execute("UPDATE chat_todos SET est_minutes=15, assessed_at=?, assessed_text=title"
+    db.execute("UPDATE daily_tasks SET est_minutes=10, time_bound=0, assessed_at=?,"
+               " assessed_text=title || COALESCE(char(10) || cue, '')", (ts(1),))
+    db.execute("UPDATE daily_tasks SET time_bound=1 WHERE title='Read 20 minutes'")
+    db.execute("UPDATE daily_tasks SET no_gaming=1 WHERE title='Drink water'")
+    db.execute("UPDATE chat_todos SET est_minutes=15, time_bound=0, assessed_at=?, assessed_text=title"
                " || COALESCE(char(10) || notes, '')", (ts(1),))
     db.commit()
     # Three weeks of reminder decisions — sent in each framing, held back as

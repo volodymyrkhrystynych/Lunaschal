@@ -1884,6 +1884,8 @@ export interface DailyTask {
   cue?: string | null;
   /** Must be ticked (or excused) before games can be unlocked today. */
   gamingRequired?: boolean;
+  /** Can't buy game time: it can't be done on demand. */
+  noGaming?: boolean;
 }
 
 export type TaskEventKind =
@@ -1929,6 +1931,8 @@ export interface TodoItem {
   important?: number | null;
   /** 'ai', or 'user' once set by hand — then never re-estimated. */
   assessmentSource?: 'ai' | 'user' | null;
+  /** Can't buy game time: it can't be done on demand. */
+  noGaming?: boolean;
 }
 
 export interface TodoPayload {
@@ -1945,6 +1949,7 @@ export interface TodoPayload {
   important?: boolean | null;
   /** Hand the to-do back to the assistant to size up again. */
   reassess?: true;
+  noGaming?: boolean;
 }
 
 // A day-scoped, ephemeral to-do shown in the Chat tab's bar above the input
@@ -5757,6 +5762,8 @@ export const api = {
       patch<{ success: boolean }>(`/api/tasks/${id}`, { cue }),
     setGamingRequired: (id: string, gamingRequired: boolean) =>
       patch<{ success: boolean }>(`/api/tasks/${id}`, { gamingRequired }),
+    setNoGaming: (id: string, noGaming: boolean) =>
+      patch<{ success: boolean }>(`/api/tasks/${id}`, { noGaming }),
     reorder: (order: string[]) =>
       post<{ success: boolean }>('/api/tasks/reorder', { order }),
     remove: (id: string) => del<{ success: boolean }>(`/api/tasks/${id}`),

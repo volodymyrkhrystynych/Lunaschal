@@ -14,6 +14,10 @@ extension JournalAPI: TodoTransport, TodoRecordingTransport {
         case let .renameTask(id, title): try await renameDailyTask(id, to: title)
         case let .setTaskCue(id, cue): try await setDailyTaskCue(id, cue)
         case let .setTaskGamingRequired(id, required): try await setDailyTaskGamingRequired(id, required)
+        case let .setTaskNoGaming(id, excluded):
+            try await todoCall("api/tasks/\(try Self.pathID(id))", method: "PATCH", ["noGaming": excluded])
+        case let .setTodoNoGaming(id, excluded):
+            try await todoCall("api/tasks/todos/\(try Self.pathID(id))", method: "PATCH", ["noGaming": excluded])
         case let .reorderTasks(order): try await reorderDailyTasks(order)
         case let .deleteTask(id): try await deleteDailyTask(id, at: capturedAt)
         case let .tickTask(id, day, done): try await setDailyTask(id, day: day, done: done, at: capturedAt)

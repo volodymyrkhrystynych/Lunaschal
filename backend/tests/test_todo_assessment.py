@@ -70,8 +70,9 @@ def test_an_estimate_set_by_hand_is_never_replaced(client, model):
     tid = client.post('/api/tasks/todos', json={'title': 'Clean garage'}).json['id']
     r = client.patch(f'/api/tasks/todos/{tid}', json={'estMinutes': 60, 'important': False})
     assert r.status_code == 200
+    # One call, only to judge `time_bound`; the hand-set numbers stay.
     todo_assessment.assess(f'todos:{tid}')
-    assert calls == []
+    assert len(calls) == 1
     got = client.get('/api/tasks/todos').json
     item = next(t for t in got if t['id'] == tid)
     assert (item['estMinutes'], item['important'], item['assessmentSource']) == (60, 0, 'user')
@@ -81,7 +82,7 @@ def test_an_estimate_set_by_hand_is_never_replaced(client, model):
     client.patch(f'/api/tasks/todos/{tid}', json={'title': 'Clean the garage'})
     assert f'todos:{tid}' in queued()
     todo_assessment.assess(f'todos:{tid}')
-    assert row(tid)['est_minutes'] == 60 and calls == []
+    assert row(tid)['est_minutes'] == 60 and len(calls) == 2
     # Handing it back lets the assistant size it again.
     client.patch(f'/api/tasks/todos/{tid}', json={'reassess': True})
     todo_assessment.assess(f'todos:{tid}')

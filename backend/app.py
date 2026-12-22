@@ -186,6 +186,8 @@ def create_app():
         start_alert_scheduler()
         from backend.ai.jobs import start_job_worker
         start_job_worker()
+        from backend.ai.todo_assessment import enqueue_unjudged
+        enqueue_unjudged()
         from backend.newspapers.scheduler import start_newspaper_scheduler
         start_newspaper_scheduler()
         from backend.chat_title_scheduler import start_title_scheduler

@@ -17,6 +17,8 @@ public enum TodoChange: Codable, Equatable {
     case setTaskCue(id: String, cue: String?)
     /// Whether games stay locked until this habit is ticked today.
     case setTaskGamingRequired(id: String, required: Bool)
+    /// The user's say on whether ticking this can buy game time.
+    case setTaskNoGaming(id: String, excluded: Bool)
     case reorderTasks([String])
     case deleteTask(id: String)
     /// `day` is the 4am day it was ticked on, so a tick sent after the
@@ -29,6 +31,7 @@ public enum TodoChange: Codable, Equatable {
     case estimateTodo(id: String, TodoEstimate)
     /// Hand a to-do back to the assistant to size up again.
     case reassessTodo(id: String)
+    case setTodoNoGaming(id: String, excluded: Bool)
     case moveTodo(id: String, list: String)
     case deleteTodo(id: String)
     /// A goal for a horizon; `.overarching` replaces the overarching goal.
@@ -103,6 +106,10 @@ public struct TodoLists: Codable, Equatable {
             updateTask(id) { $0.cue = cue }
         case let .setTaskGamingRequired(id, required):
             updateTask(id) { $0.gamingRequired = required }
+        case let .setTaskNoGaming(id, excluded):
+            updateTask(id) { $0.noGaming = excluded }
+        case let .setTodoNoGaming(id, excluded):
+            updateTodo(id) { $0.noGaming = excluded }
         case let .reorderTasks(order):
             let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
             tasks = tasks.enumerated().sorted {

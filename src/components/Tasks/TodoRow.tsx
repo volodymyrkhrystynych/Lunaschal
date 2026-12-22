@@ -216,6 +216,17 @@ function EstimateEditor({
         />
         Important
       </label>
+      <label
+        className="flex items-center gap-1"
+        title="Off for things that can't be done whenever you like"
+      >
+        <input
+          type="checkbox"
+          checked={!todo.noGaming}
+          onChange={e => onUpdate({ noGaming: !e.target.checked })}
+        />
+        Can unlock gaming
+      </label>
       {todo.assessmentSource === 'user' ? (
         <button
           type="button"

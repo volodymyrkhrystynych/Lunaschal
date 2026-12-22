@@ -358,4 +358,18 @@ final class TodoWidgetStoreTests: XCTestCase {
 func DayKeyTests_noon(_ day: String) -> Date {
     let parts = day.split(separator: "-").compactMap { Int($0) }
     return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))!
+
+    func testTheGamingUnlockSwitchShowsAtOnceAndSurvivesTheOutbox() throws {
+        let json = #"[{"id":"T","title":"In bed by ten","position":1,"done":0,"noGaming":true}]"#
+        let tasks = try JSONDecoder().decode([DailyTask].self, from: Data(json.utf8))
+        XCTAssertTrue(tasks[0].noGaming)
+        let allowed = TodoLists(tasks: tasks).applying(
+            [TodoOp(change: .setTaskNoGaming(id: "T", excluded: false))], today: "2026-12-21")
+        XCTAssertFalse(allowed.tasks[0].noGaming)
+        let todos = TodoLists(todos: [TodoItem(id: "D", title: "Floss before bed")]).applying(
+            [TodoOp(change: .setTodoNoGaming(id: "D", excluded: true))], today: "2026-12-21")
+        XCTAssertEqual(todos.todos[0].noGaming, true)
+        let op = TodoOp(change: .setTodoNoGaming(id: "D", excluded: true))
+        XCTAssertEqual(try JSONDecoder().decode(TodoOp.self, from: JSONEncoder().encode(op)), op)
+    }
 }

@@ -331,6 +331,7 @@ def init_db() -> None:
     _ensure_away_profile_settings(db)
     _ensure_gaming_session(db)
     _ensure_todo_estimates(db)
+    _ensure_gaming_doable(db)
     _ensure_push_device_columns(db)
     _ensure_research_settings(db)
     _ensure_timeout_settings(db)
@@ -2564,6 +2565,18 @@ def _ensure_todo_estimates(db: sqlite3.Connection) -> None:
     except Exception:
         db.execute('ROLLBACK')
         raise
+
+
+def _ensure_gaming_doable(db: sqlite3.Connection) -> None:
+    """Which to-dos and habits can't buy game time because they can't be
+    finished on demand: `time_bound` as the assistant judged it, `no_gaming` as
+    the user's own say over it."""
+    for table in ('todos', 'chat_todos', 'daily_tasks'):
+        cols = {r[1] for r in db.execute(f'PRAGMA table_info({table})')}
+        for name in ('time_bound', 'no_gaming'):
+            if name not in cols:
+                db.execute(f'ALTER TABLE {table} ADD COLUMN {name} INTEGER')
+    db.commit()
 
 
 def _ensure_microsoft_oauth_settings(db: sqlite3.Connection) -> None:

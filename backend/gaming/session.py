@@ -84,6 +84,7 @@ def choices(db, day: str, limit: int = CHOICES) -> list[dict]:
        leaves. Items it judged unimportant are never offered; items not judged
        yet come last, so a list nobody has sized up still has something on it.
 
+    An item that can't be finished on demand (`excluded`) is in neither tier.
     Anything still unestimated is queued for an estimate on the way.
     """
     from backend.ai import todo_assessment
@@ -98,26 +99,28 @@ def choices(db, day: str, limit: int = CHOICES) -> list[dict]:
     excused = _excused_habits(db, day)
     ticked = {r['task_id'] for r in db.execute('SELECT task_id FROM daily_task_completions WHERE date=?', (day,))}
     habits = {}
-    for r in db.execute('SELECT id, title, cue, est_minutes, assessed_text, position FROM daily_tasks'):
+    for r in db.execute('SELECT id, title, cue, est_minutes, assessed_text, time_bound, position FROM daily_tasks'):
         note('daily_tasks', r)
-        if r['id'] not in ticked and r['id'] not in excused:
+        if r['id'] not in ticked and r['id'] not in excused and not excluded(db, 'habit', r['id']):
             habits[r['id']] = (_choice('habit', r, r['est_minutes']), r['est_minutes'], r['position'] or 0)
     first = list(habits.values())
-    for r in db.execute('SELECT id, title, notes, est_minutes, assessed_text, created_at, source_type, source_id'
-                        ' FROM chat_todos WHERE day_key=? AND done=0', (day,)):
+    for r in db.execute('SELECT id, title, notes, est_minutes, assessed_text, time_bound, created_at, source_type,'
+                        ' source_id FROM chat_todos WHERE day_key=? AND done=0', (day,)):
         if r['source_type'] == 'daily':
             continue  # the habit itself is offered, or was ticked
         note('chat_todos', r)
+        if excluded(db, 'chat_todo', r['id']):
+            continue
         first.append((_choice('chat_todo', r, r['est_minutes']), r['est_minutes'], r['created_at'] or 0))
     picked = _smallest(first)
     bar_todos = {r['source_id'] for r in db.execute(
         "SELECT source_id FROM chat_todos WHERE day_key=? AND source_type='todo'", (day,))}
     important, unjudged = [], []
     for r in db.execute("SELECT id, title, notes, due, est_minutes, important, assessed_text, assessment_source,"
-                        " created_at FROM todos WHERE list='todo' AND done=0"):
+                        " time_bound, created_at FROM todos WHERE list='todo' AND done=0"):
         note('todos', r)
-        if r['id'] in bar_todos:
-            continue  # already on the list as its bar row
+        if r['id'] in bar_todos or excluded(db, 'todo', r['id']):
+            continue  # already on the list as its bar row, or not doable on demand
         row = (_choice('todo', r, r['est_minutes']), r['est_minutes'], (r['due'] or float('inf'), r['created_at'] or 0))
         if r['important'] == 1:
             important.append(row)
@@ -192,10 +195,31 @@ def label(choice: dict) -> str:
     return f'{title} (~{minutes} m)' if minutes else title
 
 
+_TABLE = {'todo': 'todos', 'habit': 'daily_tasks', 'chat_todo': 'chat_todos'}
+
+
+def excluded(db, kind: str, ref: str) -> bool:
+    """Whether an item can't buy game time because it can't be finished on
+    demand: the user's own say (`no_gaming`), else the assistant's
+    `time_bound`. A bar row restating a to-do or habit goes by that row."""
+    if kind == 'chat_todo':
+        bar = db.execute('SELECT source_type, source_id FROM chat_todos WHERE id=?', (ref,)).fetchone()
+        source = {'todo': 'todo', 'daily': 'habit'}.get(bar['source_type']) if bar else None
+        if source and db.execute(f'SELECT 1 FROM {_TABLE[source]} WHERE id=?', (bar['source_id'],)).fetchone():
+            kind, ref = source, bar['source_id']
+    if kind not in _TABLE:
+        return False
+    row = db.execute(f'SELECT COALESCE(no_gaming, time_bound, 0) AS out FROM {_TABLE[kind]} WHERE id=?',
+                     (ref,)).fetchone()
+    return row is not None and bool(row['out'])
+
+
 def pays(db, choice: dict) -> bool:
-    """Whether finishing this can buy game time at all: everything but a
-    Todos-list item the assistant judged unimportant (a hand-set estimate is
-    the user's own say)."""
+    """Whether finishing this can buy game time at all: not something that
+    can't be done on demand (`excluded`), nor a Todos-list item the assistant
+    judged unimportant (a hand-set estimate is the user's own say)."""
+    if excluded(db, choice.get('kind'), choice.get('id')):
+        return False
     if choice.get('kind') != 'todo':
         return True
     row = db.execute('SELECT important FROM todos WHERE id=?', (choice.get('id'),)).fetchone()
@@ -226,8 +250,8 @@ def finished(db, since: int, used: set[tuple[str, str]], limit: int = CHOICES) -
     card, so one ticked off before asking still pays for the step it was done
     for. Read from the completion log for the same reason as
     `completed_since`; a bar row that restates a to-do or a habit is left
-    out, since ticking either ticks both. An unimportant to-do is left out
-    too: it never pays."""
+    out, since ticking either ticks both. What never pays (`pays`) is left
+    out too."""
     rows = [('todo', r['ref_id'], r['title'], r['at']) for r in db.execute(
         "SELECT e.ref_id, COALESCE(t.title, e.title) AS title, MAX(e.created_at) AS at"
         " FROM task_events e LEFT JOIN todos t ON t.id = e.ref_id"
@@ -244,7 +268,7 @@ def finished(db, since: int, used: set[tuple[str, str]], limit: int = CHOICES) -
         ' WHERE done=1 AND completed_at >= ?', (since,))
         if not ((r['source_type'] == 'todo' and ('todo', r['source_id']) in listed)
                 or (r['source_type'] == 'daily' and ('habit', r['source_id']) in listed))]
-    rows = [r for r in rows if (r[0], r[1]) not in used]
+    rows = [r for r in rows if (r[0], r[1]) not in used and pays(db, {'kind': r[0], 'id': r[1]})]
     rows.sort(key=lambda r: -(r[3] or 0))
     return [{'kind': kind, 'id': ref, 'title': title or '', 'done': True} for kind, ref, title, _ in rows[:limit]]
 

@@ -160,6 +160,12 @@ final class TodoModel: ObservableObject {
         queue(.setTaskGamingRequired(id: task.id, required: required))
     }
 
+    /// Whether ticking this habit can buy game time.
+    func setNoGaming(_ task: DailyTask, _ excluded: Bool) {
+        guard excluded != task.noGaming else { return }
+        queue(.setTaskNoGaming(id: task.id, excluded: excluded))
+    }
+
     func moveTasks(from source: IndexSet, to destination: Int) {
         var order = tasks
         order.move(fromOffsets: source, toOffset: destination)
@@ -215,6 +221,10 @@ final class TodoModel: ObservableObject {
 
     /// Let the assistant size this one up again.
     func reassess(_ todo: TodoItem) { queue(.reassessTodo(id: todo.id)) }
+
+    func setNoGaming(_ todo: TodoItem, _ excluded: Bool) {
+        queue(.setTodoNoGaming(id: todo.id, excluded: excluded))
+    }
 
     /// The mic beside "Add to-do": the clip is queued and sent, and the
     /// server transcribes it and makes the to-do. Nothing here waits for that.
