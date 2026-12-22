@@ -11,6 +11,7 @@ vi.mock('../../hooks/api', () => ({
     todos: { update: vi.fn() },
     chatTodos: { update: vi.fn() },
     tasks: { complete: vi.fn() },
+    lifestyle: { workouts: { addEntry: vi.fn() } },
   },
 }));
 
@@ -834,5 +835,54 @@ describe('keep it or let it go', () => {
       },
     ]);
     expect(screen.getByText('need to call the landlord')).toBeTruthy();
+  });
+});
+
+describe('gaming exercise logging', () => {
+  const card = (met: boolean): DelegateProposalRecord => ({
+    id: 'g1',
+    kind: 'unlock_gaming',
+    status: 'pending',
+    data: {
+      stopAt: '22:00',
+      exercise: {
+        step: 0,
+        met: false,
+        items: [
+          {
+            name: 'reverse lunge',
+            label: 'Reverse lunge',
+            target: 12,
+            done: met ? 12 : 0,
+            met,
+          },
+        ],
+      },
+    },
+  });
+
+  it('logs typed reps as a workout set for that exercise', async () => {
+    vi.mocked(api.lifestyle.workouts.addEntry).mockResolvedValue({} as never);
+    renderProposals([card(false)]);
+    const input = screen.getByLabelText('Reverse lunge reps done');
+    fireEvent.change(input, { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
+    await waitFor(() =>
+      expect(api.lifestyle.workouts.addEntry).toHaveBeenCalledWith({
+        text: '12',
+        exercise: 'reverse lunge',
+      })
+    );
+  });
+
+  it('keeps Log disabled until reps are entered, and hides it once met', () => {
+    const { unmount } = renderProposals([card(false)]);
+    expect(
+      (screen.getByRole('button', { name: 'Log' }) as HTMLButtonElement)
+        .disabled
+    ).toBe(true);
+    unmount();
+    renderProposals([card(true)]);
+    expect(screen.queryByLabelText('Reverse lunge reps done')).toBeNull();
   });
 });

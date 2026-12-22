@@ -5,6 +5,7 @@ import {
   type DelegateProposalRecord,
   type GamingChoice,
   type GamingExercise,
+  type GamingExerciseItem,
 } from '../../hooks/api';
 import { duration, exerciseLine } from '../../lib/gamingLock';
 import { ExerciseHowTo } from '../ExerciseGuide';
@@ -801,6 +802,58 @@ export function choiceLabel(c: GamingChoice): string {
 
 const GAMING_CARDS = ['unlock_gaming', 'start_gaming', 'extend_gaming'];
 
+/** Log reps of one planned exercise from the card itself, as a workout set —
+ * the same entry the Lifestyle tab's quick log writes — so the card's progress
+ * (redrawn from the log on every chat read) moves without leaving the chat. */
+function ExerciseLogRow({ item }: { item: GamingExerciseItem }) {
+  const queryClient = useQueryClient();
+  const [reps, setReps] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const n = Number(reps);
+  const valid = Number.isInteger(n) && n >= 1 && n <= 10000;
+  const log = useMutation({
+    mutationFn: () =>
+      api.lifestyle.workouts.addEntry({ text: String(n), exercise: item.name }),
+    onSuccess: () => {
+      setReps('');
+      setProblem(null);
+      queryClient.invalidateQueries({ queryKey: ['chat', 'today'] });
+      queryClient.invalidateQueries({ queryKey: ['chat', 'conversation'] });
+      queryClient.invalidateQueries({ queryKey: ['gaming'] });
+      queryClient.invalidateQueries({ queryKey: ['lifestyle'] });
+    },
+    onError: e => setProblem(e instanceof Error ? e.message : String(e)),
+  });
+  return (
+    <form
+      className="flex items-center gap-2 text-xs"
+      onSubmit={e => {
+        e.preventDefault();
+        if (valid && !log.isPending) log.mutate();
+      }}
+    >
+      <input
+        type="number"
+        min={1}
+        inputMode="numeric"
+        aria-label={`${item.label} reps done`}
+        placeholder={`${item.label} reps`}
+        value={reps}
+        onChange={e => setReps(e.target.value)}
+        className={`${fieldClass} w-24`}
+      />
+      <button
+        type="submit"
+        disabled={!valid || log.isPending}
+        className="rounded border border-white/10 px-2 py-0.5 disabled:opacity-50"
+      >
+        {log.isPending ? 'Logging…' : 'Log'}
+      </button>
+      {problem && <span className="text-red-400">{problem}</span>}
+    </form>
+  );
+}
+
 /** The gaming cards' choices: the open to-dos one of which must be finished
  *  (`choices`), or the habits that must all be ticked first (`required`). */
 export function gamingChoices(
@@ -913,6 +966,7 @@ function GamingFields({
                 <span aria-hidden>{i.met ? '☑' : '☐'}</span> {exerciseLine(i)}
               </p>
               {i.guide && !i.met && <ExerciseHowTo guide={i.guide} />}
+              {!i.met && <ExerciseLogRow item={i} />}
             </div>
           ))}
         </div>
