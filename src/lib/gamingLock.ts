@@ -1,4 +1,8 @@
-import type { GamingSession, GamingStatus } from '../hooks/api';
+import type {
+  GamingExerciseItem,
+  GamingSession,
+  GamingStatus,
+} from '../hooks/api';
 
 /** Monday first, matching the server's Python weekdays (0 = Monday). */
 export const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -50,6 +54,12 @@ export function gamingSummary(s: GamingStatus): string {
   if (s.unlockedAt != null) text += ` at ${clock(s.unlockedAt)}`;
   if (s.workEnd) text += ` · work ended ${s.workEnd}`;
   return text;
+}
+
+/** "Squat 12/20", how one exercise of a step reads, the reps done capped at
+ *  the target. Mirrors `GamingExerciseItem.line` in the iOS core. */
+export function exerciseLine(i: GamingExerciseItem): string {
+  return `${i.label} ${Math.min(i.done, i.target)}/${i.target}`;
 }
 
 export function acceptableReason(reason: string): boolean {

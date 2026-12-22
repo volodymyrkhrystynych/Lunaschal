@@ -214,6 +214,10 @@ def answer_note(proposals: list[dict], conversation_id: str | None = None,
         # Their own rule, not a condition of the agent's: the card refuses until these are ticked.
         todo_line += (f' First, these habits they marked as required before gaming must be ticked: {required}. '
                       'Say that the card will not work until they are, and name them.')
+    owed = data.get('exercise') if isinstance(data.get('exercise'), dict) else None
+    if owed and not owed.get('met'):
+        todo_line += (' They also have to do this exercise, logged in the workout log as they go: '
+                      + _exercise_say(owed) + '. Say it, and that the card will not work until it is done.')
     paid = bool(done)
     stop_line = (' The card asks when they will stop playing; they pick that on the card.'
                  if card['kind'] != 'extend_gaming' else '')
@@ -315,8 +319,10 @@ def end_workday(event: dict, now: int | None = None):
             result['gaming'] = (f"{current['remainingMinutes']} minutes of play left and no more can be added: {why}."
                                 if not current['over'] else f'Game time is over for today: {why}.')
             return json.dumps(result), event
-        choices = lock.card_choices(db, day, lock.unlock_row(db, day))
-        if not choices:
+        row = lock.unlock_row(db, day)
+        choices = lock.card_choices(db, day, row)
+        owed = state.get('exercise')
+        if not choices and (owed is None or owed['met']):
             lock.extend(db, {'waived': True}, now)
             result['gaming'] = 'No to-dos are open, so an hour was added outright.'
             result['session'] = lock.session_state(db, lock.unlock_row(db, day), now)
@@ -324,20 +330,29 @@ def end_workday(event: dict, now: int | None = None):
         result['gaming'] = ('An Another hour card is now in front of the user. Nothing is added until they '
                             'finish one of the listed to-dos and accept it.')
         event['title'] = 'Another hour'
-        event['proposal'] = {'kind': 'extend_gaming', 'data': {'day': day, 'choices': choices, 'stagedAt': now}}
+        data = {'day': day, 'choices': choices, 'stagedAt': now}
+        if owed is not None:
+            data['exercise'] = owed
+            result['exercise'] = _exercise_say(owed)
+        event['proposal'] = {'kind': 'extend_gaming', 'data': data}
         return json.dumps(result), event
     open_required = state.get('requiredHabits') or []
     if open_required:
         result['requiredHabits'] = [c['title'] for c in open_required]
     from backend.gaming import session as gaming_session
     required = gaming_session.required_list(db, day) if open_required else []
+    owed = state.get('exercise')
+    extra = {'exercise': owed} if owed is not None else {}
+    if owed is not None:
+        result['exercise'] = _exercise_say(owed)
     if state['workday']:
         result['gaming'] = 'An Unlock gaming card is now in front of the user. Nothing is unlocked until they accept it.'
         event['title'] = 'Unlock gaming'
         event['proposal'] = {'kind': 'unlock_gaming', 'data': {
             'day': day, 'rating': today['rating'], 'done': today['done'], 'missed': today['missed'],
             'open': result['openItems'][:10], 'workEnd': state['workEnd'], 'pauseInference': True,
-            'choices': lock.card_choices(db, day), 'required': required, 'stagedAt': now, 'stopAt': None}}
+            'choices': lock.card_choices(db, day), 'required': required, 'stagedAt': now, 'stopAt': None,
+            **extra}}
         if open_required:
             result['gaming'] += _required_note(open_required)
         return json.dumps(result), event
@@ -346,8 +361,14 @@ def end_workday(event: dict, now: int | None = None):
         result['gaming'] += _required_note(open_required)
     event['title'] = 'Start gaming'
     event['proposal'] = {'kind': 'start_gaming', 'data': {
-        'day': day, 'pauseInference': True, 'required': required, 'stagedAt': now, 'stopAt': None}}
+        'day': day, 'pauseInference': True, 'required': required, 'stagedAt': now, 'stopAt': None,
+        **extra}}
     return json.dumps(result), event
+
+
+def _exercise_say(state: dict) -> str:
+    """The exercise a step costs, for the model to repeat: "Squat 20, Push up 10"."""
+    return ', '.join(f"{i['label']} {i['target']}" + (' (done)' if i['met'] else '') for i in state['items'])
 
 
 def _required_note(required: list[dict]) -> str:

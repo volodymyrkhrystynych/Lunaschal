@@ -147,7 +147,7 @@ def test_the_card_and_the_chat_say_which_habits_are_left():
 
 
 def test_a_refused_card_names_the_habit_over_the_route(client):
-    lock.update_settings(get_db(), {'enabled': True, 'days': [0, 1, 2, 3, 4, 5, 6]})
+    lock.update_settings(get_db(), {'enabled': True, 'days': [0, 1, 2, 3, 4, 5, 6], 'exercise': False})
     from backend.day_boundary import day_key_for
     from backend.tests.test_gaming_session import _card
     hid = habit('Stretch', required=True)
@@ -316,7 +316,7 @@ def test_a_pending_card_shows_the_required_habits_as_they_are_now(client):
     redraw it on read, ticked ones marked done."""
     from backend.day_boundary import day_key_for
     from backend.tests.test_gaming_session import _card
-    lock.update_settings(get_db(), {'enabled': True, 'days': [0, 1, 2, 3, 4, 5, 6]})
+    lock.update_settings(get_db(), {'enabled': True, 'days': [0, 1, 2, 3, 4, 5, 6], 'exercise': False})
     today = day_key_for()
     stretch = habit('Stretch', required=True, position=1)
     _card('start_gaming', {'day': today, 'stopAt': None, 'required': []})

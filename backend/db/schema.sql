@@ -1062,6 +1062,22 @@ CREATE TABLE IF NOT EXISTS gaming_extensions (
 );
 CREATE INDEX IF NOT EXISTS idx_gaming_extensions_day ON gaming_extensions(day);
 
+-- The exercise asked for before each step of game time (backend/gaming/
+-- exercise.py): step 0 is the unlock, step N the Nth hour bought. `items` is
+-- [{name, target}] — three exercises, `name` canonical, `target` total reps.
+-- Kept so the next plan can avoid repeating this one and tick the targets up
+-- (only from a plan that was `completed_at`). UNIQUE(day, step) is what makes
+-- a plan stable once it has been shown.
+CREATE TABLE IF NOT EXISTS gaming_exercise_plans (
+    id TEXT PRIMARY KEY,
+    day TEXT NOT NULL,
+    step INTEGER NOT NULL,
+    items TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    completed_at INTEGER,
+    UNIQUE(day, step)
+);
+
 -- One row per moment the coach considered a reminder (backend/coach/engine.py):
 -- planned for a slot, then sent, held back (the randomized no-send control, or
 -- the policy judging a send not worth it) or skipped (already logged, quiet

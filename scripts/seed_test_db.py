@@ -3209,6 +3209,15 @@ def seed_coach(db):
                 json.dumps({'kind': 'todo', 'id': new_id(), 'title': 'Take out the recycling'})))
     db.execute("INSERT INTO gaming_extensions (id,day,source_kind,source_id,title,created_at) "
                "VALUES (?,?,'todo',?,'Reply to the landlord',?)", (new_id(), today_key(1), new_id(), ts(1)))
+    # The exercise each of yesterday's two steps cost (backend/gaming/exercise.py),
+    # both done, so today's plan rotates away from the second and ticks up.
+    for step, items in enumerate((
+            [('goblet squat', 12), ('push up', 6), ('sit up', 9)],
+            [('reverse lunge', 10), ('glute bridge', 9), ('calf raise', 12)])):
+        db.execute("INSERT INTO gaming_exercise_plans (id,day,step,items,created_at,completed_at) "
+                   "VALUES (?,?,?,?,?,?)",
+                   (new_id(), today_key(1), step,
+                    json.dumps([{'name': n, 'target': t} for n, t in items]), ts(1), ts(1)))
     # Sized-up to-dos and habits (backend/ai/todo_assessment.py), so the gaming
     # card has minutes to show and the Todos list has its estimates: one judged
     # unimportant, never offered, and one sized by hand.

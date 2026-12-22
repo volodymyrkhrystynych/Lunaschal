@@ -24,7 +24,7 @@ STOP = '03:59'
 
 
 def enable(days=None):
-    lock.update_settings(get_db(), {'enabled': True, **({'days': days} if days is not None else {})})
+    lock.update_settings(get_db(), {'enabled': True, 'exercise': False, **({'days': days} if days is not None else {})})
 
 
 def habit(title):

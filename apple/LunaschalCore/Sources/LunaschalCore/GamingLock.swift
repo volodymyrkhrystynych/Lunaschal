@@ -89,6 +89,63 @@ public struct GamingSession: Codable, Equatable {
     }
 }
 
+/// One exercise a step of game time costs, with the reps logged toward it.
+public struct GamingExerciseItem: Codable, Equatable, Hashable, Identifiable {
+    public var name: String
+    public var label: String
+    public var target: Int
+    public var done: Int
+    public var met: Bool
+    /// How to do it: the diagram and form cues. Nil for an exercise outside
+    /// the server's library, or from a server that doesn't send one.
+    public var guide: ExerciseGuide?
+
+    public var id: String { name }
+
+    public init(name: String, label: String, target: Int, done: Int, met: Bool, guide: ExerciseGuide? = nil) {
+        self.name = name
+        self.label = label
+        self.target = target
+        self.done = done
+        self.met = met
+        self.guide = guide
+    }
+
+    /// "Squat 12/20", the reps done capped at the target. `exerciseLine` in
+    /// src/lib/gamingLock.ts, word for word.
+    public var line: String { "\(label) \(min(done, target))/\(target)" }
+}
+
+/// The exercise the next unlock or hour costs: three exercises counted from
+/// the workout log (backend/gaming/exercise.py). `step` is 0 for the unlock,
+/// N for the Nth hour bought.
+public struct GamingExercise: Codable, Equatable {
+    public var step: Int
+    public var items: [GamingExerciseItem]
+    public var met: Bool
+
+    public init(step: Int, items: [GamingExerciseItem], met: Bool) {
+        self.step = step
+        self.items = items
+        self.met = met
+    }
+
+    /// The exercise on a gaming card's `data.exercise`, nil when the server
+    /// sent none (exercise is switched off).
+    public static func from(_ value: JSONValue?) -> GamingExercise? {
+        guard let value, let items = value["items"]?.array else { return nil }
+        let parsed = items.compactMap { item -> GamingExerciseItem? in
+            guard let name = item["name"]?.string, let target = item["target"]?.int else { return nil }
+            return GamingExerciseItem(name: name, label: item["label"]?.string ?? name, target: target,
+                                      done: item["done"]?.int ?? 0, met: item["met"]?.bool == true,
+                                      guide: ExerciseGuide.from(item["guide"]))
+        }
+        guard !parsed.isEmpty else { return nil }
+        return GamingExercise(step: value["step"]?.int ?? 0, items: parsed,
+                              met: value["met"]?.bool == true)
+    }
+}
+
 /// `GET /api/gaming`, and what every gaming route answers with.
 public struct GamingStatus: Codable, Equatable {
     public struct Settings: Codable, Equatable {
@@ -97,6 +154,9 @@ public struct GamingStatus: Codable, Equatable {
         /// 0 = Monday … 6 = Sunday (Python's weekday()).
         public var days: [Int]
         public var patterns: [String]
+        /// Whether every unlock and extra hour also costs exercise; absent
+        /// from a server that predates it.
+        public var exercise: Bool?
     }
 
     public var day: String
@@ -115,6 +175,8 @@ public struct GamingStatus: Codable, Equatable {
     /// Habits marked required before gaming that are still open today: the
     /// unlock or start card is refused until every one is ticked or excused.
     public var requiredHabits: [GamingChoice]?
+    /// The exercise the next step costs, with progress; nil when switched off.
+    public var exercise: GamingExercise?
     public var settings: Settings
 
     /// Shortest an override reason may be; the server enforces the same.

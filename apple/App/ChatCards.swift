@@ -72,7 +72,8 @@ private struct PendingCard: View {
             ProposalForm(kind: proposal.kind, data: $data, reconstructed: proposal.reconstructionDay != nil)
             if proposal.isGamingCard {
                 GamingCardFields(resolver: resolver, kind: proposal.kind, choices: proposal.gamingChoices,
-                                 required: proposal.gamingRequired, data: $data)
+                                 required: proposal.gamingRequired,
+                                 exercise: proposal.gamingExercise, data: $data)
             }
             HStack {
                 Spacer()
@@ -357,6 +358,9 @@ private struct GamingCardFields: View {
     /// Habits the user marked as required before gaming, still open when the
     /// card was staged: every one must be ticked before it unlocks.
     var required: [GamingChoice] = []
+    /// The exercise this step costs, counted from the workout log; the server
+    /// redraws it on every read, so the card shows reps as they are logged.
+    var exercise: GamingExercise?
     @Binding var data: [String: JSONValue]
     @State private var finished: Set<String> = []
     @State private var working: String?
@@ -380,6 +384,19 @@ private struct GamingCardFields: View {
             Text(kind == "extend_gaming" ? "Finish one of these for another hour:" : "Finish one of these first:")
                 .font(.caption.weight(.medium))
             ForEach(choices) { tick($0, id: "gaming-choice") }
+        }
+        if let exercise {
+            Text(exercise.met ? "Exercise done:" : "Do this exercise (log it in your workouts):")
+                .font(.caption.weight(.medium))
+            ForEach(exercise.items) { item in
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(item.line, systemImage: item.met ? "checkmark.circle.fill" : "circle")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(item.met ? .secondary : .primary)
+                        .accessibilityIdentifier("gaming-exercise")
+                    if let guide = item.guide, !item.met { ExerciseHowTo(guide: guide) }
+                }
+            }
         }
         if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
     }

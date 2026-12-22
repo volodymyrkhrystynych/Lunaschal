@@ -3753,6 +3753,66 @@ export interface GamingSession {
   extensions: number;
 }
 
+/** One exercise a step of game time costs, with the reps logged toward it
+ *  (backend/gaming/exercise.py). */
+export interface GamingExerciseItem {
+  name: string;
+  label: string;
+  target: number;
+  done: number;
+  met: boolean;
+  /** How to do it: a diagram and form cues (backend/gaming/library.py).
+   *  Null for an exercise outside the library. */
+  guide?: ExerciseGuide | null;
+}
+
+/** A point in an exercise diagram's 100 x 100 box, y down. */
+export type ExercisePoint = [number, number];
+
+/** One pose of the stick figure, seen from the side and facing right. */
+export interface ExerciseFrame {
+  label: string;
+  head: ExercisePoint;
+  neck: ExercisePoint;
+  hip: ExercisePoint;
+  knee: ExercisePoint;
+  ankle: ExercisePoint;
+  toe: ExercisePoint;
+  elbow: ExercisePoint;
+  wrist: ExercisePoint;
+  /** The far leg, for the exercises where the legs differ. */
+  leg2: {
+    knee: ExercisePoint;
+    ankle: ExercisePoint;
+    toe: ExercisePoint;
+  } | null;
+  /** The dumbbell, at the wrist; null for a bodyweight pose. */
+  bell: ExercisePoint | null;
+}
+
+/** An exercise's diagram (a start and a finish pose) and its form cues. */
+export interface ExerciseGuide {
+  id: string;
+  label: string;
+  equipment: 'dumbbells' | 'none';
+  group: 'legs' | 'push' | 'pull' | 'core';
+  muscles: string;
+  cues: string[];
+  frames: ExerciseFrame[];
+  headR: number;
+  bellR: number;
+  /** The floor's y in the box. */
+  ground: number;
+}
+
+/** The exercise the next step costs: three exercises counted from the workout
+ *  log. `step` is 0 for the unlock, N for the Nth hour bought. */
+export interface GamingExercise {
+  step: number;
+  items: GamingExerciseItem[];
+  met: boolean;
+}
+
 /** `GET /api/gaming` (backend/gaming/lock.py). `days` are the workdays, as
  *  Python weekdays: 0 is Monday. */
 export interface GamingStatus {
@@ -3770,7 +3830,14 @@ export interface GamingStatus {
   /** Habits marked required that are still open today: the unlock or start
    *  card is refused until every one is ticked or excused. */
   requiredHabits?: GamingChoice[];
-  settings: { enabled: boolean; days: number[]; patterns: string[] };
+  /** What the next unlock or hour costs in exercise; null when switched off. */
+  exercise?: GamingExercise | null;
+  settings: {
+    enabled: boolean;
+    days: number[];
+    patterns: string[];
+    exercise?: boolean;
+  };
 }
 
 export interface CoachStat {

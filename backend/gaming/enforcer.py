@@ -75,21 +75,34 @@ def announce(what: list[str], now: int | None = None) -> str | None:
 
 def extend_card(db, day: str, now: int) -> dict | None:
     """A pending extend card offering today's five to-dos (any already finished
-    toward the next hour first), or None when there are none."""
-    offered = lock.card_choices(db, day, lock.unlock_row(db, day))
-    if not offered:
+    toward the next hour first) and the exercise the hour costs, or None when
+    there is nothing to ask for: no to-do is open and the exercise is off or
+    already done."""
+    row = lock.unlock_row(db, day)
+    offered = lock.card_choices(db, day, row)
+    state = lock.exercise_state(db, day, row, now)
+    if not offered and (state is None or state['met']):
         return None
-    return {'id': str(ULID()), 'kind': 'extend_gaming', 'status': 'pending',
-            'data': {'day': day, 'choices': offered, 'stagedAt': now}}
+    data = {'day': day, 'choices': offered, 'stagedAt': now}
+    if state is not None:
+        data['exercise'] = state
+    return {'id': str(ULID()), 'kind': 'extend_gaming', 'status': 'pending', 'data': data}
 
 
 def _cost_line(card: dict) -> str:
     """What the extend card's hour costs, said in the message above it."""
     choices = card['data']['choices']
+    exercise = card['data'].get('exercise')
+    owed = '' if not exercise or exercise['met'] else ' Exercise too: ' + ', '.join(
+        f"{i['label']} {i['target']}" for i in exercise['items']) + '.'
     done = [c['title'] for c in choices if c.get('done')]
-    if done:
+    if done and not owed:
         return f'{done[0]} is already done — tap Another hour for one more.'
-    return 'Finish one of these for another hour: ' + ', '.join(session.label(c) for c in choices) + '.'
+    if not choices:
+        return 'Do the exercise for another hour:' + owed.removeprefix(' Exercise too:')
+    if done:
+        return f'{done[0]} is already done.' + owed
+    return 'Finish one of these for another hour: ' + ', '.join(session.label(c) for c in choices) + '.' + owed
 
 
 def _offer_more(db, day: str, now: int) -> tuple[dict | None, bool]:

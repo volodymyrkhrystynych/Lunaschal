@@ -3,6 +3,7 @@ import type { GamingStatus } from '../hooks/api';
 import {
   acceptableReason,
   duration,
+  exerciseLine,
   gamingSummary,
   toggleDay,
 } from './gamingLock';
@@ -100,5 +101,23 @@ describe('override reason and weekdays', () => {
   it('toggles a weekday and keeps the list sorted', () => {
     expect(toggleDay([0, 1, 4], 2)).toEqual([0, 1, 2, 4]);
     expect(toggleDay([0, 1, 4], 1)).toEqual([0, 4]);
+  });
+});
+
+describe('exerciseLine', () => {
+  const item = {
+    name: 'push up',
+    label: 'Push up',
+    target: 10,
+    done: 4,
+    met: false,
+  };
+  it('shows reps done over the target', () => {
+    expect(exerciseLine(item)).toBe('Push up 4/10');
+  });
+  it('caps what was done at the target', () => {
+    expect(exerciseLine({ ...item, done: 14, met: true })).toBe(
+      'Push up 10/10'
+    );
   });
 });

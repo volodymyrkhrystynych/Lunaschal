@@ -97,6 +97,42 @@ final class GamingLockTests: XCTestCase {
         XCTAssertEqual(card.gamingChoices[0].kind, "habit")
     }
 
+    func testTheExerciseAStepCostsDecodesFromTheStatusAndTheCard() throws {
+        let s = try status(#"{"day": "2026-11-11", "applies": true, "workday": true, "locked": true, "exercise": {"step": 0, "met": false, "items": [{"name": "squat", "label": "Squat", "target": 20, "done": 12, "met": false}, {"name": "push up", "label": "Push up", "target": 10, "done": 14, "met": true}]}, "# + settings + "}")
+        XCTAssertEqual(s.exercise?.items.map(\.line), ["Squat 12/20", "Push up 10/10"])
+        XCTAssertEqual(s.exercise?.met, false)
+        let card = ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "extend_gaming", "data": {"choices": [], "exercise": {"step": 1, "met": true, "items": [{"name": "lunge", "label": "Lunge", "target": 16, "done": 16, "met": true}]}}}"#)!)!
+        XCTAssertEqual(card.gamingExercise?.step, 1)
+        XCTAssertEqual(card.gamingExercise?.items.first?.name, "lunge")
+        let off = ChatProposal(JSONValue.parse(#"{"id": "2", "kind": "start_gaming", "data": {}}"#)!)!
+        XCTAssertNil(off.gamingExercise)
+    }
+
+    // What the server sends for an exercise's diagram (backend/gaming/library.py).
+    private let guideJSON = #"{"id": "goblet-squat", "label": "Goblet squat", "equipment": "dumbbells", "group": "legs", "muscles": "Quads, glutes", "cues": ["Chest tall.", "Knees over toes."], "frames": [{"label": "Start", "head": [50, 20], "neck": [50, 30], "hip": [50, 60], "knee": [50, 80], "ankle": [50, 90], "toe": [56, 90], "elbow": [54, 45], "wrist": [58, 55], "leg2": null, "bell": [58, 55]}, {"label": "Down", "head": [50, 20], "neck": [50, 30], "hip": [50, 60], "knee": [50, 80], "ankle": [50, 90], "toe": [56, 90], "elbow": [54, 45], "wrist": [58, 55], "leg2": {"knee": [40, 80], "ankle": [30, 90], "toe": [36, 90]}, "bell": null}], "headR": 5.5, "bellR": 3.4, "ground": 92}"#
+
+    func testAnExerciseCarriesItsDiagramAndCuesOnTheStatusAndTheCard() throws {
+        let s = try status(#"{"day": "2026-11-11", "applies": true, "workday": true, "locked": true, "exercise": {"step": 0, "met": false, "items": [{"name": "goblet squat", "label": "Goblet squat", "target": 12, "done": 0, "met": false, "guide": "# + guideJSON + #"}]}, "# + settings + "}")
+        let guide = try XCTUnwrap(s.exercise?.items.first?.guide)
+        XCTAssertEqual(guide.cues, ["Chest tall.", "Knees over toes."])
+        XCTAssertEqual(guide.frames.map(\.label), ["Start", "Down"])
+        XCTAssertEqual(guide.frames[0].wrist, ExercisePoint(x: 58, y: 55))
+        XCTAssertNotNil(guide.frames[0].bell)
+        XCTAssertNil(guide.frames[0].leg2)
+        XCTAssertEqual(guide.frames[1].leg2?.toe, ExercisePoint(x: 36, y: 90))
+        XCTAssertNil(guide.frames[1].bell)
+        XCTAssertEqual(guide.equipmentLine, "Dumbbells · Quads, glutes")
+        XCTAssertEqual(guide.spokenLabel, "Goblet squat: start and down positions")
+        let card = ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "extend_gaming", "data": {"choices": [], "exercise": {"step": 1, "met": false, "items": [{"name": "goblet squat", "label": "Goblet squat", "target": 12, "done": 0, "met": false, "guide": "# + guideJSON + #"}]}}}"#)!)!
+        XCTAssertEqual(card.gamingExercise?.items.first?.guide?.id, "goblet-squat")
+    }
+
+    func testAMissingOrUnreadableGuideLeavesTheExerciseUsable() throws {
+        let card = ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "extend_gaming", "data": {"choices": [], "exercise": {"step": 1, "met": false, "items": [{"name": "plank", "label": "Plank", "target": 1, "done": 0, "met": false, "guide": null}, {"name": "wall sit", "label": "Wall sit", "target": 1, "done": 0, "met": false, "guide": {"id": 3}}, {"name": "dip", "label": "Dip", "target": 8, "done": 0, "met": false}]}}}"#)!)!
+        XCTAssertEqual(card.gamingExercise?.items.map(\.name), ["plank", "wall sit", "dip"])
+        XCTAssertTrue(card.gamingExercise?.items.allSatisfy { $0.guide == nil } == true)
+    }
+
     func testRequiredHabitsGateTheStatusAndTheCard() throws {
         let s = try status(#"{"day": "2026-11-11", "applies": true, "workday": true, "locked": true, "requiredHabits": [{"kind": "habit", "id": "h1", "title": "Stretch"}, {"kind": "habit", "id": "h2", "title": "Read"}], "# + settings + "}")
         XCTAssertEqual(s.requiredHabits?.map(\.title), ["Stretch", "Read"])
