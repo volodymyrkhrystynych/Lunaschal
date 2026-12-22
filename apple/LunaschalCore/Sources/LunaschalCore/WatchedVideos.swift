@@ -70,6 +70,7 @@ public enum WatchedVideos {
            calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
         let formatter = DateFormatter()
         formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
         formatter.locale = Locale(identifier: "en_US")
         let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
         formatter.dateFormat = sameYear ? "EEE, MMM d" : "EEE, MMM d, yyyy"
