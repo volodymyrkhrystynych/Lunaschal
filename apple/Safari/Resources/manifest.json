@@ -3,13 +3,24 @@
   "name": "Lunaschal Apply",
   "version": "1.0",
   "description": "Fill job applications from your Lunaschal profile, attach your tailored resume, and draft the rest on request.",
+  "icons": {
+    "48": "icons/48.png",
+    "96": "icons/96.png",
+    "128": "icons/128.png",
+    "256": "icons/256.png",
+    "512": "icons/512.png"
+  },
   "permissions": ["activeTab", "scripting", "storage", "nativeMessaging"],
   "background": {
     "scripts": ["background.js"],
     "persistent": false
   },
   "action": {
-    "default_title": "Lunaschal"
+    "default_title": "Lunaschal",
+    "default_icon": {
+      "48": "icons/48.png",
+      "96": "icons/96.png"
+    }
   },
   "content_scripts": [
     {
