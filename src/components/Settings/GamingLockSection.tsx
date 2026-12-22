@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type GamingChoice, type GamingStatus } from '../../hooks/api';
 import { ExerciseHowTo } from '../ExerciseGuide';
+import { ExerciseLogRow } from '../Chat/DelegateProposals';
 import {
   WEEKDAY_LABELS,
   acceptableReason,
@@ -122,6 +123,7 @@ export function GamingLockSection() {
                 {i.met ? '☑' : '☐'} {exerciseLine(i)}
               </p>
               {i.guide && !i.met && <ExerciseHowTo guide={i.guide} />}
+              {!i.met && <ExerciseLogRow item={i} />}
             </div>
           ))}
         </div>

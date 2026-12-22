@@ -805,7 +805,7 @@ const GAMING_CARDS = ['unlock_gaming', 'start_gaming', 'extend_gaming'];
 /** Log reps of one planned exercise from the card itself, as a workout set —
  * the same entry the Lifestyle tab's quick log writes — so the card's progress
  * (redrawn from the log on every chat read) moves without leaving the chat. */
-function ExerciseLogRow({ item }: { item: GamingExerciseItem }) {
+export function ExerciseLogRow({ item }: { item: GamingExerciseItem }) {
   const queryClient = useQueryClient();
   const [reps, setReps] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
