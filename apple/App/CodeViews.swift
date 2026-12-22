@@ -533,23 +533,46 @@ private struct TerminalCursor: View {
 }
 
 /// Says that recordings are kept on the phone waiting to become words, with a
-/// button to try now. Nothing is shown when none are waiting.
+/// button to try now. Recordings that kept failing can be thrown away, after a
+/// confirmation. Nothing is shown when none are waiting.
 struct CodeWaitingClips: View {
     @ObservedObject var code: CodeModel
+    @State private var confirmDiscard = false
 
     var body: some View {
         if code.waitingClips > 0 && !code.transcribing {
             HStack {
-                Label("\(code.waitingClips) recording\(code.waitingClips == 1 ? "" : "s") saved, waiting to be transcribed",
-                      systemImage: "waveform")
+                Label(label, systemImage: code.stuckClips > 0 ? "exclamationmark.triangle" : "waveform")
                     .font(.footnote).foregroundStyle(.secondary)
                 Spacer()
-                Button("Retry") { Task { await code.drainDictation() } }
+                if code.stuckClips > 0 {
+                    Button("Discard", role: .destructive) { confirmDiscard = true }
+                        .font(.footnote)
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("code-discard-dictation")
+                }
+                Button("Retry") { Task { await code.drainDictation(force: true) } }
                     .font(.footnote.weight(.semibold))
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier("code-retry-dictation")
             }
+            .confirmationDialog("Throw away \(code.stuckClips == 1 ? "this recording" : "these recordings")?",
+                                isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button("Discard \(code.stuckClips) recording\(code.stuckClips == 1 ? "" : "s")", role: .destructive) {
+                    code.discardStuckClips()
+                }
+            } message: {
+                Text("The server failed \(code.stuckClips == 1 ? "it" : "them") several times. The words in \(code.stuckClips == 1 ? "it" : "them") will be lost.")
+            }
         }
+    }
+
+    private var label: String {
+        let waiting = code.waitingClips
+        let saved = "\(waiting) recording\(waiting == 1 ? "" : "s") saved, waiting to be transcribed"
+        guard code.stuckClips > 0 else { return saved }
+        let stuck = code.stuckClips == waiting ? (waiting == 1 ? "it" : "all") : "\(code.stuckClips)"
+        return saved + " (\(stuck) failed several times)"
     }
 }
 
