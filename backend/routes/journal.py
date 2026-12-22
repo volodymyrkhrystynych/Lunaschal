@@ -23,6 +23,7 @@ from backend.ai.journal import (
 )
 from backend.ai import jobs
 from backend.ai.service import InferencePaused, Preempted, refusal
+from backend import youtube_history
 from backend.journal import archive, context_prompts, playable, storage, voice_drafts, web_archive, youtube_import
 from backend.journal import location as entry_location
 from backend.journal import refile
@@ -1882,6 +1883,16 @@ def delete_attachment(attachment_id):
     storage.delete_attachment_dir(attachment_id)
     if row['kind'] == 'youtube':
         archive.delete_archived_dir(attachment_id)
+        # Deleting the attachment alone un-writes the watch it marked, unless
+        # the entry still carries another attachment of the same video.
+        vid = youtube.parse_video_id(row['source_url'] or row['name'] or '')
+        if vid and not any(
+            youtube.parse_video_id(r['source_url'] or r['name'] or '') == vid
+            for r in db.execute(
+                "SELECT source_url, name FROM journal_attachments"
+                " WHERE entry_id=? AND kind='youtube'", (entry_id,)).fetchall()
+        ):
+            youtube_history.unmark_journaled(vid, entry_id)
     _notify_subscribers(entry_id)
     return jsonify({'success': True})
 

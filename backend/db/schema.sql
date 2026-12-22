@@ -3493,3 +3493,35 @@ CREATE TRIGGER IF NOT EXISTS text_authorship_learning_cards_delete
 AFTER DELETE ON learning_cards BEGIN
     DELETE FROM text_authorship WHERE target='learning_cards' AND row_id=OLD.id;
 END;
+
+-- YouTube watch history, read off youtube.com/feed/history by the browser
+-- extension's control tab (extension/youtube.html) — the browser is the one
+-- signed in, and that page is account-wide, so a video watched on the phone or
+-- the TV is in it too. One row per video per day it was watched: the page
+-- lists a rewatch on a later day as its own line, and a rewatch the same day
+-- is the same row. `watched_day` is the calendar date YouTube's section
+-- heading named (it publishes no clock times); the rowid, which the ingest
+-- assigns oldest-first, is what orders a day.
+--
+-- `journal_entry_id` is set by journal attach_link when a video is attached to
+-- an entry, wherever the link came from — so "journaled" is a fact about the
+-- video rather than about which button was pressed. The download itself is the
+-- existing journal YouTube import; nothing here fetches video.
+CREATE TABLE IF NOT EXISTS youtube_watch_history (
+    id TEXT PRIMARY KEY,
+    video_id TEXT NOT NULL,
+    watched_day TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    channel TEXT,
+    duration_s INTEGER,
+    progress INTEGER,
+    first_seen_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    journal_entry_id TEXT REFERENCES journal_entries(id) ON DELETE SET NULL,
+    dismissed_at INTEGER,
+    UNIQUE (video_id, watched_day)
+);
+CREATE INDEX IF NOT EXISTS idx_youtube_watch_history_day
+    ON youtube_watch_history(watched_day DESC);
+CREATE INDEX IF NOT EXISTS idx_youtube_watch_history_video
+    ON youtube_watch_history(video_id);

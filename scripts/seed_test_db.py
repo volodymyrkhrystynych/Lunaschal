@@ -1052,6 +1052,32 @@ def seed_torrents(db):
         )
 
 
+def seed_youtube_history(db, journal_ids):
+    """A few days of watch history, one already written about.
+
+    Days are calendar dates, as the extension reads them off the history page's
+    section headings. The journaled row points at a real seeded entry so the
+    list's "journaled" state is reachable in the demo.
+    """
+    from datetime import date, timedelta
+
+    today = date.fromisoformat(today_key())
+    rows = [
+        ('aircAruvnKk', 'But what is a neural network?', '3Blue1Brown', 1100, 100, 0, None),
+        ('dQw4w9WgXcQ', 'A very long music video', 'Demo Channel', 213, 35, 0, None),
+        ('jNQXAC9IVRw', 'Me at the zoo', 'jawed', 19, 100, 1, journal_ids[0] if journal_ids else None),
+        ('9bZkp7q19f0', 'A long talk about databases', 'Conference Talks', 3300, 62, 3, None),
+    ]
+    for n, (video_id, title, channel, duration, progress, days_ago, entry_id) in enumerate(rows):
+        db.execute(
+            'INSERT INTO youtube_watch_history (id, video_id, watched_day, title, channel,'
+            ' duration_s, progress, first_seen_at, last_seen_at, journal_entry_id)'
+            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (new_id(), video_id, (today - timedelta(days=days_ago)).isoformat(), title, channel,
+             duration, progress, ts(days_ago), ts(days_ago), entry_id),
+        )
+
+
 def seed_feed_postings(db):
     """The phone's swipe deck: postings in each board's real raw shape.
 
@@ -3283,6 +3309,7 @@ def main() -> None:
     seed_fanfic(db, journal_ids)
     seed_newspapers(db)
     seed_torrents(db)
+    seed_youtube_history(db, journal_ids)
     email_ids = seed_email(db)
     seed_jobs(db, email_ids)
     seed_chat(db, email_ids)
