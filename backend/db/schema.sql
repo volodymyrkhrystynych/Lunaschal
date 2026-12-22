@@ -979,7 +979,12 @@ CREATE TABLE IF NOT EXISTS daily_tasks (
     -- Ticked before games can be unlocked on any day (backend/gaming/lock.py):
     -- an unlock or start card is refused while one of these is open and not
     -- excused. The override still goes round it, at its usual cost.
-    gaming_required INTEGER NOT NULL DEFAULT 0
+    gaming_required INTEGER NOT NULL DEFAULT 0,
+    -- Can't buy game time because it can't be finished on demand
+    -- (backend/gaming/session.py): as todo.assess judged it, and the user's own
+    -- say over that, which wins.
+    time_bound INTEGER,
+    no_gaming INTEGER
 );
 
 -- The review of one 4am day (backend/coach/CLAUDE.md). The rating is computed
@@ -1141,7 +1146,12 @@ CREATE TABLE IF NOT EXISTS todos (
     -- to-dos are offered for game time (backend/gaming/session.py).
     important INTEGER,
     -- 'ai', or 'user' once set by hand, which is never re-estimated.
-    assessment_source TEXT
+    assessment_source TEXT,
+    -- Can't buy game time because it can't be finished on demand
+    -- (backend/gaming/session.py): as todo.assess judged it, and the user's own
+    -- say over that, which wins.
+    time_bound INTEGER,
+    no_gaming INTEGER
 );
 
 -- A to-do that was spoken (POST /api/tasks/todos/recordings). `id` is the
@@ -1211,7 +1221,12 @@ CREATE TABLE IF NOT EXISTS chat_todos (
     -- (backend/ai/todo_assessment.py), and the words it judged.
     est_minutes INTEGER,
     assessed_text TEXT,
-    assessed_at INTEGER
+    assessed_at INTEGER,
+    -- Can't buy game time because it can't be finished on demand
+    -- (backend/gaming/session.py): as todo.assess judged it, and the user's own
+    -- say over that, which wins.
+    time_bound INTEGER,
+    no_gaming INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_chat_todos_day_key ON chat_todos(day_key);

@@ -26,20 +26,24 @@ public struct DailyTask: Codable, Equatable, Identifiable {
     /// Games stay locked until this is ticked (or excused) today
     /// (backend/gaming/lock.py). The override still goes round it.
     public var gamingRequired: Bool
+    /// Can't buy game time because it can't be done on demand ("in bed by
+    /// ten"): the assistant's judgement, or the user's say over it.
+    public var noGaming: Bool
 
     /// Mirrors MAX_TASKS in backend/routes/tasks.py.
     public static let limit = 10
 
     public init(id: String, title: String, position: Int, done: Bool, history: [String] = [],
                 serverStreak: Int = 0, longestStreak: Int = 0, excused: [String] = [], cue: String? = nil,
-                gamingRequired: Bool = false) {
+                gamingRequired: Bool = false, noGaming: Bool = false) {
         self.id = id; self.title = title; self.position = position; self.done = done
         self.history = history; self.serverStreak = serverStreak; self.longestStreak = longestStreak
         self.excused = excused; self.cue = cue; self.gamingRequired = gamingRequired
+        self.noGaming = noGaming
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, position, done, history, longestStreak, excused, cue, gamingRequired
+        case id, title, position, done, history, longestStreak, excused, cue, gamingRequired, noGaming
         case serverStreak = "streak"
     }
 
@@ -59,6 +63,7 @@ public struct DailyTask: Codable, Equatable, Identifiable {
         cue = try c.decodeIfPresent(String.self, forKey: .cue)
         // Absent from a server, or a cache, from before the flag.
         gamingRequired = try c.decodeIfPresent(Bool.self, forKey: .gamingRequired) ?? false
+        noGaming = try c.decodeIfPresent(Bool.self, forKey: .noGaming) ?? false
     }
 
     /// Whether it was ticked on a 4am day.
@@ -199,6 +204,9 @@ public struct TodoItem: Codable, Equatable, Identifiable {
     public var important: Int?
     /// "ai", or "user" once set by hand — a hand-set estimate is never replaced.
     public var assessmentSource: String?
+    /// True when it can't buy game time because it can't be done on demand;
+    /// nil from a server, or a cache, from before the flag.
+    public var noGaming: Bool?
 
     public init(id: String, title: String, done: Bool = false, completedAt: String? = nil, list: String = "todo",
                 notes: String? = nil, due: String? = nil, repeatInterval: Int? = nil, repeatUnit: String? = nil,

@@ -99,6 +99,7 @@ def list_tasks():
     rows = db.execute(
         '''
         SELECT t.id, t.title, t.position, t.cue, t.gaming_required, t.created_at, t.updated_at,
+               COALESCE(t.no_gaming, t.time_bound, 0) AS no_gaming,
                CASE WHEN c.id IS NOT NULL THEN 1 ELSE 0 END AS done
         FROM daily_tasks t
         LEFT JOIN daily_task_completions c ON c.task_id = t.id AND c.date = ?
@@ -113,7 +114,8 @@ def list_tasks():
         done.setdefault(c['task_id'], []).append(c['date'])
     excused = excused_habit_days(db)
     return jsonify([
-        {**row_to_dict(r), 'gamingRequired': bool(r['gaming_required']), **mapping_to_dict(streak_summary(
+        {**row_to_dict(r), 'gamingRequired': bool(r['gaming_required']),
+          'noGaming': bool(r['no_gaming']), **mapping_to_dict(streak_summary(
             done.get(r['id'], []), today, excused.get(r['id'], set()) | excused.get(None, set())))}
         for r in rows
     ])
@@ -178,13 +180,15 @@ def update_task(task_id):
     coffee" — and/or mark it as needed before games unlock. Any field may
     come alone; an empty cue clears it."""
     body = request.json or {}
-    if 'title' not in body and 'cue' not in body and 'gamingRequired' not in body:
+    if not {'title', 'cue', 'gamingRequired', 'noGaming'} & body.keys():
         return jsonify({'error': 'title required'}), 400
     # Every field is checked before anything is written: the connection is
     # shared, so a write left behind by a 400 would be committed by whoever
     # commits next.
     if 'gamingRequired' in body and not isinstance(body['gamingRequired'], bool):
         return jsonify({'error': 'gamingRequired must be true or false'}), 400
+    if body.get('noGaming') is not None and not isinstance(body['noGaming'], bool):
+        return jsonify({'error': 'noGaming must be true, false or null'}), 400
     title = (body.get('title') or '').strip() if 'title' in body else None
     if 'title' in body and not title:
         return jsonify({'error': 'title required'}), 400
@@ -196,12 +200,16 @@ def update_task(task_id):
     if 'gamingRequired' in body:
         db.execute('UPDATE daily_tasks SET gaming_required=?, updated_at=? WHERE id=?',
                    (int(body['gamingRequired']), now, task_id))
+    if 'noGaming' in body:
+        # The user's say over `time_bound`; null hands it back to the assistant.
+        db.execute('UPDATE daily_tasks SET no_gaming=?, updated_at=? WHERE id=?',
+                   (None if body['noGaming'] is None else int(body['noGaming']), now, task_id))
     if title is not None:
         db.execute('UPDATE daily_tasks SET title=?, updated_at=? WHERE id=?', (title, now, task_id))
     if 'cue' in body:
         cue = (cue or '').strip()[:200] or None
         db.execute('UPDATE daily_tasks SET cue=?, updated_at=? WHERE id=?', (cue, now, task_id))
-    if 'title' in body:
+    if 'title' in body or 'cue' in body:
         todo_assessment.enqueue(db, 'daily_tasks', task_id)
     db.commit()
     return jsonify({'success': True})
@@ -326,7 +334,9 @@ _TODO_COLS = (
     'id, title, done, completed_at, list, notes, due, '
     'repeat_interval, repeat_unit, priority, created_at, updated_at, '
     # How long it takes and whether it matters (backend/ai/todo_assessment.py).
-    'est_minutes, important, assessment_source'
+    'est_minutes, important, assessment_source, '
+    # Can't buy game time: the user's say, else the assistant's (gaming/session.py).
+    'COALESCE(no_gaming, time_bound, 0) AS no_gaming'
 )
 
 
@@ -355,6 +365,8 @@ def list_todos():
     query += ' ORDER BY done, created_at'
     rows = db.execute(query, params).fetchall()
     todos = [row_to_dict(r) for r in rows]
+    for todo in todos:
+        todo['noGaming'] = bool(todo['noGaming'])
     for t in todos:
         t['done'] = bool(t['done'])  # SQLite stores 0/1; the API contract is a boolean
     return jsonify(authorship.attach(db, 'todos', todos))
@@ -535,6 +547,12 @@ def update_todo(todo_id):
             return jsonify({'error': 'important must be true, false or null'}), 400
         estimate.append(('important', None if important is None else int(important)))
     reassess = body.get('reassess') is True
+    if 'noGaming' in body:
+        no_gaming = body.get('noGaming')
+        if no_gaming is not None and not isinstance(no_gaming, bool):
+            return jsonify({'error': 'noGaming must be true, false or null'}), 400
+        fields.append('no_gaming=?')
+        values.append(None if no_gaming is None else int(no_gaming))
     # Applied after the field UPDATE below, so completing alongside an edit
     # (e.g. a new `due` on a repeating todo) advances from the edited values.
     completion_change = None

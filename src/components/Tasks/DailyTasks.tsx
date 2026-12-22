@@ -195,6 +195,7 @@ export function DailyTasks({
               <div className="flex items-center gap-3">
                 <HabitCue task={task} />
                 <HabitGamingGate task={task} />
+                <HabitGamingUnlock task={task} />
               </div>
             </div>
 
@@ -345,6 +346,36 @@ function HabitGamingGate({ task }: { task: DailyTask }) {
         aria-label={`Required before gaming: ${task.title}`}
       />
       Before gaming
+    </label>
+  );
+}
+
+/** Whether ticking this habit can buy game time. Off for one that can't be
+ *  done on demand ("in bed by ten"), as the assistant judged it or as set
+ *  here. */
+function HabitGamingUnlock({ task }: { task: DailyTask }) {
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: (on: boolean) => api.tasks.setNoGaming(task.id, !on),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      queryClient.invalidateQueries({ queryKey: ['gaming'] });
+    },
+  });
+  const on = save.isPending ? !!save.variables : !task.noGaming;
+  return (
+    <label
+      className="flex items-center gap-1 text-xs text-[var(--color-text-muted)] cursor-pointer select-none"
+      title="Off for things that can't be done whenever you like"
+    >
+      <input
+        type="checkbox"
+        checked={on}
+        disabled={save.isPending}
+        onChange={e => save.mutate(e.target.checked)}
+        aria-label={`Can unlock gaming: ${task.title}`}
+      />
+      Unlocks gaming
     </label>
   );
 }

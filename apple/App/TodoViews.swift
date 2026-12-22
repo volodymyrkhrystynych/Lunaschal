@@ -77,7 +77,8 @@ struct TodoView: View {
         .sheet(item: $editing) { item in
             TodoEditor(heading: "To-do", draft: TodoDraft(item), onSave: { todo.edit(item, $0) },
                        onDelete: { todo.delete(item) }, existing: item,
-                       onEstimate: { todo.estimate(item, $0) }, onReassess: { todo.reassess(item) })
+                       onEstimate: { todo.estimate(item, $0) }, onReassess: { todo.reassess(item) },
+                       onNoGaming: { todo.setNoGaming(item, $0) })
         }
         .sheet(item: $goalEditing) { editing in
             GoalEditor(editing: editing) { title, details in
@@ -193,6 +194,11 @@ struct TodoView: View {
                             Label("Required before gaming", systemImage: "gamecontroller")
                         }
                         .accessibilityIdentifier("todo-daily-gaming-required")
+                        Toggle(isOn: Binding(get: { !task.noGaming },
+                                             set: { todo.setNoGaming(task, !$0) })) {
+                            Label("Can unlock gaming", systemImage: "lock.open")
+                        }
+                        .accessibilityIdentifier("todo-daily-can-unlock")
                         Button("Delete", systemImage: "trash", role: .destructive) { todo.delete(task) }
                     }
             }
@@ -643,6 +649,8 @@ private struct TodoEditor: View {
     var existing: TodoItem?
     var onEstimate: ((TodoEstimate) -> Void)?
     var onReassess: (() -> Void)?
+    var onNoGaming: ((Bool) -> Void)?
+    @State private var canUnlock = true
     @State private var minutes: Int?
     @State private var important = true
     @State private var estimateTouched = false
@@ -697,6 +705,8 @@ private struct TodoEditor: View {
                         Toggle("Important", isOn: Binding(get: { important },
                                                          set: { important = $0; estimateTouched = true }))
                             .accessibilityIdentifier("todo-important")
+                        Toggle("Can unlock gaming", isOn: $canUnlock)
+                            .accessibilityIdentifier("todo-can-unlock")
                         if existing.estimateIsMine, let onReassess {
                             Button("Let the assistant estimate") { onReassess(); dismiss() }
                         }
@@ -721,6 +731,7 @@ private struct TodoEditor: View {
             .onAppear {
                 minutes = existing?.estMinutes
                 important = existing?.important != 0
+                canUnlock = existing?.noGaming != true
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -729,6 +740,11 @@ private struct TodoEditor: View {
                         onSave(draft)
                         if estimateTouched {
                             onEstimate?(TodoEstimate(minutes: minutes, important: important))
+                        }
+                        // Only a change is sent, so an untouched switch leaves
+                        // the assistant's judgement in charge.
+                        if let existing, canUnlock == (existing.noGaming == true) {
+                            onNoGaming?(!canUnlock)
                         }
                         dismiss()
                     }

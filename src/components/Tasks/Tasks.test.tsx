@@ -72,6 +72,7 @@ vi.mock('../../hooks/api', () => ({
       complete: vi.fn().mockResolvedValue({ success: true }),
       uncomplete: vi.fn().mockResolvedValue({ success: true }),
       setGamingRequired: vi.fn().mockResolvedValue({ success: true }),
+      setNoGaming: vi.fn().mockResolvedValue({ success: true }),
     },
     todos: {
       list: vi.fn().mockResolvedValue([]),
@@ -265,6 +266,28 @@ describe('required before gaming', () => {
     fireEvent.click(stretch);
     await waitFor(() =>
       expect(api.tasks.setGamingRequired).toHaveBeenCalledWith('d2', true)
+    );
+  });
+});
+
+describe('can unlock gaming', () => {
+  it('shows what each habit can do and saves a change', async () => {
+    vi.mocked(api.tasks.list).mockResolvedValue([
+      { ...dailyTask('d1', 'In bed by ten', 1), noGaming: true },
+      dailyTask('d2', 'Stretch', 2),
+    ]);
+    renderTasks();
+    const bed = (await screen.findByLabelText(
+      'Can unlock gaming: In bed by ten'
+    )) as HTMLInputElement;
+    const stretch = screen.getByLabelText(
+      'Can unlock gaming: Stretch'
+    ) as HTMLInputElement;
+    expect(bed.checked).toBe(false);
+    expect(stretch.checked).toBe(true);
+    fireEvent.click(stretch);
+    await waitFor(() =>
+      expect(api.tasks.setNoGaming).toHaveBeenCalledWith('d2', true)
     );
   });
 });
