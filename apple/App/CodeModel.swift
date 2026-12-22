@@ -34,13 +34,26 @@ final class CodeModel: ObservableObject {
     @Published private(set) var busy = false
     /// A dictated clip is with the server, being turned into words.
     @Published private(set) var transcribing = false
+    /// Recordings kept on this phone that have not been turned into words yet.
+    @Published private(set) var waitingClips = 0
+    /// Counts words delivered, so a composer knows to look for its own.
+    @Published private(set) var arrived = 0
 
     let capture: CaptureModel
     private var fixture: CodeFixture?
     private var registeredToken: String?
+    private let clips: CodeDictationStore?
+    private let sync: CodeDictationSync?
+    private let dictatedWords = CodeDictatedWords()
 
     init(capture: CaptureModel) {
         self.capture = capture
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("code-dictation", isDirectory: true)
+        let store = root.flatMap { try? CodeDictationStore(root: $0) }
+        clips = store
+        sync = store.map { CodeDictationSync(clips: $0) }
+        waitingClips = store?.clips().count ?? 0
         fixture = CodeFixture.ifAsked()
         if let fixture {
             tasks = fixture.tasks
@@ -61,6 +74,7 @@ final class CodeModel: ObservableObject {
 
     func refresh() async {
         if fixture != nil { return }
+        await drainDictation()
         guard let api = capture.chatAPI() else {
             loadProblem = capture.server == nil ? "Connect to your server in Settings to run coding tasks."
                                                 : "Sign in again in Settings to run coding tasks."
@@ -188,23 +202,47 @@ final class CodeModel: ObservableObject {
 
     // MARK: Dictation
 
-    /// The words in a dictated clip, for a text field. Deletes the clip either way.
-    func transcribe(_ clip: URL) async -> String? {
-        defer { try? FileManager.default.removeItem(at: clip) }
-        guard fixture == nil else { return nil }
-        guard let api = capture.chatAPI() else { notice = "Connect to your server first."; return nil }
-        notice = nil
+    /// Keeps the clip, then turns it into words for `target`'s field. The clip is
+    /// moved out of the temporary folder first and deleted only once its words are
+    /// stored (`CodeDictatedWords`), so leaving the app mid-upload, a dropped
+    /// connection or a server that is down cannot lose it: it waits, and is
+    /// tried again by `drainDictation`.
+    func dictated(_ clip: URL, target: String) async {
+        guard fixture == nil, let clips else { try? FileManager.default.removeItem(at: clip); return }
+        do { try clips.add(clip, target: target) } catch {
+            try? FileManager.default.removeItem(at: clip)
+            notice = "Couldn't keep that recording: \(error.localizedDescription)"
+            return
+        }
+        waitingClips = clips.clips().count
+        await drainDictation()
+    }
+
+    /// Sends every waiting clip, oldest first. Run when a clip is added, on each
+    /// refresh (so on returning to the app) and from the Retry button.
+    func drainDictation() async {
+        guard fixture == nil, let clips, let sync, !clips.clips().isEmpty else { return }
+        guard let api = capture.chatAPI() else {
+            waitingClips = clips.clips().count
+            return
+        }
         transcribing = true
-        defer { transcribing = false }
+        defer { transcribing = false; waitingClips = clips.clips().count }
         do {
-            let words = try await api.transcribe(clip: clip)
-            if words.isEmpty { notice = "No speech was heard in that recording." }
-            return words.isEmpty ? nil : words
+            let refused = try await sync.run(using: api) { [weak self] clip, text in
+                self?.dictatedWords.add(text, to: clip.target)
+                self?.arrived += 1
+            }
+            if let first = refused.first { notice = first }
+            else if notice?.hasPrefix("Couldn't transcribe") == true { notice = nil }
+        } catch is CancellationError {
         } catch {
-            notice = "Couldn't transcribe that: \(error.localizedDescription)"
-            return nil
+            notice = "Couldn't transcribe that yet: \(error.localizedDescription). The recording is saved and will be tried again."
         }
     }
+
+    /// The words waiting for a field, once, for the composer to add to its text.
+    func takeWords(for target: String) -> String? { dictatedWords.take(target) }
 
     // MARK: Push
 

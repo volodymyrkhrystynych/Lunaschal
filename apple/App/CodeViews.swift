@@ -33,7 +33,7 @@ struct CodeTasksView: View {
                     TextField(mode.placeholder, text: $draft, axis: .vertical)
                         .lineLimit(3...8)
                         .accessibilityIdentifier("code-new-prompt")
-                    CodeMicButton(dictation: dictation, code: code, text: $draft)
+                    CodeMicButton(dictation: dictation, code: code, target: CodeDictation.newTask, text: $draft)
                         .buttonStyle(.borderless)
                 }
                 if dictation.status == .recording {
@@ -61,6 +61,7 @@ struct CodeTasksView: View {
             if let notice = code.notice ?? dictation.error {
                 Text(notice).font(.footnote).foregroundStyle(.red)
             }
+            CodeWaitingClips(code: code)
             section("Needs you", code.needsYou)
             section("Working", code.working)
             section("Finished", code.finished)
@@ -280,12 +281,13 @@ struct CodeTaskDetailView: View {
     @ViewBuilder private func actionBar(_ task: CodeTask) -> some View {
         let files = task.diffStat ?? []
         let hasActions = task.awaitsPlanApproval || task.canPlanFromAnswer || task.testVerdict != nil || !files.isEmpty || task.canPush
-            || task.canContinue || task.canFinish || task.prUrl != nil || !task.filedIssues.isEmpty || code.notice != nil || dictation.error != nil
+            || task.canContinue || task.canFinish || task.prUrl != nil || !task.filedIssues.isEmpty || code.notice != nil || dictation.error != nil || code.waitingClips > 0
         if hasActions {
             VStack(alignment: .leading, spacing: 6) {
                 if let notice = code.notice ?? dictation.error {
                     Text(notice).font(.caption).foregroundStyle(Terminal.failure)
                 }
+                CodeWaitingClips(code: code)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         if task.awaitsPlanApproval {
@@ -386,7 +388,7 @@ struct CodeTaskDetailView: View {
                 .lineLimit(1...5)
                 .padding(.vertical, 8)
                 .accessibilityIdentifier("code-reply")
-            CodeMicButton(dictation: dictation, code: code, text: $reply)
+            CodeMicButton(dictation: dictation, code: code, target: taskID, text: $reply)
             Button {
                 let text = reply
                 reply = ""
@@ -530,26 +532,53 @@ private struct TerminalCursor: View {
     }
 }
 
+/// Says that recordings are kept on the phone waiting to become words, with a
+/// button to try now. Nothing is shown when none are waiting.
+struct CodeWaitingClips: View {
+    @ObservedObject var code: CodeModel
+
+    var body: some View {
+        if code.waitingClips > 0 && !code.transcribing {
+            HStack {
+                Label("\(code.waitingClips) recording\(code.waitingClips == 1 ? "" : "s") saved, waiting to be transcribed",
+                      systemImage: "waveform")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Spacer()
+                Button("Retry") { Task { await code.drainDictation() } }
+                    .font(.footnote.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("code-retry-dictation")
+            }
+        }
+    }
+}
+
 /// Record, and on Stop the server's words are added to the text field to be
 /// read over: an instruction to a coding agent is checked before it is sent,
 /// unlike Chat's mic, which sends on Stop.
 struct CodeMicButton: View {
     @ObservedObject var dictation: Dictation
     @ObservedObject var code: CodeModel
+    /// Which field the words belong to: `CodeDictation.newTask` or a task's id.
+    let target: String
     @Binding var text: String
+
+    /// Words that arrived while the screen was away (a recording sent after a
+    /// dropped connection) are added the moment their field is back.
+    private func absorb() {
+        if let words = code.takeWords(for: target) { text = CodeDraft.appending(words, to: text) }
+    }
 
     var body: some View {
         Button {
             Task {
                 await dictation.toggle { clip in
-                    Task { @MainActor in
-                        if let words = await code.transcribe(clip) { text = CodeDraft.appending(words, to: text) }
-                    }
+                    Task { @MainActor in await code.dictated(clip, target: target) }
                 }
             }
         } label: {
             Group {
-                if dictation.status == .starting || code.transcribing {
+                if dictation.status == .starting || (code.transcribing && dictation.status == .idle) {
                     ProgressView()
                 } else {
                     Image(systemName: dictation.status == .recording ? "stop.circle.fill" : "mic")
@@ -559,9 +588,11 @@ struct CodeMicButton: View {
             .font(.title3)
             .frame(width: 36, height: 36)
         }
-        .disabled(dictation.status == .starting || code.transcribing)
+        .disabled(dictation.status == .starting)
         .accessibilityLabel(dictation.status == .recording ? "Stop and transcribe" : "Transcribe")
         .accessibilityIdentifier("code-transcribe")
+        .onAppear(perform: absorb)
+        .onChange(of: code.arrived) { _, _ in absorb() }
     }
 }
 
