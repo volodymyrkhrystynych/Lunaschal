@@ -143,9 +143,140 @@ def test_the_unlock_waits_for_the_exercise_then_goes_through():
 def test_a_partial_set_does_not_count_and_the_refusal_says_what_is_left():
     db = get_db()
     first = exercise.progress(db, DAY, 0, NOW - 60, NOW)['items'][0]
-    log(first['name'], first['target'] - 1, NOW + 5)
-    with pytest.raises(ValueError, match=r'1 more'):
+    log(first['name'], exercise.needed(first['target']) - 1, NOW + 5)
+    with pytest.raises(ValueError, match=f"{first['label']}: 1 more"):
         lock.lift(db, 'review', stop_at=STOP, now=NOW + 20)
+
+
+# --- 80% counts, more is better ----------------------------------------------------
+
+@pytest.mark.parametrize('target, need', [(10, 8), (12, 10), (5, 4), (1, 1), (20, 16), (13, 11)])
+def test_eighty_percent_of_a_target_counts(target, need):
+    assert exercise.needed(target) == need
+
+
+def test_eighty_percent_of_every_item_unlocks():
+    db = get_db()
+    for item in exercise.progress(db, DAY, 0, NOW - 3600, NOW)['items']:
+        log(item['name'], exercise.needed(item['target']), NOW + 5)
+    state = lock.status(db, NOW + 20)['exercise']
+    assert state['met'] and all(i['done'] < i['target'] or i['target'] <= 4 for i in state['items'])
+    lock.lift(db, 'review', stop_at=STOP, now=NOW + 20)
+
+
+def _complete_step_zero(db, reps_for):
+    """Log reps_for(target) of every step-0 item, unlock, and return the plan's items."""
+    for item in exercise.progress(db, DAY, 0, NOW - 3600, NOW)['items']:
+        log(item['name'], reps_for(item['target']), NOW + 5)
+    lock.lift(db, 'review', stop_at=STOP, now=NOW + 20)
+    return json.loads(db.execute('SELECT items FROM gaming_exercise_plans WHERE step=0').fetchone()['items'])
+
+
+def test_completion_records_what_was_done():
+    items = _complete_step_zero(get_db(), lambda t: t + 3)
+    assert all(i['done'] == i['target'] + 3 for i in items)
+
+
+def test_a_plan_done_short_of_the_full_target_holds_it():
+    db = get_db()
+    items = _complete_step_zero(db, exercise.needed)
+    plans = exercise._before(db, '2026-11-12', 0)
+    for item in items:
+        if exercise.needed(item['target']) < item['target']:
+            assert exercise._target(plans, item['name'], None) == item['target']
+
+
+def test_doing_more_starts_the_next_target_from_what_was_done_capped():
+    db = get_db()
+    items = _complete_step_zero(db, lambda t: t + 2)
+    plans = exercise._before(db, '2026-11-12', 0)
+    for item in items:
+        base = item['target'] + 2
+        assert exercise._target(plans, item['name'], None) == base + max(1, round(base * exercise.PROGRESSION))
+    # A typo of 500 reps is held to OVERSHOOT_CAP times the target.
+    plan = {'completed_at': NOW, 'items': json.dumps([{'name': 'push up', 'target': 10, 'done': 500}])}
+    assert exercise._target([plan], 'push up', None) == 15 + max(1, round(15 * exercise.PROGRESSION))
+
+
+# --- logging from the card ---------------------------------------------------------
+
+def card_state(db, at=NOW + 5):
+    return lock.status(db, at)['exercise']
+
+
+def test_the_card_logs_a_real_workout_set_and_counts_it():
+    db = get_db()
+    item = card_state(db)['items'][0]
+    state = lock.log_exercise(db, item['name'], item['target'], now=NOW + 5)
+    after = next(i for i in state['items'] if i['name'] == item['name'])
+    assert after['met'] and after['done'] == item['target'] and after['logged'] == item['target']
+    row = db.execute('SELECT e.name_canonical, s.reps, w.location_type FROM workout_sets s'
+                     ' JOIN workout_exercises e ON e.id = s.exercise_id'
+                     ' JOIN workout_sessions w ON w.id = e.session_id').fetchone()
+    assert (row['name_canonical'], row['reps'], row['location_type']) == (item['name'], item['target'], 'unassigned')
+
+
+def test_typing_reps_replaces_what_the_card_logged_and_zero_takes_it_back():
+    db = get_db()
+    item = card_state(db)['items'][0]
+    lock.log_exercise(db, item['name'], 3, now=NOW + 5)
+    state = lock.log_exercise(db, item['name'], item['target'] + 4, now=NOW + 6)
+    after = next(i for i in state['items'] if i['name'] == item['name'])
+    assert after['done'] == item['target'] + 4
+    assert db.execute('SELECT COUNT(*) FROM workout_sets').fetchone()[0] == 1
+    state = lock.log_exercise(db, item['name'], 0, now=NOW + 7)
+    after = next(i for i in state['items'] if i['name'] == item['name'])
+    assert after['done'] == 0 and after['logged'] is None and not after['met']
+    # The card's session went with its last set.
+    assert db.execute('SELECT COUNT(*) FROM workout_sessions').fetchone()[0] == 0
+
+
+def test_unticking_spares_sets_logged_in_the_workout_log():
+    db = get_db()
+    item = card_state(db)['items'][0]
+    log(item['name'], 2, NOW + 4)
+    lock.log_exercise(db, item['name'], item['target'], now=NOW + 5)
+    state = lock.log_exercise(db, item['name'], 0, now=NOW + 6)
+    after = next(i for i in state['items'] if i['name'] == item['name'])
+    assert after['done'] == 2
+    assert db.execute('SELECT COUNT(*) FROM workout_sets').fetchone()[0] == 1
+
+
+def test_unticking_keeps_a_shared_session_and_drops_only_its_line():
+    from backend.lifestyle import capture
+    from backend.lifestyle.quick_entry import parse_entry
+    db = get_db()
+    capture.store_entry(db, parse_entry('lunges 10'), 'lunges 10', NOW + 1, NOW + 1)
+    item = card_state(db)['items'][0]
+    lock.log_exercise(db, item['name'], 7, now=NOW + 5)
+    session_row = db.execute('SELECT raw_text FROM workout_sessions').fetchone()
+    assert session_row['raw_text'].endswith(f"{item['label'].lower()} 7")
+    lock.log_exercise(db, item['name'], 0, now=NOW + 6)
+    assert db.execute('SELECT raw_text FROM workout_sessions').fetchone()['raw_text'] == 'lunges 10'
+
+
+def test_the_card_can_only_log_the_next_steps_items():
+    db = get_db()
+    with pytest.raises(ValueError, match='not part of'):
+        lock.log_exercise(db, 'not an exercise', 5, now=NOW + 5)
+    item = card_state(db)['items'][0]
+    with pytest.raises(ValueError, match='earlier step'):
+        lock.log_exercise(db, item['name'], 5, step=3, now=NOW + 5)
+    for bad in (-1, 1001, 2.5, True, '5', None):
+        with pytest.raises(ValueError, match='reps'):
+            lock.log_exercise(db, item['name'], bad, now=NOW + 5)
+
+
+def test_the_route_logs_and_unticks(client, monkeypatch):
+    monkeypatch.setattr(lock, '_now', lambda now=None: NOW + 5 if now is None else now)
+    db = get_db()
+    item = card_state(db)['items'][0]
+    res = client.put('/api/gaming/exercise', json={'name': item['name'], 'reps': item['target'], 'step': 0})
+    assert res.status_code == 200, res.get_json()
+    assert next(i for i in res.get_json()['items'] if i['name'] == item['name'])['met']
+    res = client.put('/api/gaming/exercise', json={'name': item['name'], 'reps': 0})
+    assert not next(i for i in res.get_json()['items'] if i['name'] == item['name'])['met']
+    assert client.put('/api/gaming/exercise', json={'reps': 3}).status_code == 400
 
 
 def test_every_extra_hour_costs_a_fresh_exercise_that_differs_from_the_last():

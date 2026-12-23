@@ -5,8 +5,14 @@ import {
   type DelegateProposalRecord,
   type GamingChoice,
   type GamingExercise,
+  type GamingExerciseItem,
 } from '../../hooks/api';
-import { duration, exerciseLine } from '../../lib/gamingLock';
+import {
+  duration,
+  exerciseLine,
+  exerciseRepsHint,
+  parseReps,
+} from '../../lib/gamingLock';
 import { ExerciseHowTo } from '../ExerciseGuide';
 import { CategoryTagPicker } from '../Calendar/EventFormFields';
 import {
@@ -827,17 +833,20 @@ function GamingFields({
   set: (patch: Record<string, unknown>) => void;
 }) {
   const queryClient = useQueryClient();
-  const [finished, setFinished] = useState<string[]>([]);
+  // To-dos ticked (true) or unticked (false) here since the card was drawn.
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const [problem, setProblem] = useState<string | null>(null);
   const finish = useMutation({
-    mutationFn: (c: GamingChoice) =>
+    mutationFn: ({ c, done }: { c: GamingChoice; done: boolean }) =>
       c.kind === 'chat_todo'
-        ? api.chatTodos.update(c.id, { done: true })
+        ? api.chatTodos.update(c.id, { done })
         : c.kind === 'habit'
-          ? api.tasks.complete(c.id)
-          : api.todos.update(c.id, { done: true }),
-    onSuccess: (_, c) => {
-      setFinished(f => [...f, c.id]);
+          ? done
+            ? api.tasks.complete(c.id)
+            : api.tasks.uncomplete(c.id)
+          : api.todos.update(c.id, { done }),
+    onSuccess: (_, { c, done }) => {
+      setToggled(t => ({ ...t, [c.id]: done }));
       setProblem(null);
       queryClient.invalidateQueries({ queryKey: ['todos'] });
       queryClient.invalidateQueries({ queryKey: ['chatTodos'] });
@@ -845,22 +854,127 @@ function GamingFields({
     },
     onError: e => setProblem(e instanceof Error ? e.message : String(e)),
   });
+  // The exercise as the last log answered it, until the chat redraws the card.
+  const staged = data.exercise as GamingExercise | undefined;
+  const [logged, setLogged] = useState<{
+    from: GamingExercise | undefined;
+    now: GamingExercise;
+  } | null>(null);
+  const exercise = logged && logged.from === staged ? logged.now : staged;
+  const [repsText, setRepsText] = useState<Record<string, string>>({});
+  const logExercise = useMutation({
+    mutationFn: ({ name, reps }: { name: string; reps: number }) =>
+      api.gaming.logExercise(name, reps, exercise?.step),
+    onSuccess: (now, { name }) => {
+      setLogged({ from: staged, now });
+      setRepsText(t => {
+        const next = { ...t };
+        delete next[name];
+        return next;
+      });
+      setProblem(null);
+      // Redraw every card and the workout log from the server.
+      queryClient.invalidateQueries({ queryKey: ['chat'] });
+      queryClient.invalidateQueries({ queryKey: ['gaming'] });
+      queryClient.invalidateQueries({ queryKey: ['lifestyle'] });
+    },
+    onError: e => setProblem(e instanceof Error ? e.message : String(e)),
+  });
+  const busy = finish.isPending || logExercise.isPending;
   const choices = gamingChoices(data);
   const required = gamingChoices(data, 'required');
-  const exercise = data.exercise as GamingExercise | undefined;
   const tick = (c: GamingChoice) => {
-    const done = !!c.done || finished.includes(c.id);
+    const done = toggled[c.id] ?? !!c.done;
     return (
       <button
         key={c.id}
         type="button"
-        onClick={() => finish.mutate(c)}
-        disabled={done || finish.isPending}
-        className="flex w-full items-center gap-2 text-left text-sm disabled:opacity-60"
+        onClick={() => finish.mutate({ c, done: !done })}
+        disabled={busy}
+        aria-pressed={done}
+        title={done ? 'Mark it not done' : 'Mark it done'}
+        className={`flex w-full items-center gap-2 text-left text-sm disabled:opacity-60 ${done ? 'opacity-60' : ''}`}
       >
         <span aria-hidden>{done ? '☑' : '☐'}</span>
         {choiceLabel(c)}
       </button>
+    );
+  };
+  /** One exercise: a box that logs the target as asked (or takes back what
+   *  the card logged), a reps field for what was really done (80% of the
+   *  target counts, more is better), and how to do it while it is owed.
+   *  Mirrors `exerciseRow` in the iOS app's ChatCards.swift. */
+  const exerciseRow = (i: GamingExerciseItem) => {
+    const saved = i.logged != null ? String(i.logged) : '';
+    const field = repsText[i.name] ?? saved;
+    const typed = parseReps(field);
+    const canUntick = i.logged != null;
+    const needed = i.needed ?? i.target;
+    const changed = typed != null && field !== saved;
+    return (
+      <div key={i.name} className="space-y-1">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-testid="gaming-exercise-tick"
+            aria-pressed={i.met}
+            disabled={busy || (i.met && !canUntick)}
+            title={
+              canUntick
+                ? 'Take back the reps this card logged'
+                : i.met
+                  ? undefined
+                  : `Log ${i.target} reps`
+            }
+            onClick={() =>
+              logExercise.mutate({
+                name: i.name,
+                reps: canUntick ? 0 : i.target,
+              })
+            }
+            className={`flex flex-1 items-center gap-2 text-left text-sm disabled:cursor-default ${i.met ? 'opacity-60' : ''}`}
+          >
+            <span aria-hidden>{i.met ? '☑' : '☐'}</span> {exerciseLine(i)}
+          </button>
+          <form
+            className="flex items-center gap-1"
+            onSubmit={e => {
+              e.preventDefault();
+              if (changed && typed != null)
+                logExercise.mutate({ name: i.name, reps: typed });
+            }}
+          >
+            <input
+              type="text"
+              inputMode="numeric"
+              placeholder="reps"
+              aria-label={`Reps of ${i.label}`}
+              value={field}
+              onChange={e =>
+                setRepsText(t => ({ ...t, [i.name]: e.target.value }))
+              }
+              className={`${fieldClass} w-16 text-right`}
+            />
+            {changed && (
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded px-2 py-0.5 text-xs border border-white/20 disabled:opacity-50"
+              >
+                Log
+              </button>
+            )}
+          </form>
+        </div>
+        {changed && typed != null && typed > 0 && (
+          <p
+            className={`text-xs ${typed >= needed ? 'text-[var(--color-text-muted)]' : 'text-amber-400'}`}
+          >
+            {exerciseRepsHint(typed, i.target, needed)}
+          </p>
+        )}
+        {i.guide && !i.met && <ExerciseHowTo guide={i.guide} />}
+      </div>
     );
   };
   return (
@@ -905,16 +1019,9 @@ function GamingFields({
           <p className="text-xs font-medium">
             {exercise.met
               ? 'Exercise done:'
-              : 'Do this exercise (log it in your workouts):'}
+              : 'Do this exercise — tick it, or type the reps you did:'}
           </p>
-          {exercise.items.map(i => (
-            <div key={i.name} className="space-y-1">
-              <p className={`text-sm ${i.met ? 'opacity-60' : ''}`}>
-                <span aria-hidden>{i.met ? '☑' : '☐'}</span> {exerciseLine(i)}
-              </p>
-              {i.guide && !i.met && <ExerciseHowTo guide={i.guide} />}
-            </div>
-          ))}
+          {exercise.items.map(exerciseRow)}
         </div>
       )}
       {problem && <p className="text-xs text-red-400">{problem}</p>}

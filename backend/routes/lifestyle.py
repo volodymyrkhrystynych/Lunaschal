@@ -14,7 +14,6 @@ import re
 import time
 from datetime import date as date_cls, timedelta
 from io import BytesIO
-from threading import RLock
 from types import SimpleNamespace
 
 from flask import Blueprint, jsonify, request, send_file
@@ -27,7 +26,7 @@ from backend.capture_time import optional_capture_time
 from backend.db.connection import build_update, get_db, row_to_dict
 from backend.day_boundary import day_key_for
 from backend.imaging import HEIC_EXTS, transcode_to_jpeg
-from backend.lifestyle import pomodoro, storage
+from backend.lifestyle import capture, pomodoro, storage
 from backend.lifestyle.activity import is_activity_type, summarize_day
 from backend.lifestyle.exercises import canonicalize, display_name
 from backend.lifestyle.quick_entry import parse_entry
@@ -103,7 +102,6 @@ _SESSION_COLS = (
     'notes, parse_status, created_at, updated_at'
 )
 
-_capture_lock = RLock()
 
 
 @bp.get('/workouts/recent-exercises')
@@ -164,56 +162,13 @@ def capture_workout_entry():
     # A capture time from the future is a wrong clock, not a plan.
     now = min(captured_at, clock) if captured_at is not None else clock
     # Separate capture time from updated_at: rating a workout never extends it.
-    with _capture_lock:
+    # The lock spans the replay check too, so a doubled upload stores once.
+    with capture.LOCK:
         replay = _replayed_entry(db, entry_id) if entry_id else None
         if replay:
             row = db.execute(f'SELECT {_SESSION_COLS} FROM workout_sessions WHERE id=?', (replay[0],)).fetchone()
             return jsonify({'session': _sessions_with_exercises(db, [row])[0], 'exercise': replay[1] or entry['name']}), 201
-        session = None
-        if entry['kind'] == 'strength':
-            session = db.execute(
-                "SELECT * FROM workout_sessions WHERE capture_kind='strength' "
-                'AND ended_at > ? AND ended_at <= ? ORDER BY ended_at DESC LIMIT 1',
-                (now - 3600, now),
-            ).fetchone()
-        try:
-            if session:
-                sid = session['id']
-                db.execute(
-                    'UPDATE workout_sessions SET ended_at=?, updated_at=?, duration_minutes=?, '
-                    "raw_text=COALESCE(raw_text, '') || char(10) || ? WHERE id=?",
-                    (now, clock, (now - session['started_at']) // 60, raw_text, sid),
-                )
-            else:
-                sid = entry_id if entry_id and entry['kind'] == 'outdoor' else str(ULID())
-                start = now - (entry['duration'] or 0) * 60
-                db.execute(
-                    'INSERT INTO workout_sessions '
-                    '(id,date,location_type,raw_text,parse_status,created_at,updated_at,capture_kind,started_at,ended_at,duration_minutes) '
-                    "VALUES (?,?,?,?, 'done',?,?,?,?,?,?)",
-                    (sid, day_key_for(start), 'outside' if entry['kind'] == 'outdoor' else 'unassigned',
-                     raw_text,
-                     now, clock, entry['kind'], start, now, entry['duration']),
-                )
-            ex = db.execute('SELECT id FROM workout_exercises WHERE session_id=? AND name_canonical=?',
-                            (sid, entry['name'])).fetchone()
-            if ex:
-                eid = ex['id']
-                db.execute('UPDATE workout_exercises SET logged_at=? WHERE id=?', (now, eid))
-            else:
-                eid = str(ULID())
-                db.execute('INSERT INTO workout_exercises (id,session_id,name_raw,name_canonical,position,logged_at) '
-                           'VALUES (?,?,?,?,(SELECT COUNT(*) FROM workout_exercises WHERE session_id=?),?)',
-                           (eid, sid, entry['raw_name'], entry['name'], sid, now))
-            if entry['kind'] == 'strength':
-                db.execute('INSERT INTO workout_sets (id,exercise_id,weight,reps,set_order) '
-                           'VALUES (?,?,?,?,(SELECT COUNT(*) FROM workout_sets WHERE exercise_id=?))',
-                           (entry_id or str(ULID()), eid, entry['weight'], entry['reps'], eid))
-            db.execute('UPDATE workout_exercises SET logged_order=(SELECT COALESCE(MAX(logged_order),0)+1 FROM workout_exercises) WHERE id=?', (eid,))
-            db.commit()
-        except Exception:
-            db.rollback()
-            raise
+        sid = capture.store_entry(db, entry, raw_text, now, clock, entry_id)
     row = db.execute(f'SELECT {_SESSION_COLS} FROM workout_sessions WHERE id=?', (sid,)).fetchone()
     return jsonify({'session': _sessions_with_exercises(db, [row])[0], 'exercise': entry['name']}), 201
 
