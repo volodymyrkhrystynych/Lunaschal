@@ -140,6 +140,22 @@ final class GamingLockTests: XCTestCase {
         XCTAssertEqual(items[1].repsFieldText, "")
     }
 
+    func testSkipPointsDecodeFromTheStatusAndTheCard() throws {
+        let s = try status(#"{"day": "2026-11-11", "applies": true, "workday": true, "locked": true, "skips": {"week": "2026-11-09", "allowance": 3, "used": 1, "left": 2, "history": [{"week": "2026-11-09", "allowance": 3, "used": 1}, {"week": "2026-11-02", "allowance": 3, "used": 3}], "reason": "Fewer skips for a while.", "changedAt": 1794437000}, "# + settings + "}")
+        XCTAssertEqual(s.skips?.left, 2)
+        XCTAssertEqual(s.skips?.history.map(\.used), [1, 3])
+        XCTAssertEqual(s.skips?.reason, "Fewer skips for a while.")
+        XCTAssertEqual(s.skips?.line, "2 of 3 skip points left this week")
+        let card = ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "unlock_gaming", "data": {"choices": [], "skips": {"left": 0, "allowance": 1}}}"#)!)!
+        XCTAssertEqual(card.gamingSkips, GamingCardSkips(left: 0, allowance: 1))
+        XCTAssertEqual(card.gamingSkips?.canSkip, false)
+        XCTAssertEqual(card.gamingSkips?.line, "0 of 1 skip point left this week")
+        XCTAssertEqual(GamingCardSkips(left: 0, allowance: 0).line, "No skip points this week")
+        // A server from before skip points sends neither.
+        XCTAssertNil(try status(#"{"day": "2026-11-11", "applies": true, "locked": true, "# + settings + "}").skips)
+        XCTAssertNil(ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "unlock_gaming", "data": {}}"#)!)!.gamingSkips)
+    }
+
     func testTypedRepsParseAndExplainThemselves() {
         XCTAssertEqual(GamingExerciseItem.reps(from: " 12 "), 12)
         XCTAssertEqual(GamingExerciseItem.reps(from: "0"), 0)

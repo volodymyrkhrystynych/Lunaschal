@@ -1096,6 +1096,29 @@ CREATE TABLE IF NOT EXISTS gaming_exercise_sets (
 );
 CREATE INDEX IF NOT EXISTS idx_gaming_exercise_sets_step ON gaming_exercise_sets(day, step, name);
 
+-- Skip points (backend/gaming/skips.py): one row per step of game time bought
+-- without its to-do, exercise or required habits. `week` is the Monday of the
+-- 4am day, so a week's use is one indexed count.
+CREATE TABLE IF NOT EXISTS gaming_skips (
+    id TEXT PRIMARY KEY,
+    day TEXT NOT NULL,
+    week TEXT NOT NULL,
+    step INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gaming_skips_day ON gaming_skips(day);
+
+-- Every change the agent made to the weekly skip allowance, with its reason.
+-- The allowance of a week is the newest row from that week or before; none
+-- means skips.DEFAULT_ALLOWANCE. Never updated, only added to.
+CREATE TABLE IF NOT EXISTS gaming_skip_allowances (
+    id TEXT PRIMARY KEY,
+    week TEXT NOT NULL,
+    allowance INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    set_at INTEGER NOT NULL
+);
+
 -- One row per moment the coach considered a reminder (backend/coach/engine.py):
 -- planned for a slot, then sent, held back (the randomized no-send control, or
 -- the policy judging a send not worth it) or skipped (already logged, quiet

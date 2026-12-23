@@ -3258,6 +3258,13 @@ def seed_coach(db):
                (card_set, card_exercise))
     db.execute("INSERT INTO gaming_exercise_sets (set_id,day,step,name,reps,created_at) VALUES (?,?,0,'push up',8,?)",
                (card_set, today_key(1), ts(1)))
+    # A skip point spent on an hour two days ago (backend/gaming/skips.py), and the
+    # agent's one change to the allowance, with the reason Settings shows.
+    from backend.gaming.skips import week_of
+    db.execute('INSERT INTO gaming_skips (id,day,week,step,created_at) VALUES (?,?,?,1,?)',
+               (new_id(), today_key(2), week_of(today_key(2)), ts(2)))
+    db.execute('INSERT INTO gaming_skip_allowances (id,week,allowance,reason,set_at) VALUES (?,?,2,?,?)',
+               (new_id(), week_of(today_key(3)), 'Three skips used two weeks running; trying two.', ts(3)))
     # Sized-up to-dos and habits (backend/ai/todo_assessment.py), so the gaming
     # card has minutes to show and the Todos list has its estimates: one judged
     # unimportant, never offered, and one sized by hand.

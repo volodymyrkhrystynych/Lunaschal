@@ -7,6 +7,7 @@ import {
   acceptableReason,
   exerciseLine,
   gamingSummary,
+  skipsLine,
   toggleDay,
 } from '@/lib/gamingLock';
 
@@ -43,6 +44,10 @@ export function GamingLockSection() {
 
   const extend = useMutation({
     mutationFn: (choice: GamingChoice) => api.gaming.extend(choice),
+    onSuccess: store,
+  });
+  const skipHour = useMutation({
+    mutationFn: () => api.gaming.skipForHour(),
     onSuccess: store,
   });
 
@@ -151,6 +156,43 @@ export function GamingLockSection() {
           {extend.error && (
             <p className="text-xs text-red-400">{extend.error.message}</p>
           )}
+        </div>
+      )}
+      {status.session?.canExtend && !!status.skips?.left && (
+        <div className="space-y-1">
+          <button
+            type="button"
+            disabled={skipHour.isPending}
+            onClick={() => skipHour.mutate()}
+            className="block text-left text-xs underline disabled:opacity-50"
+          >
+            Another hour with a skip point
+          </button>
+          {skipHour.error && (
+            <p className="text-xs text-red-400">{skipHour.error.message}</p>
+          )}
+        </div>
+      )}
+      {status.skips && (
+        <div className="text-xs space-y-0.5" data-testid="gaming-skips">
+          <p>{skipsLine(status.skips)}</p>
+          {status.skips.reason && (
+            <p className="text-[var(--color-text-muted)]">
+              Coach: {status.skips.reason}
+            </p>
+          )}
+          <p className="text-[var(--color-text-muted)]">
+            Earlier weeks:{' '}
+            {status.skips.history
+              .slice(1)
+              .map(w => `${w.used}/${w.allowance}`)
+              .join(', ')}
+          </p>
+          <p className="text-[var(--color-text-muted)]">
+            A skip point, spent on a gaming card, buys that unlock or hour
+            without its habits, to-do or exercise. Your coach sets how many you
+            get each week from how you use them — ask in the chat.
+          </p>
         </div>
       )}
       {status.locked &&

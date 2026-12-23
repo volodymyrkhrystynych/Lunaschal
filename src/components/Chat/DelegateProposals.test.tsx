@@ -990,3 +990,48 @@ describe('the exercise a gaming card costs', () => {
     expect(tick.disabled).toBe(true);
   });
 });
+
+describe('skip points on a gaming card', () => {
+  const card = (
+    skips: { left: number; allowance: number } | undefined
+  ): DelegateProposalRecord => ({
+    id: 'g1',
+    kind: 'extend_gaming',
+    status: 'pending',
+    data: {
+      day: '2026-11-11',
+      choices: [{ kind: 'todo', id: 't1', title: 'Dishes' }],
+      skips,
+    },
+  });
+
+  it('spends a point on accept and hides what the step would cost', async () => {
+    resolveProposal().mockResolvedValue({
+      proposal: {
+        id: 'g1',
+        kind: 'extend_gaming',
+        status: 'accepted',
+        data: {},
+      },
+    });
+    renderProposals([card({ left: 2, allowance: 3 })]);
+    expect(screen.getByText(/2 of 3 skip points left this week/)).toBeTruthy();
+    expect(screen.getByText('Dishes')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(/Use a skip point/));
+    expect(screen.queryByText('Dishes')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Another hour' }));
+    await waitFor(() => expect(resolveProposal()).toHaveBeenCalled());
+    expect(resolveProposal().mock.calls[0][3]).toMatchObject({ skip: true });
+  });
+
+  it('cannot spend a point when none are left', () => {
+    renderProposals([card({ left: 0, allowance: 2 })]);
+    const box = screen.getByLabelText(/Use a skip point/) as HTMLInputElement;
+    expect(box.disabled).toBe(true);
+  });
+
+  it('shows no switch from a server without skip points', () => {
+    renderProposals([card(undefined)]);
+    expect(screen.queryByLabelText(/Use a skip point/)).toBeNull();
+  });
+});

@@ -52,6 +52,17 @@ TOOLS = [
           'else changes, with what is still open. It puts the right gaming card in front of them — Unlock '
           'gaming on a workday, Start gaming on a day off, Another hour once a session is running — and '
           'nothing changes until they accept it.', {}),
+    _tool('set_gaming_skip_allowance', 'Set how many skip points the user gets each week. A skip point, '
+          'spent on a gaming card, buys that step (the unlock or an hour) without its to-do, exercise or '
+          'required habits. This is your call, not theirs: decide from how they have used them (the '
+          'Skip points line shows this week and earlier weeks). Lower it when skips have become the '
+          'usual way to play rather than the exception for a rough day; raise it when they have '
+          'consistently paid for their time and the allowance is too tight to be useful. Their asking '
+          'for more is not a reason by itself. It applies from this week, can go up by at most one a '
+          'week and down any time, 0 to 7. Give the reason; they will see it.', {
+        'perWeek': {'type': 'integer', 'minimum': 0, 'maximum': 7},
+        'reason': {'type': 'string', 'description': 'Why, in a sentence, citing their use'},
+    }, ['perWeek', 'reason']),
 ]
 TOOL_NAMES = {t['function']['name'] for t in TOOLS}
 
@@ -62,7 +73,8 @@ DECISION_NOTE = (
     'adjust_day_rating only with a reason they gave, and set_habit_cue when they agree to an if-then plan. '
     'When they say they are done with work for the day, ask to play or unlock games, ask for more game '
     'time, or reply to a message about games being closed or time running out, call end_workday before '
-    'answering — every time, even if you called it earlier today.')
+    'answering — every time, even if you called it earlier today. The weekly skip-point allowance is '
+    'yours to set with set_gaming_skip_allowance, from how they use it; never because they asked.')
 
 
 def replies_to_lock_message(conversation_id: str | None, now: int | None = None) -> bool:
@@ -277,6 +289,13 @@ def run_tool(name, args):
                                                        args.get('reason')))), event
         if name == 'end_workday':
             return end_workday(event)
+        if name == 'set_gaming_skip_allowance':
+            from backend.gaming import skips
+            state = skips.set_allowance(get_db(), day_key_for(), args.get('perWeek'), args.get('reason'),
+                                        int(__import__('time').time()))
+            event['title'] = f"{state['allowance']} a week"
+            return json.dumps({'perWeek': state['allowance'], 'usedThisWeek': state['used'],
+                               'leftThisWeek': state['left']}), event
         if name == 'set_habit_cue':
             title = args.get('habit')
             task_id, title = review.resolve_target(get_db(), day_key_for(), 'habit', title)
@@ -331,7 +350,8 @@ def end_workday(event: dict, now: int | None = None):
         result['gaming'] = ('An Another hour card is now in front of the user. Nothing is added until they '
                             'finish one of the listed to-dos and accept it.')
         event['title'] = 'Another hour'
-        data = {'day': day, 'choices': choices, 'stagedAt': now}
+        data = {'day': day, 'choices': choices, 'stagedAt': now, 'skips': _skips_on_card(state)}
+        _say_skips(result, state)
         if owed is not None:
             data['exercise'] = owed
             result['exercise'] = _exercise_say(owed)
@@ -344,6 +364,8 @@ def end_workday(event: dict, now: int | None = None):
     required = gaming_session.required_list(db, day) if open_required else []
     owed = state.get('exercise')
     extra = {'exercise': owed} if owed is not None else {}
+    extra['skips'] = _skips_on_card(state)
+    _say_skips(result, state)
     if owed is not None:
         result['exercise'] = _exercise_say(owed)
     if state['workday']:
@@ -365,6 +387,20 @@ def end_workday(event: dict, now: int | None = None):
         'day': day, 'pauseInference': True, 'required': required, 'stagedAt': now, 'stopAt': None,
         **extra}}
     return json.dumps(result), event
+
+
+def _skips_on_card(state: dict) -> dict | None:
+    """What a gaming card shows of the week's skip points."""
+    s = state.get('skips')
+    return {'left': s['left'], 'allowance': s['allowance']} if s else None
+
+
+def _say_skips(result: dict, state: dict) -> None:
+    s = state.get('skips')
+    if s:
+        result['skipPoints'] = (f"{s['left']} of {s['allowance']} skip points left this week: the card has a "
+                                'switch that spends one to skip what this step costs. Mention it only if '
+                                'they ask how to get round the cost.')
 
 
 def _exercise_say(state: dict) -> str:

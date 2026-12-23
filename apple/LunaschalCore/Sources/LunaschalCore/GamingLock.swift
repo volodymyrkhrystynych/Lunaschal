@@ -183,6 +183,56 @@ public struct GamingExercise: Codable, Equatable {
     }
 }
 
+/// The week's skip points (backend/gaming/skips.py): spending one on a gaming
+/// card buys that step without its to-do, exercise or required habits. The
+/// agent sets the allowance from how they are used; the user can only spend them.
+public struct GamingSkips: Codable, Equatable {
+    public struct Week: Codable, Equatable {
+        /// The Monday of the week, a 4am day key.
+        public var week: String
+        public var allowance: Int
+        public var used: Int
+    }
+
+    public var week: String
+    public var allowance: Int
+    public var used: Int
+    public var left: Int
+    /// This week and the four before it, newest first.
+    public var history: [Week]
+    /// The agent's reason for its latest change, nil until it made one.
+    public var reason: String?
+
+    public init(week: String, allowance: Int, used: Int, left: Int, history: [Week] = [], reason: String? = nil) {
+        self.week = week; self.allowance = allowance; self.used = used; self.left = left
+        self.history = history; self.reason = reason
+    }
+
+    /// "2 of 3 skip points left this week". `skipsLine` in src/lib/gamingLock.ts.
+    public var line: String { GamingCardSkips(left: left, allowance: allowance).line }
+}
+
+/// What a gaming card carries of the week's skip points (`data.skips`).
+public struct GamingCardSkips: Equatable {
+    public var left: Int
+    public var allowance: Int
+
+    public init(left: Int, allowance: Int) { self.left = left; self.allowance = allowance }
+
+    public static func from(_ value: JSONValue?) -> GamingCardSkips? {
+        guard let left = value?["left"]?.int, let allowance = value?["allowance"]?.int else { return nil }
+        return GamingCardSkips(left: left, allowance: allowance)
+    }
+
+    public var canSkip: Bool { left > 0 }
+
+    /// "2 of 3 skip points left this week". `skipsLine` in src/lib/gamingLock.ts.
+    public var line: String {
+        if allowance == 0 { return "No skip points this week" }
+        return "\(left) of \(allowance) skip point\(allowance == 1 ? "" : "s") left this week"
+    }
+}
+
 /// `GET /api/gaming`, and what every gaming route answers with.
 public struct GamingStatus: Codable, Equatable {
     public struct Settings: Codable, Equatable {
@@ -214,6 +264,8 @@ public struct GamingStatus: Codable, Equatable {
     public var requiredHabits: [GamingChoice]?
     /// The exercise the next step costs, with progress; nil when switched off.
     public var exercise: GamingExercise?
+    /// The week's skip points; nil when the lock is off or the server predates them.
+    public var skips: GamingSkips?
     public var settings: Settings
 
     /// Shortest an override reason may be; the server enforces the same.
@@ -307,6 +359,11 @@ extension JournalAPI {
             throw HTTPFailure(status: http.statusCode)
         }
         return exercise
+    }
+
+    /// An hour more for a skip point: no to-do, no exercise.
+    public func skipForGamingHour() async throws -> GamingStatus {
+        try await sendGaming("api/gaming/extend", method: "POST", body: ["skip": true])
     }
 
     public func extendGaming(with choice: GamingChoice?) async throws -> GamingStatus {

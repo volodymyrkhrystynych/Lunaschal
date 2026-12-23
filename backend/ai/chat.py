@@ -319,6 +319,19 @@ def _gaming_lines(db, now: int) -> list[str]:
     state = lock.status(db, now)
     if not state['applies']:
         return []
+    return [line for line in _gaming_state_lines(state) if line] + _skip_lines(db, state)
+
+
+def _skip_lines(db, state: dict) -> list[str]:
+    """The week's skip points and the weeks before, so the agent that sets
+    the allowance can see how it is used (backend/gaming/skips.py)."""
+    from backend.gaming import skips
+    if not state.get('skips'):
+        return []
+    return [skips.say(db, state['day']), '']
+
+
+def _gaming_state_lines(state: dict) -> list[str]:
     current = state['session']
     if state['method'] == 'override':
         return ['Games: already unlocked today (override, no time limit).', '']
