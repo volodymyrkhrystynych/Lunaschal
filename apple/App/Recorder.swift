@@ -6,6 +6,13 @@ import LunaschalCore
 final class Recorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     @Published private(set) var activeID: String?
     @Published private(set) var isStarting = false
+    /// A clip whose microphone is off but which has not been kept or thrown
+    /// away yet (`stopForReview`). Its capture stays on disk as `.recording`
+    /// meanwhile, so a crash here leaves it as an interrupted clip with the
+    /// audio retained, never lost.
+    @Published private(set) var reviewID: String?
+    /// How long the clip under review ran, in seconds.
+    @Published private(set) var reviewLength: TimeInterval = 0
     var onChange: (() -> Void)?
     var onError: ((Error) -> Void)?
     /// A standalone clip that ends sooner than this is thrown away, whatever
@@ -14,6 +21,10 @@ final class Recorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     var minimumLength: TimeInterval?
     /// A clip went that way. Called before `onChange`.
     var onDiscarded: (() -> Void)?
+    /// The Watch: a standalone clip that ends any way but a failure (Stop, an
+    /// incoming call, the recorder running out) is held for Keep / Discard
+    /// instead of being filed. The phone leaves this off.
+    var reviewOnStop = false
     private let store: CaptureStore
     private var recorder: AVAudioRecorder?
     /// The phone's composer records into its draft; the Watch records whole entries.
@@ -46,7 +57,8 @@ final class Recorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private func begin(intoDraft draft: Bool, mode: CaptureMode,
                        ficID: String? = nil, chapterID: String? = nil, entryID: String? = nil,
                        asTodo: Bool = false) async {
-        guard activeID == nil, !isStarting else { return }
+        // A clip waiting for Keep / Discard is decided before another starts.
+        guard activeID == nil, reviewID == nil, !isStarting else { return }
         isStarting = true
         defer { isStarting = false }
         var capture: Capture?
@@ -123,17 +135,74 @@ final class Recorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         onChange?()
     }
 
+    /// Stops the microphone and holds the clip for a decision: `keep()` files
+    /// it as `stop()` would, `discard()` deletes it. The Watch uses this so a
+    /// press made half asleep cannot file hours of nothing. A clip too short to
+    /// have been meant is thrown away at once, with nothing to decide. A draft
+    /// clip (the phone's composer) is not asked about: Save is its keep.
+    func stopForReview() {
+        guard let id = activeID else { return }
+        guard !intoDraft else { stop(); return }
+        activeID = nil
+        // Read first: a stopped recorder reports zero.
+        let length = recorder?.currentTime ?? 0
+        recorder?.stop()
+        recorder = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if isStray(length) {
+            do { try store.discardRecording(id); onDiscarded?() } catch { onError?(error) }
+        } else {
+            // Written down so a relaunch asks again rather than leaving an
+            // interrupted clip for a manual recovery.
+            do { try store.holdForReview(id, length: length) } catch { onError?(error) }
+            reviewLength = length
+            reviewID = id
+        }
+        onChange?()
+    }
+
+    /// After a relaunch: the clip that was waiting for Keep / Discard, if any.
+    func restoreHeldReview() {
+        guard reviewID == nil, activeID == nil, let held = store.heldReview() else { return }
+        reviewLength = held.length
+        reviewID = held.id
+        onChange?()
+    }
+
+    /// Files the clip under review.
+    func keep() {
+        guard let id = reviewID else { return }
+        reviewID = nil
+        store.clearHeldReview()
+        do { try store.finishRecording(id) } catch { onError?(error) }
+        onChange?()
+    }
+
+    /// Deletes the clip under review.
+    func discard() {
+        guard let id = reviewID else { return }
+        reviewID = nil
+        store.clearHeldReview()
+        do { try store.discardRecording(id) } catch { onError?(error) }
+        onChange?()
+    }
+
+    /// The clip ended without anyone pressing Stop.
+    private func endedBySystem() {
+        if reviewOnStop { stopForReview() } else { stop() }
+    }
+
     @objc nonisolated private func interrupted(_ notification: Notification) {
         guard let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
               type == AVAudioSession.InterruptionType.began.rawValue else { return }
-        Task { @MainActor in self.stop() }
+        Task { @MainActor in self.endedBySystem() }
     }
 
     nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
         Task { @MainActor in
             // Ignore the delegate callback from a recording we already stopped.
             guard self.recorder === recorder else { return }
-            if flag { self.stop() }
+            if flag { self.endedBySystem() }
             else { self.fail("Recording stopped unexpectedly. Its original file has been kept.") }
         }
     }

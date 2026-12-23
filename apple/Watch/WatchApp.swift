@@ -62,15 +62,20 @@ final class WatchModel: NSObject, ObservableObject, WCSessionDelegate {
         activityOutbox = activity.root
         super.init()
         try store.recoverInterruptedRecordings()
-        recorder.onChange = { [weak self] in self?.reload(); self?.sendPending(); self?.publishRecording() }
+        recorder.onChange = { [weak self] in
+            self?.reload(); self?.sendPending(); self?.publishRecording(); self?.announceReview()
+        }
         recorder.onError = { [weak self] in self?.message = $0.localizedDescription }
         recorder.minimumLength = ShortRecording.minimum
         recorder.onDiscarded = { [weak self] in self?.warnDiscarded() }
+        recorder.reviewOnStop = true
         reload()
         refreshActivity()
         publishRecording() // clears a status left behind by a crash mid-clip
         WCSession.default.delegate = self
         WCSession.default.activate()
+        // A clip still waiting for Keep / Discard when the app was killed asks again.
+        recorder.restoreHeldReview()
     }
 
     /// Every complication and Control reads one shared entry, so they are
@@ -115,21 +120,55 @@ final class WatchModel: NSObject, ObservableObject, WCSessionDelegate {
     /// it is too short to have been meant. One press does both, from a tile,
     /// the face or a Control.
     func toggleRecording(_ choice: RecordingChoice) async {
-        if recorder.activeID != nil { recorder.stop(); return }
-        guard !recorder.isStarting else { return }
+        // Stopping asks first: the clip is held until Keep or Discard.
+        if recorder.activeID != nil { recorder.stopForReview(); return }
+        guard !recorder.isStarting, recorder.reviewID == nil else { return }
         Self.requestNotificationAuthorization() // for the too-short warning
         recordingChoice = choice
         await recorder.start(mode: choice.mode, asTodo: choice.asTodo)
     }
+
+    /// The clip `announceReview` last posted a notification for.
+    private var announcedReview: String?
+
+    /// A clip stopped with the app out of sight (a Control, a call, the
+    /// recorder running out): say there is a decision waiting. Tapping the
+    /// notification opens the Keep / Discard screen. Once decided, the
+    /// notification is withdrawn, so it never opens the app onto nothing.
+    private func announceReview() {
+        let center = UNUserNotificationCenter.current()
+        guard let id = recorder.reviewID else {
+            if announcedReview != nil {
+                announcedReview = nil
+                center.removeDeliveredNotifications(withIdentifiers: [Self.reviewNotification])
+                center.removePendingNotificationRequests(withIdentifiers: [Self.reviewNotification])
+            }
+            return
+        }
+        guard announcedReview != id, WKApplication.shared().applicationState != .active else { return }
+        announcedReview = id
+        let content = UNMutableNotificationContent()
+        content.title = "Keep or discard this recording?"
+        content.sound = .default
+        center.add(UNNotificationRequest(identifier: Self.reviewNotification, content: content, trigger: nil))
+    }
+
+    private static let reviewNotification = "recording.review"
 
     /// A Record, Transcribe or To-do Control: `on` is the toggle's new value,
     /// so a press that arrives after the clip already stopped does nothing.
     static func toggleRecording(_ choice: RecordingChoice, on: Bool) async throws {
         guard case .success(let model) = startup else { throw RecordingIntentError.needsApp }
         if on == (model.recorder.activeID != nil) { return }
+        if on, model.recorder.reviewID != nil {
+            throw RecorderError.message("Keep or discard the last recording first.")
+        }
+        let before = model.message
         await model.toggleRecording(choice)
         if on, model.recorder.activeID == nil {
-            throw model.message.map { RecorderError.message($0) } ?? RecordingIntentError.needsApp
+            // Only an error this start produced: an older one says nothing about it.
+            let fresh = model.message != before ? model.message : nil
+            throw fresh.map { RecorderError.message($0) } ?? RecordingIntentError.needsApp
         }
     }
 
@@ -166,7 +205,11 @@ final class WatchModel: NSObject, ObservableObject, WCSessionDelegate {
                 try? RecordingStatus.save(status, to: url)
             }
         }
-        if recorder.activeID == nil { recordingChoice = nil; recordingSince = nil }
+        if recorder.activeID == nil {
+            // The choice outlives the stop while its clip waits for Keep / Discard.
+            if recorder.reviewID == nil { recordingChoice = nil }
+            recordingSince = nil
+        }
         else if recordingSince == nil { recordingSince = Date() }
         Self.redraw()
     }
@@ -315,6 +358,11 @@ private struct WatchCaptureView: View {
                 .tag(WatchPage.status)
         }
         .tabViewStyle(.page)
+        .overlay {
+            if recorder.reviewID != nil {
+                WatchReview(recorder: recorder)
+            }
+        }
         .overlay(alignment: .top) {
             if let notice = model.notice {
                 Text(notice)
@@ -373,6 +421,45 @@ private struct WatchCaptureView: View {
     }
 }
 
+/// Shown over everything once a clip is stopped: Keep fills the screen, so it
+/// is the one to hit, and Discard is a small button at the top. The grid's
+/// Record, Transcribe and To-do tiles sit in its lower half, so a tap landing
+/// where one of those was lands on Keep and never throws a clip away.
+private struct WatchReview: View {
+    @ObservedObject var recorder: Recorder
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Button(role: .destructive) { recorder.discard() } label: {
+                Label("Discard", systemImage: "trash")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 30)
+                    .background(Color.red.opacity(0.18), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("review.discard")
+            Button { recorder.keep() } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: "checkmark").font(.system(size: 30, weight: .bold))
+                    Text("Keep").font(.headline)
+                    Text(Duration.seconds(Int(recorder.reviewLength)),
+                         format: .time(pattern: recorder.reviewLength >= 3600 ? .hourMinuteSecond : .minuteSecond))
+                        .font(.footnote).monospacedDigit().opacity(0.8)
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.green, in: RoundedRectangle(cornerRadius: 16))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("review.keep")
+        }
+        .padding(.horizontal, 4)
+        .background(Color.black)
+    }
+}
+
 /// Every action on one screen: work, leisure and mix over the three kinds of
 /// clip. A tile shows its own state, so the grid is also the glance at what
 /// is going.
@@ -427,7 +514,7 @@ private struct WatchGrid: View {
         } caption: {
             if going, let since = model.recordingSince { Text(since, style: .timer) } else { Text(choice.title) }
         }
-        .disabled(!going && (recorder.isStarting || recorder.activeID != nil))
+        .disabled(!going && (recorder.isStarting || recorder.activeID != nil || recorder.reviewID != nil))
     }
 }
 
