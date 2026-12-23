@@ -1083,6 +1083,19 @@ CREATE TABLE IF NOT EXISTS gaming_exercise_plans (
     UNIQUE(day, step)
 );
 
+-- Sets a gaming card logged for an exercise (backend/gaming/exercise.py
+-- set_reps): real rows in workout_sets, listed here so unticking the card
+-- removes exactly what it added and never a set logged in the workout log.
+CREATE TABLE IF NOT EXISTS gaming_exercise_sets (
+    set_id TEXT PRIMARY KEY,
+    day TEXT NOT NULL,
+    step INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    reps INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gaming_exercise_sets_step ON gaming_exercise_sets(day, step, name);
+
 -- One row per moment the coach considered a reminder (backend/coach/engine.py):
 -- planned for a slot, then sent, held back (the randomized no-send control, or
 -- the policy judging a send not worth it) or skipped (already logged, quiet

@@ -3767,6 +3767,12 @@ export interface GamingExerciseItem {
   target: number;
   done: number;
   met: boolean;
+  /** The reps that count as done: 80% of the target, rounded up. Absent from
+   *  a server that predates it, which wanted the whole target. */
+  needed?: number;
+  /** What the card itself logged toward it (its tick or its reps field), so
+   *  the card shows it ticked and can untick it. Null when it logged nothing. */
+  logged?: number | null;
   /** How to do it: a diagram and form cues (backend/gaming/library.py).
    *  Null for an exercise outside the library. */
   guide?: ExerciseGuide | null;
@@ -3898,6 +3904,11 @@ export const api = {
         '/api/gaming/extend',
         choice ? { kind: choice.kind, id: choice.id } : {}
       ),
+    /** Make what a card logged for one of the next step's exercises exactly
+     *  `reps` (0 takes it back). Real workout sets; answers with the step's
+     *  exercise as it now stands. */
+    logExercise: (name: string, reps: number, step?: number) =>
+      put<GamingExercise>('/api/gaming/exercise', { name, reps, step }),
   },
   goals: {
     list: () => get<Goal[]>('/api/goals'),

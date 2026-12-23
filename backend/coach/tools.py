@@ -216,8 +216,9 @@ def answer_note(proposals: list[dict], conversation_id: str | None = None,
                       'Say that the card will not work until they are, and name them.')
     owed = data.get('exercise') if isinstance(data.get('exercise'), dict) else None
     if owed and not owed.get('met'):
-        todo_line += (' They also have to do this exercise, logged in the workout log as they go: '
-                      + _exercise_say(owed) + '. Say it, and that the card will not work until it is done.')
+        todo_line += (' They also have to do this exercise: ' + _exercise_say(owed)
+                      + '. They tick each one on the card, or type the reps they did there (80% of the'
+                      ' number counts, more is better). Say it, and that the card will not work until it is done.')
     paid = bool(done)
     stop_line = (' The card asks when they will stop playing; they pick that on the card.'
                  if card['kind'] != 'extend_gaming' else '')

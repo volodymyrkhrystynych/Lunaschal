@@ -197,11 +197,29 @@ def exercise_state(db, day: str, row: dict | None, now: int | None = None) -> di
     return exercise.progress(db, day, step, min(paid_since(db, day, row), now), now)
 
 
-def check_exercise(db, day: str, row: dict | None, now: int | None = None) -> None:
-    """ValueError naming the exercise still to do before the next step."""
+def check_exercise(db, day: str, row: dict | None, now: int | None = None) -> dict | None:
+    """ValueError naming the exercise still to do before the next step; else
+    the step's exercise state (None when there is none), for `exercise.complete`."""
     state = exercise_state(db, day, row, now)
     if state is not None and not state['met']:
         raise ValueError('Do these exercises first: ' + exercise.left(state))
+    return state
+
+
+def log_exercise(db, name: str, reps: int, step: int | None = None, now: int | None = None) -> dict:
+    """Set what the card logged for one of the next step's exercises to `reps`
+    (0 takes it back) and return the step's exercise state afterwards. `step`,
+    when given, must still be the next step: a card left open across an hour
+    bought must not log toward the wrong one."""
+    now = _now(now)
+    day = day_key_for(now)
+    state = exercise_state(db, day, unlock_row(db, day), now)
+    if state is None:
+        raise ValueError('No exercise is owed right now')
+    if step is not None and step != state['step']:
+        raise ValueError('That exercise was for an earlier step; reopen the card')
+    exercise.set_reps(db, day, state['step'], name, reps, now)
+    return exercise_state(db, day, unlock_row(db, day), now)
 
 
 def next_choices(db, day: str, row: dict | None = None) -> list[dict]:
@@ -275,15 +293,16 @@ def lift(db, method: str, *, reason: str | None = None, stop_at: str | None = No
         stop_at = session.parse_stop(stop_at)
         if session.stop_moment(day, stop_at) <= now:
             raise ValueError('Pick a stop time later than now')
-        if unlock_row(db, day) is None:
-            check_required(db, day)
-            check_exercise(db, day, None, now)
+    state = None
+    if method in ('review', 'start') and unlock_row(db, day) is None:
+        check_required(db, day)
+        state = check_exercise(db, day, None, now)
     first = unlock_row(db, day) is None
     rating = review.draft(day, now)['rating'] if method == 'review' else None
     row = unlock(db, day, method, reason=reason, rating=rating, stop_at=stop_at,
                  earned_by=earned_by, now=now)
     if first and row['method'] != 'override':
-        exercise.complete(db, day, 0, now)
+        exercise.complete(db, day, 0, now, state)
     if row['method'] == 'override':
         review.revise(day, now)
     return status(db, now)
@@ -313,7 +332,7 @@ def extend(db, earned_by: dict, now: int | None = None) -> dict:
         if current['budgetMinutes'] >= current['capMinutes']:
             raise ValueError(f"That's the {current['capMinutes'] // 60} hours for today")
         raise ValueError(f"Your stop time ({current['stopAt']}) comes first")
-    check_exercise(db, day, row, now)
+    state = check_exercise(db, day, row, now)
     step = len(session.extensions(db, day)) + 1
     if earned_by.get('waived'):
         kind, ref, title = 'waived', str(ULID()), None
@@ -324,7 +343,7 @@ def extend(db, earned_by: dict, now: int | None = None) -> dict:
     db.execute('INSERT OR IGNORE INTO gaming_extensions (id, day, source_kind, source_id, title, created_at)'
                ' VALUES (?,?,?,?,?,?)', (str(ULID()), day, kind, ref, title, now))
     db.commit()
-    exercise.complete(db, day, step, now)
+    exercise.complete(db, day, step, now, state)
     return status(db, now)
 
 

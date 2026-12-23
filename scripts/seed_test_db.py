@@ -3243,7 +3243,21 @@ def seed_coach(db):
         db.execute("INSERT INTO gaming_exercise_plans (id,day,step,items,created_at,completed_at) "
                    "VALUES (?,?,?,?,?,?)",
                    (new_id(), today_key(1), step,
-                    json.dumps([{'name': n, 'target': t} for n, t in items]), ts(1), ts(1)))
+                    json.dumps([{'name': n, 'target': t, 'done': t + (2 if n == 'push up' else 0)}
+                                for n, t in items]), ts(1), ts(1)))
+    # Yesterday's push ups were logged from the card's reps field (8, two over the
+    # target): a real workout set, listed in gaming_exercise_sets so unticking
+    # the card would take back exactly that set.
+    card_session, card_exercise, card_set = new_id(), new_id(), new_id()
+    db.execute("INSERT INTO workout_sessions (id,date,location_type,raw_text,parse_status,created_at,updated_at,"
+               "capture_kind,started_at,ended_at) VALUES (?,?,'unassigned','push up 8','done',?,?,'strength',?,?)",
+               (card_session, today_key(1), ts(1), ts(1), ts(1), ts(1)))
+    db.execute('INSERT INTO workout_exercises (id,session_id,name_raw,name_canonical,position,logged_at)'
+               " VALUES (?,?,'push up','push up',0,?)", (card_exercise, card_session, ts(1)))
+    db.execute("INSERT INTO workout_sets (id,exercise_id,weight,reps,set_order) VALUES (?,?,NULL,8,0)",
+               (card_set, card_exercise))
+    db.execute("INSERT INTO gaming_exercise_sets (set_id,day,step,name,reps,created_at) VALUES (?,?,0,'push up',8,?)",
+               (card_set, today_key(1), ts(1)))
     # Sized-up to-dos and habits (backend/ai/todo_assessment.py), so the gaming
     # card has minutes to show and the Todos list has its estimates: one judged
     # unimportant, never offered, and one sized by hand.

@@ -4,7 +4,9 @@ import {
   acceptableReason,
   duration,
   exerciseLine,
+  exerciseRepsHint,
   gamingSummary,
+  parseReps,
   toggleDay,
 } from './gamingLock';
 
@@ -115,9 +117,28 @@ describe('exerciseLine', () => {
   it('shows reps done over the target', () => {
     expect(exerciseLine(item)).toBe('Push up 4/10');
   });
-  it('caps what was done at the target', () => {
+  it('shows reps past the target: more is better', () => {
     expect(exerciseLine({ ...item, done: 14, met: true })).toBe(
-      'Push up 10/10'
+      'Push up 14/10'
     );
+  });
+});
+
+describe('parseReps', () => {
+  it('reads a whole number from 0 to 1000', () => {
+    expect(parseReps(' 12 ')).toBe(12);
+    expect(parseReps('0')).toBe(0);
+    for (const bad of ['', '  ', '-3', '1.5', 'ten', '1001'])
+      expect(parseReps(bad)).toBeNull();
+  });
+});
+
+describe('exerciseRepsHint', () => {
+  // The same four sentences as GamingLockTests.testTypedRepsParseAndExplainThemselves.
+  it('says how typed reps compare with 80% of the target', () => {
+    expect(exerciseRepsHint(7, 10, 8)).toBe('1 short — 8 of 10 counts');
+    expect(exerciseRepsHint(8, 10, 8)).toBe('Counts — 8 of 10 is enough');
+    expect(exerciseRepsHint(10, 10, 8)).toBe('Right on target');
+    expect(exerciseRepsHint(14, 10, 8)).toBe('4 over the target');
   });
 });

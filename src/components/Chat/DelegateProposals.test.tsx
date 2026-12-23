@@ -2,7 +2,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, fireEvent, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { api, type DelegateProposalRecord } from '../../hooks/api';
+import {
+  api,
+  type DelegateProposalRecord,
+  type GamingExerciseItem,
+} from '../../hooks/api';
 import { DelegateProposals } from './DelegateProposals';
 
 vi.mock('../../hooks/api', () => ({
@@ -10,7 +14,8 @@ vi.mock('../../hooks/api', () => ({
     chat: { resolveProposal: vi.fn() },
     todos: { update: vi.fn() },
     chatTodos: { update: vi.fn() },
-    tasks: { complete: vi.fn() },
+    tasks: { complete: vi.fn(), uncomplete: vi.fn() },
+    gaming: { logExercise: vi.fn() },
   },
 }));
 
@@ -693,7 +698,8 @@ describe('unlock_gaming', () => {
     expect((accept as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('shows a to-do finished before asking as already ticked', () => {
+  it('shows a to-do finished before asking as already ticked, and unticks it', async () => {
+    vi.mocked(api.todos.update).mockResolvedValue({ success: true });
     renderProposals([
       {
         id: 'e1',
@@ -710,9 +716,37 @@ describe('unlock_gaming', () => {
     ]);
     const dishes = screen.getByRole('button', { name: /Dishes/ });
     expect(dishes.textContent).toContain('☑');
-    expect((dishes as HTMLButtonElement).disabled).toBe(true);
     const stretch = screen.getByRole('button', { name: /Stretch/ });
     expect(stretch.textContent).toContain('☐');
+    // A tick is not for good: tapping it again marks the to-do not done.
+    fireEvent.click(dishes);
+    await waitFor(() =>
+      expect(api.todos.update).toHaveBeenCalledWith('t1', { done: false })
+    );
+    await waitFor(() => expect(dishes.textContent).toContain('☐'));
+  });
+
+  it('unticks a habit it ticked', async () => {
+    vi.mocked(api.tasks.complete).mockResolvedValue({ success: true });
+    vi.mocked(api.tasks.uncomplete).mockResolvedValue({ success: true });
+    renderProposals([
+      {
+        id: 'e1',
+        kind: 'extend_gaming',
+        status: 'pending',
+        data: {
+          day: '2026-11-11',
+          choices: [{ kind: 'habit', id: 'h1', title: 'Stretch' }],
+        },
+      },
+    ]);
+    const stretch = screen.getByRole('button', { name: /Stretch/ });
+    fireEvent.click(stretch);
+    await waitFor(() => expect(stretch.textContent).toContain('☑'));
+    fireEvent.click(stretch);
+    await waitFor(() =>
+      expect(api.tasks.uncomplete).toHaveBeenCalledWith('h1')
+    );
   });
 
   it('says what the start and extend cards did', () => {
@@ -834,5 +868,125 @@ describe('keep it or let it go', () => {
       },
     ]);
     expect(screen.getByText('need to call the landlord')).toBeTruthy();
+  });
+});
+
+describe('the exercise a gaming card costs', () => {
+  const guide = {
+    id: 'push-up',
+    label: 'Push up',
+    equipment: 'none',
+    muscles: 'Chest, triceps',
+    cues: ['Body in one line'],
+    ground: 90,
+    headR: 5,
+    bellR: 3,
+    frames: [
+      {
+        label: 'Start',
+        head: [20, 60],
+        neck: [26, 62],
+        hip: [60, 70],
+        knee: [75, 78],
+        ankle: [90, 86],
+        toe: [94, 90],
+        elbow: [28, 75],
+        wrist: [28, 90],
+      },
+    ],
+  };
+  const item = (over: Record<string, unknown> = {}) =>
+    ({
+      name: 'push up',
+      label: 'Push up',
+      target: 10,
+      needed: 8,
+      done: 0,
+      met: false,
+      logged: null,
+      guide,
+      ...over,
+    }) as unknown as GamingExerciseItem;
+  const card = (items: GamingExerciseItem[]): DelegateProposalRecord => ({
+    id: 'g1',
+    kind: 'unlock_gaming',
+    status: 'pending',
+    data: {
+      day: '2026-11-11',
+      stopAt: null,
+      choices: [],
+      exercise: { step: 0, day: '2026-11-11', met: false, items },
+    },
+  });
+
+  it('draws how to do each owed exercise', () => {
+    renderProposals([card([item()])]);
+    expect(
+      screen.getByRole('img', { name: /Push up: start positions/ })
+    ).toBeTruthy();
+    expect(screen.getByText('Body in one line')).toBeTruthy();
+  });
+
+  it('ticking logs the target as asked', async () => {
+    vi.mocked(api.gaming.logExercise).mockResolvedValue({
+      step: 0,
+      met: false,
+      items: [item({ done: 10, met: true, logged: 10 })],
+    });
+    renderProposals([card([item()])]);
+    fireEvent.click(screen.getByTestId('gaming-exercise-tick'));
+    await waitFor(() =>
+      expect(api.gaming.logExercise).toHaveBeenCalledWith('push up', 10, 0)
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('gaming-exercise-tick').textContent).toContain(
+        '☑ Push up 10/10'
+      )
+    );
+    expect(
+      (screen.getByLabelText('Reps of Push up') as HTMLInputElement).value
+    ).toBe('10');
+  });
+
+  it('logs typed reps, saying whether they count', async () => {
+    vi.mocked(api.gaming.logExercise).mockResolvedValue({
+      step: 0,
+      met: false,
+      items: [item({ done: 14, met: true, logged: 14 })],
+    });
+    renderProposals([card([item()])]);
+    const reps = screen.getByLabelText('Reps of Push up');
+    fireEvent.change(reps, { target: { value: '7' } });
+    expect(screen.getByText('1 short — 8 of 10 counts')).toBeTruthy();
+    fireEvent.change(reps, { target: { value: '14' } });
+    expect(screen.getByText('4 over the target')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Log' }));
+    await waitFor(() =>
+      expect(api.gaming.logExercise).toHaveBeenCalledWith('push up', 14, 0)
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/Push up 14\/10/)).toBeTruthy()
+    );
+  });
+
+  it('unticking takes back only what the card logged', async () => {
+    vi.mocked(api.gaming.logExercise).mockResolvedValue({
+      step: 0,
+      met: false,
+      items: [item()],
+    });
+    renderProposals([card([item({ done: 9, met: true, logged: 9 })])]);
+    fireEvent.click(screen.getByTestId('gaming-exercise-tick'));
+    await waitFor(() =>
+      expect(api.gaming.logExercise).toHaveBeenCalledWith('push up', 0, 0)
+    );
+  });
+
+  it('cannot untick reps that came from the workout log', () => {
+    renderProposals([card([item({ done: 10, met: true, logged: null })])]);
+    const tick = screen.getByTestId(
+      'gaming-exercise-tick'
+    ) as HTMLButtonElement;
+    expect(tick.disabled).toBe(true);
   });
 });
