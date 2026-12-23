@@ -68,9 +68,30 @@ struct GamingLockScreen: View {
                                 .accessibilityIdentifier("gaming-extend")
                         }
                     }
+                    if let session = status.session, session.canExtend, let skips = status.skips, skips.left > 0 {
+                        Button("Another hour with a skip point") { skipForHour() }
+                            .disabled(busy)
+                            .accessibilityIdentifier("gaming-skip-hour")
+                    }
                     if status.locked && status.session == nil {
                         Button("Unlock without the review…") { overriding = true }
                             .foregroundStyle(.red)
+                    }
+                }
+                if let skips = status.skips {
+                    Section {
+                        Text(skips.line).accessibilityIdentifier("gaming-skips")
+                        if let reason = skips.reason {
+                            Text("Coach: \(reason)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        ForEach(skips.history.dropFirst(), id: \.week) { week in
+                            LabeledContent("Week of \(week.week)", value: "\(week.used) of \(week.allowance)")
+                                .font(.caption)
+                        }
+                    } header: {
+                        Text("Skip points")
+                    } footer: {
+                        Text("A skip point, spent on a gaming card, buys that unlock or hour without its habits, to-do or exercise. Your coach sets how many you get each week from how you use them — ask in the chat.")
                     }
                 }
             } else if let problem {
@@ -149,6 +170,21 @@ struct GamingLockScreen: View {
             guard let api = reminders.api else { failure = "Sign in to change the gaming lock."; return }
             do {
                 status = try await api.extendGaming(with: choice)
+            } catch {
+                failure = Self.describe(error)
+            }
+        }
+    }
+
+    /// An hour for a skip point instead of a to-do and the exercise.
+    private func skipForHour() {
+        busy = true
+        failure = nil
+        Task {
+            defer { busy = false }
+            guard let api = reminders.api else { failure = "Sign in to change the gaming lock."; return }
+            do {
+                status = try await api.skipForGamingHour()
             } catch {
                 failure = Self.describe(error)
             }

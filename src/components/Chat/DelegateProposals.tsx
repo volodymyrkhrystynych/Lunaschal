@@ -12,6 +12,7 @@ import {
   exerciseLine,
   exerciseRepsHint,
   parseReps,
+  skipsLine,
 } from '../../lib/gamingLock';
 import { ExerciseHowTo } from '../ExerciseGuide';
 import { CategoryTagPicker } from '../Calendar/EventFormFields';
@@ -881,6 +882,9 @@ function GamingFields({
     onError: e => setProblem(e instanceof Error ? e.message : String(e)),
   });
   const busy = finish.isPending || logExercise.isPending;
+  // The week's skip points: one spent here buys the step without the rest.
+  const skips = data.skips as { left: number; allowance: number } | undefined;
+  const skipping = data.skip === true;
   const choices = gamingChoices(data);
   const required = gamingChoices(data, 'required');
   const tick = (c: GamingChoice) => {
@@ -979,7 +983,29 @@ function GamingFields({
   };
   return (
     <div className="space-y-1.5">
-      {required.length > 0 && kind !== 'extend_gaming' && (
+      {skips && (
+        <label
+          className="flex items-center gap-2 text-sm"
+          data-testid="gaming-skip"
+        >
+          <input
+            type="checkbox"
+            checked={skipping}
+            disabled={!skipping && skips.left <= 0}
+            onChange={e => set({ skip: e.target.checked || undefined })}
+          />
+          Use a skip point
+          <span className="text-xs text-[var(--color-text-muted)]">
+            · {skipsLine(skips)}
+          </span>
+        </label>
+      )}
+      {skipping && (
+        <p className="text-xs text-[var(--color-text-muted)]">
+          Skips the habits, the to-do and the exercise for this step.
+        </p>
+      )}
+      {!skipping && required.length > 0 && kind !== 'extend_gaming' && (
         <div className="space-y-1" data-testid="gaming-required">
           <p className="text-xs font-medium">Do these habits before gaming:</p>
           {required.map(tick)}
@@ -1004,7 +1030,7 @@ function GamingFields({
           </p>
         </>
       )}
-      {choices.length > 0 && (
+      {!skipping && choices.length > 0 && (
         <div className="space-y-1">
           <p className="text-xs font-medium">
             {kind === 'extend_gaming'
@@ -1014,7 +1040,7 @@ function GamingFields({
           {choices.map(tick)}
         </div>
       )}
-      {exercise && exercise.items?.length > 0 && (
+      {!skipping && exercise && exercise.items?.length > 0 && (
         <div className="space-y-1" data-testid="gaming-exercise">
           <p className="text-xs font-medium">
             {exercise.met
@@ -1089,6 +1115,7 @@ function PendingCard({
                 ...data,
                 required: proposal.data.required,
                 exercise: proposal.data.exercise,
+                skips: proposal.data.skips,
               }
             : data
         }

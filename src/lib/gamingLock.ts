@@ -96,3 +96,10 @@ export function toggleDay(days: number[], day: number): number[] {
     days.includes(day) ? days.filter(d => d !== day) : [...days, day]
   ).sort((a, b) => a - b);
 }
+
+/** "2 of 3 skip points left this week". Mirrors `GamingCardSkips.line` in
+ *  the iOS core, word for word. */
+export function skipsLine(s: { left: number; allowance: number }): string {
+  if (s.allowance === 0) return 'No skip points this week';
+  return `${s.left} of ${s.allowance} skip point${s.allowance === 1 ? '' : 's'} left this week`;
+}

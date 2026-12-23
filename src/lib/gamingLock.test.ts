@@ -7,6 +7,7 @@ import {
   exerciseRepsHint,
   gamingSummary,
   parseReps,
+  skipsLine,
   toggleDay,
 } from './gamingLock';
 
@@ -140,5 +141,20 @@ describe('exerciseRepsHint', () => {
     expect(exerciseRepsHint(8, 10, 8)).toBe('Counts — 8 of 10 is enough');
     expect(exerciseRepsHint(10, 10, 8)).toBe('Right on target');
     expect(exerciseRepsHint(14, 10, 8)).toBe('4 over the target');
+  });
+});
+
+describe('skipsLine', () => {
+  // The same sentences as GamingLockTests.testSkipPointsDecodeFromTheStatusAndTheCard.
+  it('says what is left of the week', () => {
+    expect(skipsLine({ left: 2, allowance: 3 })).toBe(
+      '2 of 3 skip points left this week'
+    );
+    expect(skipsLine({ left: 0, allowance: 1 })).toBe(
+      '0 of 1 skip point left this week'
+    );
+    expect(skipsLine({ left: 0, allowance: 0 })).toBe(
+      'No skip points this week'
+    );
   });
 });

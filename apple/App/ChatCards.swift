@@ -83,7 +83,7 @@ private struct PendingCard: View {
             if proposal.isGamingCard {
                 GamingCardFields(resolver: resolver, kind: proposal.kind, choices: proposal.gamingChoices,
                                  required: proposal.gamingRequired,
-                                 exercise: proposal.gamingExercise, data: $data)
+                                 exercise: proposal.gamingExercise, skips: proposal.gamingSkips, data: $data)
             }
             HStack {
                 Spacer()
@@ -371,6 +371,8 @@ private struct GamingCardFields: View {
     /// The exercise this step costs, counted from the workout log; the server
     /// redraws it on every read, so the card shows reps as they are logged.
     var exercise: GamingExercise?
+    /// The week's skip points; one spent here buys the step without the rest.
+    var skips: GamingCardSkips?
     @Binding var data: [String: JSONValue]
     /// To-dos ticked (true) or unticked (false) here since the card was drawn.
     @State private var toggled: [String: Bool] = [:]
@@ -393,6 +395,28 @@ private struct GamingCardFields: View {
                  : "Two hours of play, then an hour per to-do.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        if let skips {
+            Toggle(isOn: Binding(get: { skipping }, set: { data["skip"] = $0 ? .bool(true) : nil })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Use a skip point")
+                    Text(skips.line).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!skips.canSkip && !skipping)
+            .accessibilityIdentifier("gaming-skip")
+            if skipping {
+                Text("Skips the habits, the to-do and the exercise for this step.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        if !skipping { requirements }
+        if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
+    }
+
+    private var skipping: Bool { data["skip"]?.bool == true }
+
+    /// What the step costs when no skip point is spent.
+    @ViewBuilder private var requirements: some View {
         if !required.isEmpty && kind != "extend_gaming" {
             Text("Do these habits before gaming:").font(.caption.weight(.medium))
             ForEach(required) { tick($0, id: "gaming-required") }
@@ -409,7 +433,6 @@ private struct GamingCardFields: View {
                 .onChange(of: self.exercise) { _, _ in logged = nil }
             ForEach(exercise.items) { item in exerciseRow(item, step: exercise.step) }
         }
-        if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
     }
 
     /// One exercise: a box that logs the target as asked (or takes back what
