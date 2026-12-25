@@ -713,6 +713,8 @@ def seed_food(db, recipe_id):
         "UPDATE food_media SET description=?, description_status='done' WHERE id=?",
         ('A plate of noodles with bean sprouts and lime, labelled Pad Thai.', media_id),
     )
+    # One photo the app turned, so the undo control shows in the demo.
+    db.execute('UPDATE food_media SET auto_rotation=1, image_version=1 WHERE id=?', (media_id,))
     db.execute(
         'UPDATE food_entries SET raw_content=?, notes=?, generated_notes=? WHERE id=?',
         ('Ordered the pad tie again.', 'Ordered the pad thai again.',

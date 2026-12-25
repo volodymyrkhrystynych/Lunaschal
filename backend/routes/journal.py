@@ -9,6 +9,7 @@ from pathlib import Path
 from flask import Blueprint, Response, jsonify, request, send_file, stream_with_context
 from ulid import ULID
 from backend import authorship
+from backend import photo_orientation
 from backend.db.connection import build_update, get_db, row_to_dict, search_journal_fts
 from backend.capture_time import optional_capture_time as _optional_capture_time
 from backend.capture_time import parse_capture_time as _parse_capture_time
@@ -983,7 +984,7 @@ _ATTACHMENT_COLS = (
     ' description, description_status, description_error,'
     ' latitude, longitude, exif, source_url, duration_seconds, thumb_path,'
     ' import_status, import_error, captured_at, motion_path, motion_mime,'
-    ' motion_size, created_at'
+    ' motion_size, image_version, auto_rotation, created_at'
 )
 
 
@@ -1002,7 +1003,7 @@ def _attachment_dict(row) -> dict:
     # the moment the link is pasted and has no file until the download lands —
     # handing the client a URL to it then is a broken <video> on every card.
     if row['path']:
-        d['url'] = f'/api/journal/attachments/{row["id"]}/file'
+        d['url'] = photo_orientation.versioned(f'/api/journal/attachments/{row["id"]}/file', row)
     if thumb:
         d['thumbnailUrl'] = f'/api/journal/attachments/{row["id"]}/thumbnail'
     # Stored as text, handed over as an object — a client that got a JSON string
@@ -1237,6 +1238,7 @@ def _store_attachment(
     _notify_subscribers(entry_id)
     if auto_describe:
         _describe_attachment_bg(attachment_id, entry_id, str(path), name)
+    photo_orientation.queue('journal_attachments', attachment_id)
     if auto_caption:
         _transcribe_attachment_bg(attachment_id, entry_id, kind, str(path), name)
     return _attachment_dict(_load_attachment(attachment_id)), None
@@ -1855,17 +1857,16 @@ def rotate_attachment(attachment_id):
         return jsonify({'error': 'Image file not found'}), 404
 
     try:
-        from backend.imaging import rotate_clockwise
-        size = rotate_clockwise(path)
+        photo_orientation.rotate('journal_attachments', attachment_id, path, 1)
     except Exception as e:
         return jsonify({'error': f'Could not rotate image: {e}'}), 422
-
-    db = get_db()
-    db.execute('UPDATE journal_attachments SET size=? WHERE id=?',
-               (size, attachment_id))
-    db.commit()
-    _notify_subscribers(row['entry_id'])
     return jsonify(_attachment_dict(_load_attachment(attachment_id)))
+
+
+@bp.post('/attachments/<attachment_id>/undo-rotation')
+def undo_attachment_rotation(attachment_id):
+    body, status = photo_orientation.undo('journal_attachments', attachment_id)
+    return jsonify(body), status
 
 
 @bp.delete('/attachments/<attachment_id>')

@@ -20,6 +20,13 @@ participant in the app's import graph rather than a leaf of it.
 from backend.ai import jobs
 
 
+@jobs.handler('photo.orient')
+def _photo_orient(target_id, payload):
+    from backend.photo_orientation import orient
+
+    orient(payload['table'], target_id)
+
+
 @jobs.handler('journal.polish')
 def _journal_polish(target_id, payload):
     from backend.routes.journal import _polish_bg

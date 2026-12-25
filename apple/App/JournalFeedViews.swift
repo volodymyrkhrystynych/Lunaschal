@@ -861,8 +861,7 @@ private struct RemoteThumbnail: View {
         }
         .frame(height: height)
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .task(id: item.id) {
-            guard image == nil else { return }
+        .task(id: item.cacheName) {
             if let file = await model.journalMediaFile(item, thumbnail: poster) {
                 image = await Thumbnails.load(file, size: height * 2)
             }
@@ -922,6 +921,13 @@ private struct PhotoViewer: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    if item.autoRotation != 0 {
+                        // Closes on success: the strip behind shows the result.
+                        Button {
+                            Task { if await model.undoRotation(item) { dismiss() } }
+                        } label: { Label("Undo auto-rotate", systemImage: "arrow.uturn.backward") }
+                            .accessibilityIdentifier("photo-undo-rotation")
+                    }
                     Button {
                         Task { copied = await model.copyPhoto(item) }
                     } label: { Label(copied ? "Copied" : "Copy Photo", systemImage: copied ? "checkmark" : "doc.on.doc") }

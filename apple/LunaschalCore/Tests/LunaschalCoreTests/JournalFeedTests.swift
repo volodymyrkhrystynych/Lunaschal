@@ -43,6 +43,23 @@ final class JournalFeedTests: XCTestCase {
         XCTAssertEqual(grouped["e2"]?.last?.sourceURL, "https://youtu.be/x")
     }
 
+    func testARotatedPhotoIsCachedUnderItsNewVersion() {
+        func row(_ collection: String, _ extra: [String: JSONValue]) -> SyncChange {
+            SyncChange(revision: 1, collection: collection, id: "p", deleted: false,
+                       data: ["entryId": .string("e"), "kind": .string("image")].merging(extra) { $1 })
+        }
+        let plain = JournalAttachmentItem(record: row("journal_attachments", [:]))
+        XCTAssertEqual(plain?.cacheName, "p")
+        XCTAssertEqual(plain?.autoRotation, 0)
+        let turned: [String: JSONValue] = ["imageVersion": .number(1), "autoRotation": .number(3)]
+        for item in [JournalAttachmentItem(record: row("journal_attachments", turned)),
+                     JournalAttachmentItem(foodMedia: row("food_media", turned)),
+                     JournalAttachmentItem(spendingMedia: row("spending_media", turned))] {
+            XCTAssertEqual(item?.cacheName, "p.v1")
+            XCTAssertEqual(item?.autoRotation, 3)
+        }
+    }
+
     func testALivePhotoAndAVideoCarryWhatTheFeedDrawsWith() {
         let live = JournalAttachmentItem(record: SyncChange(revision: 1, collection: "journal_attachments", id: "l",
             deleted: false, data: ["entryId": .string("e"), "kind": .string("image"), "hasMotion": .number(1),

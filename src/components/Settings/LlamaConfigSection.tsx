@@ -11,6 +11,7 @@ export function LlamaConfigSection() {
   const [llamaVisionModel, setLlamaVisionModel] = useState('');
   const [llamaAudioModel, setLlamaAudioModel] = useState('');
   const [llamaChatVision, setLlamaChatVision] = useState(false);
+  const [autoRotatePhotos, setAutoRotatePhotos] = useState(true);
   const [message, setMessage] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -35,6 +36,7 @@ export function LlamaConfigSection() {
       setLlamaVisionModel(settings.llamaVisionModel || '');
       setLlamaAudioModel(settings.llamaAudioModel || '');
       setLlamaChatVision(!!settings.llamaChatVision);
+      setAutoRotatePhotos(settings.autoRotatePhotos !== false);
     }
   }, [settings]);
 
@@ -193,6 +195,21 @@ export function LlamaConfigSection() {
                 above.
               </p>
             </div>
+            <div>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={autoRotatePhotos}
+                  onChange={e => setAutoRotatePhotos(e.target.checked)}
+                />
+                Turn sideways photos upright
+              </label>
+              <p className="text-xs text-[var(--color-text-muted)] mt-1">
+                After upload, the chat model checks journal, meal and receipt
+                photos and rotates the ones it is sure about. Needs a vision
+                model selected above. Each rotation can be undone.
+              </p>
+            </div>
             <button
               onClick={() =>
                 updateAI.mutate({
@@ -201,6 +218,7 @@ export function LlamaConfigSection() {
                   llamaVisionModel,
                   llamaAudioModel,
                   llamaChatVision,
+                  autoRotatePhotos,
                 })
               }
               disabled={updateAI.isPending}
