@@ -24,6 +24,11 @@ public struct JournalAttachmentItem: Hashable, Identifiable {
     /// The server has a poster for this video (YouTube, or a frame of an upload).
     public var hasThumb = false
     public var durationSeconds: Int? = nil
+    /// How many times the server has rewritten the file (a rotation). A cached
+    /// copy from an earlier version is out of date.
+    public var imageVersion = 0
+    /// Quarter turns clockwise the server applied by itself; 0 if none.
+    public var autoRotation = 0
 
     public init(id: String, entryID: String, kind: String, name: String = "", mime: String = "",
                 position: Int = 0, sourceURL: String? = nil, importStatus: String? = nil,
@@ -51,7 +56,16 @@ public struct JournalAttachmentItem: Hashable, Identifiable {
         motionMIME = text("motionMime")
         hasThumb = (data["hasThumb"]?.number ?? 0) != 0
         durationSeconds = data["durationSeconds"]?.number.map { Int($0) }
+        readRotation(data)
     }
+
+    mutating func readRotation(_ data: [String: JSONValue]) {
+        imageVersion = Int(data["imageVersion"]?.number ?? 0)
+        autoRotation = Int(data["autoRotation"]?.number ?? 0)
+    }
+
+    /// The name this file is cached under on the device.
+    public var cacheName: String { imageVersion == 0 ? id : "\(id).v\(imageVersion)" }
 
     /// Whether this is a Live Photo the phone can play: an image with its clip.
     public var isLivePhoto: Bool { media == .image && hasMotion }

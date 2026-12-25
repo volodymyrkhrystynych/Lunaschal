@@ -179,6 +179,10 @@ CREATE TABLE IF NOT EXISTS journal_attachments (
     -- it prints the page, so a closed tab lets another claim it.
     archive_client TEXT,
     archive_lease_until INTEGER,
+    -- Rewrites of the file (cache busting), and the quarter turns the app
+    -- applied itself: NULL until judged. backend/photo_orientation.py.
+    image_version INTEGER NOT NULL DEFAULT 0,
+    auto_rotation INTEGER,
     created_at INTEGER NOT NULL
 );
 
@@ -1341,6 +1345,10 @@ CREATE TABLE IF NOT EXISTS food_media (
     description TEXT,
     description_status TEXT NOT NULL DEFAULT 'idle',
     description_error TEXT,
+    -- Rewrites of the file (cache busting), and the quarter turns the app
+    -- applied itself: NULL until judged. backend/photo_orientation.py.
+    image_version INTEGER NOT NULL DEFAULT 0,
+    auto_rotation INTEGER,
     created_at INTEGER NOT NULL
 );
 
@@ -1972,6 +1980,10 @@ CREATE TABLE IF NOT EXISTS spending_media (
     description TEXT,
     description_status TEXT NOT NULL DEFAULT 'idle',
     description_error TEXT,
+    -- Rewrites of the file (cache busting), and the quarter turns the app
+    -- applied itself: NULL until judged. backend/photo_orientation.py.
+    image_version INTEGER NOT NULL DEFAULT 0,
+    auto_rotation INTEGER,
     created_at INTEGER NOT NULL
 );
 

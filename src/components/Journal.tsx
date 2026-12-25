@@ -89,6 +89,7 @@ import {
   spendingAmountLabel,
   spendingTitle,
 } from '../lib/spending';
+import { UndoRotation } from './UndoRotation';
 import { LoadingState, ErrorBanner } from './LoadStates';
 
 // Opened straight from the feed rather than by sending the user to the
@@ -2309,6 +2310,7 @@ const JournalSpendingItem = memo(function JournalSpendingItem({
               ))}
             </div>
           )}
+          <UndoRotation collection="spending" media={photos} />
           <ImageLightbox src={lightbox.src} onClose={lightbox.close} />
         </>
       }
@@ -2378,6 +2380,7 @@ const JournalFoodItem = memo(function JournalFoodItem({
 
           <MealClips media={food.media} />
 
+          <UndoRotation collection="food" media={food.media} />
           {visualMedia(food.media).length > 0 && (
             <div className="flex gap-2 overflow-x-auto pb-1">
               {visualMedia(food.media).map(m =>

@@ -438,6 +438,7 @@ def init_db() -> None:
     _ensure_study_archive_requested(db)
     _ensure_torrent_settings(db)
     _ensure_inference_pause_settings(db)
+    _ensure_photo_orientation(db)
     # Before mobile sync, so a replica bootstrap already carries the spans.
     _ensure_authorship(db)
     _ensure_mobile_sync(db)
@@ -1079,6 +1080,19 @@ def _migrate_spending_entries(db: sqlite3.Connection) -> None:
     db.execute('DROP TABLE spending_logs')
     db.execute('ALTER TABLE spending_logs_new RENAME TO spending_logs')
     db.execute('CREATE INDEX IF NOT EXISTS idx_spending_logs_date ON spending_logs(date)')
+    db.commit()
+
+
+def _ensure_photo_orientation(db: sqlite3.Connection) -> None:
+    """Automatic photo rotation (backend/photo_orientation.py)."""
+    for table in ('journal_attachments', 'food_media', 'spending_media'):
+        cols = {r[1] for r in db.execute(f'PRAGMA table_info({table})')}
+        if 'image_version' not in cols:
+            db.execute(f'ALTER TABLE {table} ADD COLUMN image_version INTEGER NOT NULL DEFAULT 0')
+        if 'auto_rotation' not in cols:
+            db.execute(f'ALTER TABLE {table} ADD COLUMN auto_rotation INTEGER')
+    if 'auto_rotate_photos' not in {r[1] for r in db.execute('PRAGMA table_info(settings)')}:
+        db.execute('ALTER TABLE settings ADD COLUMN auto_rotate_photos INTEGER NOT NULL DEFAULT 1')
     db.commit()
 
 

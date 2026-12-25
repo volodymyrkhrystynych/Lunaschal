@@ -76,6 +76,7 @@ def get_settings():
         # Needs an mmproj on the chat preset — see backend/ai/provider.py.
         'llamaChatVision': bool(s.get('llama_chat_vision', 0)),
         'llmThinking': bool(s.get('llm_thinking', 0)),
+        'autoRotatePhotos': bool(s.get('auto_rotate_photos', 1)),
         'llmMaxTokens': s.get('llm_max_tokens') or 4096,
         # No llmNumCtx: the context window is fixed when llama-server loads the
         # model (ctx-size in llama/presets.ini), not settable per request.
@@ -180,6 +181,7 @@ def update_ai():
         'llamaAudioModel': 'llama_audio_model',
         'llamaChatVision': 'llama_chat_vision',
         'llmThinking': 'llm_thinking',
+        'autoRotatePhotos': 'auto_rotate_photos',
         'llmMaxTokens': 'llm_max_tokens',
         'sttPasteKey': 'stt_paste_key', 'sttVoiceKey': 'stt_voice_key', 'sttJournalKey': 'stt_journal_key',
         'sttScreenshotKey': 'stt_screenshot_key',

@@ -337,6 +337,8 @@ def test_image_upload_auto_captions_when_vision_is_configured(
 ):
     """Captioning used to wait for an explicit press of Transcribe, which meant
     the entry's title — generated from the caption — never saw the photo."""
+    # Only the caption job: rotation queues its own (test_photo_orientation.py).
+    client.patch('/api/settings/ai', json={'autoRotatePhotos': False})
     monkeypatch.setattr(
         images_ai, 'get_provider_config', lambda: {'llama_vision_model': 'qwen36'}
     )

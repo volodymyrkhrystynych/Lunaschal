@@ -564,6 +564,24 @@ public final class JournalAPI: JournalTransport, ReplicaTransport {
         return req
     }
 
+    /// Puts a photo the server rotated by itself back as it was.
+    public func undoRotation(_ item: JournalAttachmentItem) async throws {
+        var req = try request(undoRotationPath(item), method: "POST")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data("{}".utf8)
+        let (data, response) = try await session.data(for: req)
+        try check(data, response)
+    }
+
+    public func undoRotationPath(_ item: JournalAttachmentItem) throws -> String {
+        guard ULID.isValid(item.id) else { throw CaptureError.invalidID }
+        switch item.collection {
+        case "food_media": return "api/food/media/\(item.id)/undo-rotation"
+        case "spending_media": return "api/spending/media/\(item.id)/undo-rotation"
+        default: return "api/journal/attachments/\(item.id)/undo-rotation"
+        }
+    }
+
     /// Put a shared page back in the archive queue — after signing in to the
     /// site in the archiving browser — or re-download a failed video.
     public func retryAttachmentImport(_ id: String) async throws {
