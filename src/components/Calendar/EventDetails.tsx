@@ -1,4 +1,5 @@
 import { useDraftState } from '@/hooks/useDraftState';
+import { ImageLightbox, useLightbox } from '../ImageLightbox';
 import { AuthoredText } from '../AuthoredText';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../hooks/api';
@@ -31,6 +32,7 @@ export function EventDetails({
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
+  const lightbox = useLightbox();
   // 'view' -> 'confirmDelete' asks which occurrences to remove; 'edit' ->
   // 'confirmScope' asks the same about a change. Both questions only exist for
   // a recurring event.
@@ -366,6 +368,27 @@ export function EventDetails({
             </div>
           )}
 
+        {event.mapDay && (
+          <div className="mb-4">
+            <h3 className="text-sm font-medium text-[var(--color-text)] mb-2">
+              Made from your location trail
+            </h3>
+            <button
+              type="button"
+              onClick={() =>
+                lightbox.open(`/api/location/days/${event.mapDay}/map.png`)
+              }
+              className="block w-full"
+            >
+              <img
+                src={`/api/location/days/${event.mapDay}/map.png`}
+                alt={`Map of ${event.mapDay}`}
+                className="w-full rounded-lg"
+              />
+            </button>
+          </div>
+        )}
+
         {event.linkedJournals && event.linkedJournals.length > 0 && (
           <div className="mb-4">
             <h3 className="text-sm font-medium text-[var(--color-text)] mb-2">
@@ -382,21 +405,51 @@ export function EventDetails({
                       <div className="font-medium text-[var(--color-text)]">
                         {journal.title || 'Untitled'}
                       </div>
-                      <div className="text-sm text-[var(--color-text-muted)] line-clamp-2 mt-1">
+                      {/* The entry this event came from is read whole. */}
+                      <div
+                        className={`text-sm text-[var(--color-text-muted)] mt-1 whitespace-pre-wrap ${
+                          journal.id === event.journalId ? '' : 'line-clamp-2'
+                        }`}
+                      >
                         {journal.content}
                       </div>
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        {journal.attachments
+                          ?.filter(a => a.kind === 'image')
+                          .map(a => {
+                            const url = `/api/journal/attachments/${a.id}/file`;
+                            return (
+                              <button
+                                key={a.id}
+                                type="button"
+                                onClick={() => lightbox.open(url)}
+                              >
+                                <img
+                                  src={url}
+                                  alt={a.name}
+                                  loading="lazy"
+                                  className="w-16 h-16 object-cover rounded"
+                                />
+                              </button>
+                            );
+                          })}
+                      </div>
                     </div>
-                    <button
-                      onClick={() =>
-                        unlinkJournal.mutate({
-                          calendarEventId: event.id,
-                          journalEntryId: journal.id,
-                        })
-                      }
-                      className="text-red-400 hover:text-red-300 opacity-0 group-hover:opacity-100 ml-2"
-                    >
-                      Unlink
-                    </button>
+                    {/* A direct link is the event's own column, which this
+                        unlinks nothing from. */}
+                    {journal.id !== event.journalId && (
+                      <button
+                        onClick={() =>
+                          unlinkJournal.mutate({
+                            calendarEventId: event.id,
+                            journalEntryId: journal.id,
+                          })
+                        }
+                        className="text-red-400 hover:text-red-300 opacity-0 group-hover:opacity-100 ml-2"
+                      >
+                        Unlink
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -441,6 +494,8 @@ export function EventDetails({
             </div>
           </div>
         )}
+
+        <ImageLightbox src={lightbox.src} onClose={lightbox.close} />
 
         {/* Anything touching a recurring event has to say *which* occurrences
             it means. Past days are a record of what actually happened, so

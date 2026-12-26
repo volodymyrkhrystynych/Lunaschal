@@ -33,6 +33,10 @@ public struct CalendarEvent: Hashable {
     /// app itself, or a spoken sentence kept as it was heard.
     public var authoredTitle: AuthoredText?
     public var authoredDescription: AuthoredText?
+    /// The journal entry the event is linked to, or was made from.
+    public var journalID: String? = nil
+    /// Set on an event the location trail made: the day whose map shows it.
+    public var mapDay: String? = nil
 
     public init(id: String, title: String, description: String? = nil, date: String, time: String? = nil,
                 endTime: String? = nil, allDay: Bool = false, tags: [String] = [], categoryTags: [String] = [],
@@ -56,6 +60,8 @@ public struct CalendarEvent: Hashable {
                   repeatByweekday: data["repeatByweekday"]?.string, repeatUntil: data["repeatUntil"]?.string)
         authoredTitle = record.authored("title", fallback: .user)
         authoredDescription = record.authored("description", fallback: .user)
+        journalID = data["journalId"]?.string
+        mapDay = data["mapDay"]?.string
     }
 
     public var isSeries: Bool { CalendarExpansion.frequencies.contains(repeatFreq ?? "") }

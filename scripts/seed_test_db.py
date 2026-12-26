@@ -476,6 +476,32 @@ def seed_calendar(db, journal_ids):
          time.strftime('%Y-%m-%d', end_local), time.strftime('%H:%M:%S', end_local),
          captured_start, captured_end),
     )
+    # An event made from an entry's photos (backend/journal/photo_events.py),
+    # with the ledger row that says what the app wrote to it.
+    photo = db.execute(
+        "SELECT entry_id, captured_at FROM journal_attachments WHERE kind='image'"
+        ' AND captured_at IS NOT NULL AND is_screenshot=0 ORDER BY created_at LIMIT 1'
+    ).fetchone()
+    photo_day = day_key_for(photo['captured_at'])
+    start = time.localtime(photo['captured_at'])
+    written = {
+        'title': 'Fixing the drawer',
+        'date': time.strftime('%Y-%m-%d', start),
+        'time': time.strftime('%H:%M', start),
+        'end_time': time.strftime('%H:%M', time.localtime(photo['captured_at'] + 45 * 60)),
+    }
+    photo_event_id = new_id()
+    db.execute(
+        'INSERT INTO calendar_events (id, title, date, time, end_time, journal_id, created_at)'
+        ' VALUES (?, ?, ?, ?, ?, ?, ?)',
+        (photo_event_id, written['title'], written['date'], written['time'],
+         written['end_time'], photo['entry_id'], photo['captured_at']),
+    )
+    db.execute(
+        'INSERT INTO journal_photo_events (entry_id, day, calendar_event_id, written, updated_at)'
+        ' VALUES (?, ?, ?, ?, ?)',
+        (photo['entry_id'], photo_day, photo_event_id, json.dumps(written), photo['captured_at']),
+    )
     # The run's images came through the shortcut, so they carry the flag that
     # gets them the transcribing caption prompt, and the entry has the nightly
     # description the briefing reads in place of its empty body.

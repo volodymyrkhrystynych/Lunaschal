@@ -274,7 +274,10 @@ CREATE TABLE IF NOT EXISTS calendar_events (
     -- emails.classified_at.
     category_tags TEXT,
     classified_at INTEGER,
-    classification_error TEXT
+    classification_error TEXT,
+    -- Set on an event the location trail created: the 4am day whose map shows
+    -- the stay it came from (backend/location/work_calendar.py).
+    map_day TEXT
 );
 
 -- A clip spoken into an event's description. Transcribed in the background after
@@ -305,6 +308,23 @@ CREATE TABLE IF NOT EXISTS calendar_event_exceptions (
     new_end_time TEXT,
     created_at INTEGER NOT NULL,
     UNIQUE(event_id, date)
+);
+
+-- The events made from an entry's photos, one per 4am day they were taken on
+-- (backend/journal/photo_events.py). `written` is what was last put on the
+-- event, so a hand edit is never overwritten; with `calendar_event_id` NULL it
+-- marks an event the user deleted, which is not recreated.
+CREATE TABLE IF NOT EXISTS journal_photo_events (
+    entry_id TEXT NOT NULL REFERENCES journal_entries(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    calendar_event_id TEXT REFERENCES calendar_events(id) ON DELETE SET NULL,
+    written TEXT,
+    words_hash TEXT,
+    -- Start and end the words state, in minutes past the day's 4am.
+    said_start INTEGER,
+    said_end INTEGER,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (entry_id, day)
 );
 
 CREATE TABLE IF NOT EXISTS calendar_journal_links (

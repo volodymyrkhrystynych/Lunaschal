@@ -93,6 +93,22 @@ final class CalendarEventsTests: XCTestCase {
         XCTAssertNil(CalendarEvent(record: skip))
     }
 
+    func testWhereAnAutomaticEventCameFromSurvivesAnEdit() throws {
+        let record = SyncChange(revision: 1, collection: "calendar_events", id: "e1", deleted: false, data: [
+            "id": .string("e1"), "title": .string("Photos"), "date": .string("2026-10-05"),
+            "journalId": .string("j1"), "mapDay": .string("2026-10-05"),
+        ])
+        let event = try XCTUnwrap(CalendarEvent(record: record))
+        XCTAssertEqual(event.journalID, "j1")
+        XCTAssertEqual(event.mapDay, "2026-10-05")
+        var draft = CalendarDraft(editing: event)
+        draft.title = "Park"
+        let overlay = CalendarOverlay(events: [event], exceptions: [], pending: [CalendarOp(change: .update(draft))])
+        XCTAssertEqual(overlay.events.first?.title, "Park")
+        XCTAssertEqual(overlay.events.first?.journalID, "j1")
+        XCTAssertEqual(overlay.events.first?.mapDay, "2026-10-05")
+    }
+
     func testCalendarSyncsOnlyAgainstAServerThatListsBothTables() {
         XCTAssertFalse(CalendarSync.supported(by: ["journal_entries", "calendar_events"]))
         XCTAssertTrue(CalendarSync.supported(by: ["journal_entries", "calendar_events", "calendar_event_exceptions"]))

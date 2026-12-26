@@ -244,9 +244,9 @@ def sync_day(db, day: str, fixes, *, now: float | None = None) -> dict | None:
             # spends a model call on an event whose category is the point.
             db.execute(
                 'INSERT INTO calendar_events (id, title, description, date, time, end_time, created_at,'
-                ' category_tags, classified_at) VALUES (?,?,?,?,?,?,?,?,?)',
+                ' category_tags, classified_at, map_day) VALUES (?,?,?,?,?,?,?,?,?,?)',
                 (event_id, title, 'Recorded from your location trail.', date, start, end, stamp,
-                 json.dumps(['work']), stamp))
+                 json.dumps(['work']), stamp, day))
             authorship.mark_ai(db, 'calendar_events', event_id, 'title', title)
             authorship.mark_ai(db, 'calendar_events', event_id, 'description',
                                'Recorded from your location trail.')
