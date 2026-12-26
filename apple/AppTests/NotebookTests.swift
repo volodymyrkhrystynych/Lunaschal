@@ -997,6 +997,63 @@ final class NotebookNewspaperTests: XCTestCase {
         return try store.checkpoint(paper.id, pages: pages, marked: [1], preview: Data([1]))
     }
 
+    func testAHalfPageGoesUnderItsPageAndLaterInkStaysWithItsOwnPage() async throws {
+        let store = try store()
+        let model = NotebookEditorModel(store: store, notebook: try await pagedIssue(store))
+        let count = model.pageCount
+        let third = model.pageBounds(2)
+        let inked = model.pages[1]
+        model.go(to: 0)
+        model.addSpaceBelow()
+        XCTAssertEqual(model.sheets, [1])
+        XCTAssertEqual(model.current, 1)
+        XCTAssertEqual(model.pageCount, count + 1)
+        XCTAssertEqual(model.pageBounds(1).width, NotebookColumn.width)
+        XCTAssertEqual(model.pageBounds(1).height, (model.pageBounds(0).height / 2).rounded())
+        // Page 2 and its ink moved down one, and page 3 is still page 3's shape.
+        XCTAssertEqual(model.pages[2], inked)
+        XCTAssertEqual(model.marked, [2])
+        XCTAssertEqual(model.pageBounds(3), third)
+        XCTAssertEqual(model.slots.map(\.height), (0..<model.pageCount).map { model.pageBounds($0).height })
+        // A second one goes after the first.
+        model.addSpaceBelow()
+        XCTAssertEqual(model.sheets, [1, 2])
+        XCTAssertEqual(model.name(at: 2), "1 notes 2")
+
+        await model.checkpoint()
+        let reopened = NotebookEditorModel(store: store, notebook: try store.notebook(model.notebook.id))
+        XCTAssertEqual(reopened.sheets, [1, 2])
+        XCTAssertFalse(NotebookPage.isBlank(reopened.pages[3]))
+        XCTAssertEqual(reopened.pageBounds(1), model.pageBounds(1))
+
+        reopened.go(to: 1)
+        reopened.deleteCurrentPage()
+        XCTAssertEqual(reopened.sheets, [1])
+        XCTAssertEqual(reopened.current, 0)
+        XCTAssertFalse(reopened.canDeleteCurrent, "issue pages stay")
+        XCTAssertFalse(NotebookPage.isBlank(reopened.pages[2]))
+    }
+
+    func testAPageAndItsHalfPagesAreFiledAsOneTallPicture() async throws {
+        let store = try store()
+        let model = NotebookEditorModel(store: store, notebook: try await pagedIssue(store))
+        model.go(to: 1)
+        model.addSpaceBelow()
+        model.addSpaceBelow()
+        // Only the first is written on; the second is left out.
+        var notes = model.pages[2]
+        notes.insertNewShape(configuration: ShapeConfiguration(type: .ellipse),
+                             frame: model.pageBounds(2).insetBy(dx: 300, dy: 100))
+        model.canvasChanged(notes, page: 2)
+
+        let files = await model.renderForSave()
+        XCTAssertEqual(files.map { String($0.name.split(separator: " ").last ?? "") }, ["p1.jpg", "p2.jpg"])
+        let picture = try XCTUnwrap(UIImage(data: files[1].data)?.cgImage)
+        let page = model.pageBounds(1), sheet = model.pageBounds(2)
+        XCTAssertEqual(picture.width, 2000)
+        XCTAssertEqual(CGFloat(picture.height), (page.height + sheet.height) * 2000 / NotebookColumn.width, accuracy: 2)
+    }
+
     /// An issue from before columns is already a markup per page: it opens
     /// as the stack, with nothing converted.
     func testAPagedIssueOpensAsAStackWithItsInkStillOnPageTwo() async throws {

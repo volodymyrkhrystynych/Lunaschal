@@ -48,6 +48,58 @@ public enum NotebookColumn {
     }
 }
 
+/// The half pages of notes hung under a newspaper's pages. A notebook's pages
+/// are numbered by position; `sheets` holds the positions that are note
+/// sheets, so every other position is an issue page, in order, then any page
+/// added after the issue.
+public enum NotebookSheets {
+    /// A sheet's height as a share of the page it hangs under.
+    public static let heightShare: CGFloat = 0.5
+
+    /// The issue page (0-based, in the PDF) at `position`; nil for a sheet or
+    /// a page added after the issue.
+    public static func pdfIndex(at position: Int, sheets: [Int], pdfPageCount: Int) -> Int? {
+        guard position >= 0, !sheets.contains(position) else { return nil }
+        let index = position - sheets.filter { $0 < position }.count
+        return index < pdfPageCount ? index : nil
+    }
+
+    /// The position of the page a sheet hangs under; `position` itself when it
+    /// isn't a sheet.
+    public static func owner(of position: Int, sheets: [Int]) -> Int {
+        var position = position
+        while position > 0, sheets.contains(position) { position -= 1 }
+        return position
+    }
+
+    /// Where a new sheet for `position`'s page goes: after the last it has.
+    public static func insertion(under position: Int, sheets: [Int]) -> Int {
+        var next = position + 1
+        while sheets.contains(next) { next += 1 }
+        return next
+    }
+
+    /// `sheets` once a sheet is put in at `position`.
+    public static func inserting(at position: Int, into sheets: [Int]) -> [Int] {
+        (sheets.map { $0 >= position ? $0 + 1 : $0 } + [position]).sorted()
+    }
+
+    /// `sheets` once whatever is at `position` is taken out.
+    public static func removing(_ position: Int, from sheets: [Int]) -> [Int] {
+        sheets.filter { $0 != position }.map { $0 > position ? $0 - 1 : $0 }
+    }
+
+    /// What the page at `position` is called: "3" for the issue's third page,
+    /// "3 notes" for its first sheet and "3 notes 2" for the next.
+    public static func name(at position: Int, sheets: [Int]) -> String {
+        let parent = owner(of: position, sheets: sheets)
+        let number = "\(parent - sheets.filter { $0 < parent }.count + 1)"
+        guard position != parent else { return number }
+        let nth = position - parent
+        return nth == 1 ? "\(number) notes" : "\(number) notes \(nth)"
+    }
+}
+
 /// How much of a page to show in a view of a given shape.
 public enum NotebookFit {
     /// All of `page`, centred, whatever shape the view is.
