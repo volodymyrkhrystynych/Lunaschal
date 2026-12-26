@@ -293,7 +293,10 @@ def get_event(id):
     if linked_ids:
         ph = ','.join('?' * len(linked_ids))
         jrows = db.execute(f'SELECT * FROM journal_entries WHERE id IN ({ph})', list(linked_ids)).fetchall()
-        linked_journals = [row_to_dict(r) for r in jrows]
+        # With their attachments: an event made from an entry's photos or
+        # screenshots shows them where the event is read.
+        from backend.routes.journal import _enrich_with_attachments
+        linked_journals = _enrich_with_attachments(db, [row_to_dict(r) for r in jrows])
 
     event['linkedJournals'] = linked_journals
     return jsonify(event)

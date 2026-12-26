@@ -350,11 +350,15 @@ public struct CalendarOverlay: Equatable {
         var copy = draft.event
         copy.date = date
         copy.categoryTags = draft.categoryTags ?? event.categoryTags
-        return CalendarEvent(id: event.id, title: copy.title, description: copy.description, date: copy.date,
-                             time: copy.time, endTime: copy.endTime, allDay: copy.allDay, tags: copy.tags,
-                             categoryTags: copy.categoryTags, repeatFreq: copy.repeatFreq,
-                             repeatInterval: copy.repeatInterval, repeatByweekday: copy.repeatByweekday,
-                             repeatUntil: copy.repeatUntil)
+        var edited = CalendarEvent(id: event.id, title: copy.title, description: copy.description, date: copy.date,
+                                   time: copy.time, endTime: copy.endTime, allDay: copy.allDay, tags: copy.tags,
+                                   categoryTags: copy.categoryTags, repeatFreq: copy.repeatFreq,
+                                   repeatInterval: copy.repeatInterval, repeatByweekday: copy.repeatByweekday,
+                                   repeatUntil: copy.repeatUntil)
+        // The draft carries neither: where an event came from survives an edit.
+        edited.journalID = event.journalID
+        edited.mapDay = event.mapDay
+        return edited
     }
 }
 

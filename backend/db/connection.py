@@ -392,6 +392,7 @@ def init_db() -> None:
     _ensure_task_event_columns(db)
     _ensure_calendar_recurrence(db)
     _ensure_calendar_categories(db)
+    _ensure_calendar_map_day(db)
     _ensure_fic_review_columns(db)
     _ensure_fic_folder_position(db)
     _ensure_fic_folder_origin(db)
@@ -3025,6 +3026,19 @@ def _ensure_journal_attachment_webpage(db: sqlite3.Connection) -> None:
         db.execute(
             'ALTER TABLE journal_attachments ADD COLUMN archive_lease_until INTEGER'
         )
+    db.commit()
+
+
+def _ensure_calendar_map_day(db: sqlite3.Connection) -> None:
+    """Which day's map an event the location trail created came from. Events
+    made before the column are filled from the attendance ledger."""
+    if 'map_day' in {r[1] for r in db.execute('PRAGMA table_info(calendar_events)')}:
+        return
+    db.execute('ALTER TABLE calendar_events ADD COLUMN map_day TEXT')
+    db.execute(
+        'UPDATE calendar_events SET map_day=(SELECT day_key FROM work_attendance w'
+        ' WHERE w.event_id=calendar_events.id AND w.created_event=1)'
+    )
     db.commit()
 
 

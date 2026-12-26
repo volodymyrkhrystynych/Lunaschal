@@ -882,3 +882,41 @@ describe('the day timeline on a desktop', () => {
     ).toBe(true);
   });
 });
+
+describe('what an automatic event was made from', () => {
+  async function open(overrides: Record<string, unknown>) {
+    vi.mocked(api.calendar.listByRange).mockResolvedValue([
+      event({ date: '2026-02-04', occurrenceDate: '2026-02-04' }),
+    ]);
+    vi.mocked(api.calendar.get).mockResolvedValue(
+      event(overrides as Parameters<typeof event>[0])
+    );
+    renderCalendar();
+    fireEvent.click(await screen.findByText(/Work/));
+  }
+
+  it('shows the source entry with its photos', async () => {
+    await open({
+      journalId: 'j1',
+      linkedJournals: [
+        {
+          id: 'j1',
+          title: 'Park day',
+          content: 'we walked',
+          attachments: [{ id: 'a1', kind: 'image', name: 'swings' }],
+        },
+      ],
+    });
+    const photo = await screen.findByAltText('swings');
+    expect(photo.getAttribute('src')).toBe('/api/journal/attachments/a1/file');
+    expect(screen.queryByText('Unlink')).toBeNull();
+  });
+
+  it('shows the day map for a trail event', async () => {
+    await open({ mapDay: '2026-02-04' });
+    const map = await screen.findByAltText('Map of 2026-02-04');
+    expect(map.getAttribute('src')).toBe(
+      '/api/location/days/2026-02-04/map.png'
+    );
+  });
+});
