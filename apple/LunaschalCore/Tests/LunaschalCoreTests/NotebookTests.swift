@@ -259,7 +259,65 @@ final class NotebookTests: XCTestCase {
         XCTAssertNil(NewspaperIssue(record: ["date": .string("2026-10-06"), "pageCount": .number(0)]))
         XCTAssertNil(NewspaperIssue(record: nil))
     }
+
+    func testSheetPositionsAndTheIssuePagesAroundThem() {
+        // Page 1, page 2, two sheets for page 2, page 3, an added page.
+        let sheets = [2, 3]
+        XCTAssertEqual((0..<6).map { NotebookSheets.pdfIndex(at: $0, sheets: sheets, pdfPageCount: 3) },
+                       [0, 1, nil, nil, 2, nil])
+        XCTAssertEqual((0..<6).map { NotebookSheets.owner(of: $0, sheets: sheets) }, [0, 1, 1, 1, 4, 5])
+        XCTAssertEqual((0..<6).map { NotebookSheets.name(at: $0, sheets: sheets) },
+                       ["1", "2", "2 notes", "2 notes 2", "3", "4"])
+        XCTAssertEqual(NotebookSheets.insertion(under: 1, sheets: sheets), 4)
+        XCTAssertEqual(NotebookSheets.insertion(under: 0, sheets: sheets), 1)
+        XCTAssertEqual(NotebookSheets.inserting(at: 1, into: sheets), [1, 3, 4])
+        XCTAssertEqual(NotebookSheets.removing(2, from: sheets), [2])
+        XCTAssertEqual(NotebookSheets.removing(0, from: sheets), [1, 2])
+    }
+
+    func testSheetsAreSavedWithTheirCheckpointAndComeBackOnRestore() throws {
+        let root = try directory(), store = try NotebookStore(root: root)
+        let paper = try store.createNewspaper(date: "2026-10-02", pdf: pdf(in: root), pageCount: 2)
+        let pages = [Data([1]), Data([2])], preview = Data([9])
+        try store.checkpoint(paper.id, pages: pages, marked: [], preview: preview)
+        let added = try store.checkpoint(paper.id, pages: [Data([1]), Data([3]), Data([2])], marked: [1],
+                                         preview: preview, sheets: [1])
+        XCTAssertEqual(added.sheets, [1])
+        XCTAssertEqual(try store.notebook(paper.id).sheets, [1])
+        XCTAssertEqual(try store.restorePrevious(paper.id).sheets, [])
+        XCTAssertEqual(try store.restorePrevious(paper.id).sheets, [1])
+    }
+
+    func testACheckpointRefusesSheetsThatDoNotFit() throws {
+        let root = try directory(), store = try NotebookStore(root: root)
+        let paper = try store.createNewspaper(date: "2026-10-02", pdf: pdf(in: root), pageCount: 2)
+        let three = [Data([1]), Data([2]), Data([3])], preview = Data([9])
+        // Above the cover, past the end, out of order, or replacing an issue page.
+        for sheets in [[0], [3], [2, 1]] {
+            XCTAssertThrowsError(try store.checkpoint(paper.id, pages: three, marked: [], preview: preview, sheets: sheets))
+        }
+        XCTAssertThrowsError(try store.checkpoint(paper.id, pages: [Data([1]), Data([2])], marked: [],
+                                                  preview: preview, sheets: [1]))
+        let notes = try store.create()
+        XCTAssertThrowsError(try store.checkpoint(notes.id, pages: three, marked: [], preview: preview, sheets: [1]))
+    }
+
+    func testAPageIsFiledTogetherWithItsWrittenSheets() throws {
+        let root = try directory(), store = try NotebookStore(root: root)
+        var paper = try store.createNewspaper(date: "2026-10-02", pdf: pdf(in: root), pageCount: 3)
+        paper.pageCount = 6
+        paper.noteSheets = [2, 3, 4]
+        // Nothing written: the cover alone.
+        XCTAssertEqual(paper.picturesToFile, [[0]])
+        // A written sheet brings its unwritten page; the empty sheet between is left out.
+        paper.markedPages = [2, 4]
+        XCTAssertEqual(paper.picturesToFile, [[0], [1, 2, 4]])
+        paper.markedPages = [1, 5]
+        XCTAssertEqual(paper.picturesToFile, [[0], [1], [5]])
+        XCTAssertEqual(paper.pagesToFile, [0, 1, 5])
+    }
 }
+
 
 final class NotebookColumnStoreTests: XCTestCase {
     private func directory() throws -> URL {

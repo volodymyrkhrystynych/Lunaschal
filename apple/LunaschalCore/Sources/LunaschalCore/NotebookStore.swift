@@ -42,6 +42,11 @@ public struct Notebook: Codable, Identifiable, Hashable {
     /// card too, whose front is these pages. Kept per notebook, so a notebook
     /// saved again stays one. Absent (nil, off) on older notebooks.
     public var forReview: Bool?
+    /// The positions that are half pages of notes under a newspaper page
+    /// (`NotebookSheets`), in order. Absent when there are none. Each
+    /// checkpoint keeps its own copy, so a restore brings back the positions
+    /// its ink was saved at.
+    public var noteSheets: [Int]?
 
     init(title: String, source: Source, pageCount: Int, pdfPageCount: Int, now: Date) {
         id = ULID.make(now: now)
@@ -59,6 +64,7 @@ public struct Notebook: Codable, Identifiable, Hashable {
         layout = nil
     }
 
+    public var sheets: [Int] { noteSheets ?? [] }
     public var isColumn: Bool { layout == .column }
     public var isForReview: Bool { forReview == true }
 
@@ -70,13 +76,22 @@ public struct Notebook: Codable, Identifiable, Hashable {
         return nil
     }
 
-    /// The pages a Save files, in order. A newspaper of sixty pages becomes
-    /// its cover and whatever was marked, never sixty attachments; a blank
-    /// notebook files every page it has (empty ones are dropped at render).
-    public var pagesToFile: [Int] {
-        guard newspaperDate != nil else { return Array(0..<pageCount) }
-        return Array(Set([0]).union(markedPages.filter { $0 < pageCount })).sorted()
+    /// The pictures a Save files, in order, each the pages that are drawn into
+    /// it, top to bottom. A blank notebook files every page it has, one each
+    /// (empty ones are dropped at render). A newspaper of sixty pages becomes
+    /// its cover and whatever was marked, never sixty attachments, and a page
+    /// with written half pages under it is one picture with them.
+    public var picturesToFile: [[Int]] {
+        guard newspaperDate != nil else { return (0..<pageCount).map { [$0] } }
+        let written = markedPages.filter { $0 < pageCount }
+        let owners = Set([0]).union(written.map { NotebookSheets.owner(of: $0, sheets: sheets) })
+        return owners.sorted().map { owner in
+            [owner] + written.filter { $0 != owner && NotebookSheets.owner(of: $0, sheets: sheets) == owner }.sorted()
+        }
     }
+
+    /// Every page that goes into one of those pictures.
+    public var pagesToFile: [Int] { picturesToFile.flatMap { $0 } }
 }
 
 /// One file of a checkpoint: new bytes, or the same file of the checkpoint
@@ -202,9 +217,9 @@ public final class NotebookStore: @unchecked Sendable {
     /// checkpoint, and the paged originals stay in the previous one.
     @discardableResult
     public func checkpoint(_ id: String, pages: [Data], locked: [Data?] = [], marked: Set<Int>,
-                           preview: Data, column slots: Int? = nil) throws -> Notebook {
+                           preview: Data, column slots: Int? = nil, sheets: [Int] = []) throws -> Notebook {
         try checkpoint(id, files: pages.map(NotebookFile.bytes), locked: locked.map { $0.map(NotebookFile.bytes) },
-                       marked: marked, preview: preview, column: slots)
+                       marked: marked, preview: preview, column: slots, sheets: sheets)
     }
 
     /// As above, with any file that hasn't changed kept from the current
@@ -213,7 +228,7 @@ public final class NotebookStore: @unchecked Sendable {
     /// file it doesn't have, fails the checkpoint and leaves the current one.
     @discardableResult
     public func checkpoint(_ id: String, files pages: [NotebookFile], locked: [NotebookFile?] = [], marked: Set<Int>,
-                           preview: Data?, column slots: Int? = nil) throws -> Notebook {
+                           preview: Data?, column slots: Int? = nil, sheets: [Int] = []) throws -> Notebook {
         try exclusive {
             var notebook = try notebook(id)
             let pageCount = slots ?? pages.count
@@ -221,7 +236,11 @@ public final class NotebookStore: @unchecked Sendable {
                   slots == nil || pages.count == 1,
                   // A column saved as pages would read back as one page of a stack.
                   slots != nil || !notebook.isColumn,
-                  pageCount >= notebook.pdfPageCount, locked.count <= pages.count,
+                  pageCount - sheets.count >= notebook.pdfPageCount, locked.count <= pages.count,
+                  // Sheets hang under a newspaper's pages, never above the first.
+                  sheets.isEmpty || (slots == nil && notebook.newspaperDate != nil
+                      && zip(sheets, sheets.dropFirst()).allSatisfy(<)
+                      && sheets[0] > 0 && sheets[sheets.count - 1] < pageCount),
                   !locked.contains(.bytes(Data())) else { throw DrawingError.incompleteCheckpoint }
             let previous = notebook.checkpoint
             let base = try previous.map { try checkpointDirectory(id, $0) }
@@ -249,6 +268,10 @@ public final class NotebookStore: @unchecked Sendable {
                 } else {
                     try keep("preview.png", from: base, as: "preview.png", in: folder)
                 }
+                if !sheets.isEmpty {
+                    try JSONEncoder().encode(sheets).write(to: folder.appendingPathComponent("sheets.json"), options: .atomic)
+                }
+                notebook.noteSheets = sheets.isEmpty ? nil : sheets
                 notebook.checkpoint = revision
                 notebook.pageCount = pageCount
                 notebook.markedPages = marked.filter { $0 < pageCount }
@@ -292,6 +315,9 @@ public final class NotebookStore: @unchecked Sendable {
             }) else { throw DrawingError.noPreviousCheckpoint }
             let count = try fm.contentsOfDirectory(atPath: previous.path).filter { $0.hasSuffix(".markup") }.count
             notebook.checkpoint = previous.lastPathComponent
+            let sheetsFile = previous.appendingPathComponent("sheets.json")
+            notebook.noteSheets = fm.fileExists(atPath: sheetsFile.path)
+                ? try JSONDecoder().decode([Int].self, from: Data(contentsOf: sheetsFile)) : nil
             // A column's one markup holds every page, so its page count is not a
             // file count — unless the previous checkpoint predates the column, in
             // which case the notebook is paged again and converts on next open.

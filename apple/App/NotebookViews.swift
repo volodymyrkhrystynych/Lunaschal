@@ -98,6 +98,9 @@ final class NotebookEditorModel: ObservableObject, NotebookScreenshotReceiver {
     @Published private(set) var slotCount = 1
     /// Where each page is in a column, top to bottom. Empty for a paged notebook.
     private(set) var slots: [CGRect] = []
+    /// The positions that are half pages of notes (`NotebookSheets`). The
+    /// model's own copy: the notebook's is whatever the last save wrote.
+    private(set) var sheets: [Int] = []
     /// Who each markup is, parallel to `pages`: a page gets a new identity
     /// whenever its content changes, and keeps it through pages being added
     /// or deleted around it. `onDisk` says which file of the current
@@ -161,6 +164,7 @@ final class NotebookEditorModel: ObservableObject, NotebookScreenshotReceiver {
         pdf = (try? store.pdfURL(notebook)).flatMap { $0 }.flatMap(PDFDocument.init(url:))
         marked = notebook.markedPages
         slotCount = max(notebook.pageCount, 1)
+        sheets = notebook.sheets
         slots = columnSlots(count: slotCount)
         do {
             let data = try store.pages(notebook)
@@ -261,17 +265,40 @@ final class NotebookEditorModel: ObservableObject, NotebookScreenshotReceiver {
     /// the column was retired; a column issue stays a column, since ink can't
     /// be cut out of one by region.
     var isStack: Bool { isNewspaper && !isColumn }
-    var pageLabel: String { pages.isEmpty ? "" : "\(isNewspaper ? "p. " : "")\(current + 1) / \(pageCount)" }
-    /// Issue pages stay; only pages added after them (or any page of a blank
-    /// notebook, keeping one) can go. A column's pages share one markup, and
+    var pageLabel: String {
+        pages.isEmpty ? "" : "\(isNewspaper ? "p. " : "")\(name(at: current)) / \(pageCount - sheets.count)"
+    }
+    func name(at index: Int) -> String { NotebookSheets.name(at: index, sheets: sheets) }
+    var currentIsSheet: Bool { sheets.contains(current) }
+    /// The current page, or the one its sheet hangs under, is an issue page.
+    var canAddSpace: Bool {
+        loaded && isStack && pdfIndex(NotebookSheets.owner(of: current, sheets: sheets)) != nil
+    }
+    var currentSheetIsWritten: Bool {
+        syncFromCanvas()
+        return currentIsSheet && pages.indices.contains(current)
+            && (!NotebookPage.isBlank(pages[current]) || locked[current] != nil)
+    }
+    /// Issue pages stay; only half pages and pages added after the issue (or any
+    /// page of a blank notebook, keeping one) can go. A column's pages share one markup, and
     /// ink can't be cut out of it by region, so none of its pages can.
-    var canDeleteCurrent: Bool { !isColumn && pages.count > 1 && current >= notebook.pdfPageCount }
+    var canDeleteCurrent: Bool { !isColumn && pages.count > 1 && pdfIndex(current) == nil }
 
-    func pdfPage(_ index: Int) -> PDFPage? {
-        index < notebook.pdfPageCount ? pdf?.page(at: index) : nil
+    /// The issue page at position `index`, if it is one.
+    func pdfIndex(_ index: Int) -> Int? {
+        NotebookSheets.pdfIndex(at: index, sheets: sheets, pdfPageCount: notebook.pdfPageCount)
     }
 
-    func pageBounds(_ index: Int) -> CGRect { NotebookPage.bounds(for: pdfPage(index)) }
+    func pdfPage(_ index: Int) -> PDFPage? {
+        pdfIndex(index).flatMap { pdf?.page(at: $0) }
+    }
+
+    func pageBounds(_ index: Int) -> CGRect {
+        guard sheets.contains(index) else { return NotebookPage.bounds(for: pdfPage(index)) }
+        var sheet = NotebookPage.bounds(for: pdfPage(NotebookSheets.owner(of: index, sheets: sheets)))
+        sheet.size.height = (sheet.height * NotebookSheets.heightShare).rounded()
+        return sheet
+    }
 
     /// Where page `index` is in the canvas: its own bounds, or its stretch of the column.
     func pageRect(_ index: Int) -> CGRect {
@@ -324,10 +351,32 @@ final class NotebookEditorModel: ObservableObject, NotebookScreenshotReceiver {
         scheduleCheckpoint()
     }
 
+    /// Another half page of notes under the page being read, after any it has.
+    func addSpaceBelow() {
+        guard canAddSpace else { return }
+        syncFromCanvas()
+        let index = NotebookSheets.insertion(under: current, sheets: sheets)
+        sheets = NotebookSheets.inserting(at: index, into: sheets)
+        pages.insert(PaperMarkup(bounds: pageBounds(index)), at: index)
+        locked.insert(nil, at: index)
+        pageIDs.insert(UUID(), at: index)
+        pageKeys.insert(UUID(), at: index)
+        lockedIDs.insert(UUID(), at: index)
+        marked = Set(marked.map { $0 >= index ? $0 + 1 : $0 })
+        log.record("add half page p\(name(at: index))")
+        slots = columnSlots(count: pages.count)
+        current = index
+        refreshPictureState()
+        revision += 1
+        scheduleCheckpoint()
+        canvas?.reveal(page: index, revision: revision)
+    }
+
     func deleteCurrentPage() {
         guard loaded, canDeleteCurrent else { return }
         syncFromCanvas()
-        let index = current
+        let index = current, wasSheet = currentIsSheet
+        sheets = NotebookSheets.removing(index, from: sheets)
         pages.remove(at: index)
         locked.remove(at: index)
         pageIDs.remove(at: index)
@@ -335,7 +384,8 @@ final class NotebookEditorModel: ObservableObject, NotebookScreenshotReceiver {
         lockedIDs.remove(at: index)
         marked = Set(marked.compactMap { $0 == index ? nil : ($0 > index ? $0 - 1 : $0) })
         if isStack { slots = columnSlots(count: pages.count) }
-        current = min(index, pages.count - 1)
+        // A half page gives way to the page above it, which is what stays on screen.
+        current = wasSheet ? index - 1 : min(index, pages.count - 1)
         refreshPictureState()
         revision += 1
         scheduleCheckpoint()
@@ -608,7 +658,7 @@ final class NotebookEditorModel: ObservableObject, NotebookScreenshotReceiver {
         dirty = false
         refreshPictureState()
         let snapshot = pages, ids = pageIDs, layers = locked, layerIDs = lockedIDs
-        let column = isColumn, stack = isStack, slots = slotCount, cover = coverIdentity
+        let column = isColumn, stack = isStack, slots = slotCount, cover = coverIdentity, noteSheets = sheets
         let hasCheckpoint = notebook.checkpoint != nil
         var keep = marked
         let arrived = arrivals
@@ -650,7 +700,7 @@ final class NotebookEditorModel: ObservableObject, NotebookScreenshotReceiver {
             // the main thread's renames and settings.
             let saved = try await Task.detached(priority: .utility) {
                 try store.checkpoint(id, files: files, locked: lockedFiles, marked: marks, preview: drawn,
-                                     column: column ? slots : nil)
+                                     column: column ? slots : nil, sheets: noteSheets)
             }.value
             notebook = saved
             // The new checkpoint holds the snapshot, file for file. A page
@@ -692,6 +742,7 @@ final class NotebookEditorModel: ObservableObject, NotebookScreenshotReceiver {
             adoptDisk(fresh: false)
             marked = notebook.markedPages
             slotCount = max(notebook.pageCount, 1)
+            sheets = notebook.sheets
             slots = columnSlots(count: slotCount)
             current = min(current, pageCount - 1)
             refreshPictureState()
@@ -844,12 +895,14 @@ final class NotebookEditorModel: ObservableObject, NotebookScreenshotReceiver {
             .map { UIImage(cgImage: $0) }
     }
 
-    /// The pages a Save files, as JPEGs. A blank notebook drops empty pages;
-    /// a newspaper files its cover and whatever was marked.
+    /// The pictures a Save files, as JPEGs. A blank notebook drops empty pages;
+    /// a newspaper files its cover and whatever was marked, a page and its
+    /// half pages stacked into one.
     func renderForSave() async -> [(data: Data, name: String)] {
         syncFromCanvas()
         var snapshot = notebook
         snapshot.pageCount = pageCount
+        snapshot.noteSheets = sheets
         if isColumn, let ink = pages.first { marked = await inkedSlots(ink, slots: slotCount) }
         if isStack { marked = Self.inkedPages(pages, locked: locked) }
         snapshot.markedPages = marked
@@ -857,20 +910,47 @@ final class NotebookEditorModel: ObservableObject, NotebookScreenshotReceiver {
         var files: [(data: Data, name: String)] = []
         var blank: [Int] = [], failed: [Int] = []
         let started = Date()
-        for index in snapshot.pagesToFile {
+        for group in snapshot.picturesToFile {
+            guard let index = group.first else { continue }
             if !isNewspaper && NotebookPage.isBlank(pages[index]) && locked[index] == nil { blank.append(index); continue }
             // Newsprint needs the extra pixels to stay legible.
             let width: CGFloat = pdfPage(index) == nil && !isColumn ? NotebookPage.width : 2000
-            guard let image = await render(index, width: width),
+            var images: [CGImage] = []
+            for page in group {
+                if let image = await render(page, width: width) { images.append(image) }
+            }
+            // All or nothing: a picture missing its notes would look finished.
+            guard images.count == group.count, let image = Self.stacked(images),
                   let data = UIImage(cgImage: image).jpegData(compressionQuality: 0.85) else { failed.append(index); continue }
-            files.append((data, "\(prefix) p\(index + 1).jpg"))
+            files.append((data, "\(prefix) p\(name(at: index)).jpg"))
         }
-        func named(_ pages: [Int]) -> String { pages.map { "p\($0 + 1)" }.joined(separator: " ") }
+        func named(_ pages: [Int]) -> String { pages.map { "p\(name(at: $0))" }.joined(separator: " ") }
         var line = "entry pictures: \(files.isEmpty ? "none" : files.map { String($0.name.split(separator: " ").last ?? "") }.joined(separator: " "))"
         if !blank.isEmpty { line += " · blank, left out \(named(blank))" }
         if !failed.isEmpty { line += " · could not draw \(named(failed))" }
         log.record(line + String(format: " · %.0f ms", Date().timeIntervalSince(started) * 1000))
         return files
+    }
+
+    /// Pictures of one width, top to bottom in one, a grey rule between them
+    /// so where the newsprint ends and the notes begin can be seen.
+    nonisolated static func stacked(_ images: [CGImage]) -> CGImage? {
+        guard images.count > 1 else { return images.first }
+        let width = images.map(\.width).max() ?? 0
+        let height = images.reduce(0) { $0 + $1.height }
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        // Core Graphics counts from the bottom; the first picture goes on top.
+        var top = height
+        for (index, image) in images.enumerated() {
+            top -= image.height
+            context.draw(image, in: CGRect(x: 0, y: top, width: image.width, height: image.height))
+            guard index > 0 else { continue }
+            context.setFillColor(UIColor.lightGray.cgColor)
+            context.fill(CGRect(x: 0, y: top + image.height - 4, width: width, height: 4))
+        }
+        return context.makeImage()
     }
 
     /// What the entry says: the paper and its date, or a notebook's own name.
@@ -1263,6 +1343,18 @@ final class NotebookCanvasController: UIViewController, PaperMarkupViewControlle
         }
     }
 
+    /// Lays out a half page just put in and brings it up from the bottom of the
+    /// screen, the end of its page still showing above it.
+    func reveal(page: Int, revision: Int) {
+        guard isViewLoaded, model.isStack, model.slots.indices.contains(page) else { return }
+        show(page: page, revision: revision)
+        let scale = stackScroll.zoomScale
+        let slot = model.slots[page]
+        let bottom = max(0, stackScroll.contentSize.height - stackScroll.bounds.height)
+        let y = min(slot.minY * scale, max(0, slot.maxY * scale - stackScroll.bounds.height))
+        stackScroll.setContentOffset(CGPoint(x: 0, y: min(y, bottom)), animated: true)
+    }
+
     func scroll(toSlot index: Int, animated: Bool = true) {
         if model.isStack, model.slots.indices.contains(index) {
             // The top of that page, at whatever zoom the reader is at.
@@ -1451,10 +1543,16 @@ final class NotebookCanvasController: UIViewController, PaperMarkupViewControlle
         let bounds = model.pageBounds(index)
         let view = UIImageView(frame: bounds)
         view.backgroundColor = .white
-        if let page = model.pdfPage(index) {
+        if model.sheets.contains(index) {
             view.isAccessibilityElement = true
-            view.accessibilityLabel = "Newspaper page \(index + 1)"
-            if let cached = newsprint.object(forKey: index as NSNumber) {
+            view.accessibilityLabel = "Notes, page \(model.name(at: index))"
+        }
+        // Cached by issue page, not position: a half page put in above moves
+        // every position after it.
+        if let number = model.pdfIndex(index), let page = model.pdfPage(index) {
+            view.isAccessibilityElement = true
+            view.accessibilityLabel = "Newspaper page \(number + 1)"
+            if let cached = newsprint.object(forKey: number as NSNumber) {
                 view.image = cached
             } else {
                 thumbnails.async { [weak self, weak view] in
@@ -1462,7 +1560,7 @@ final class NotebookCanvasController: UIViewController, PaperMarkupViewControlle
                     let picture = page.thumbnail(of: CGSize(width: bounds.width * 2, height: bounds.height * 2), for: .cropBox)
                     DispatchQueue.main.async {
                         let pixels = picture.size.width * picture.scale * picture.size.height * picture.scale
-                        self?.newsprint.setObject(picture, forKey: index as NSNumber, cost: Int(pixels) * 4)
+                        self?.newsprint.setObject(picture, forKey: number as NSNumber, cost: Int(pixels) * 4)
                         view?.image = picture
                     }
                 }
@@ -1690,6 +1788,7 @@ struct NotebookEditor: View {
     @State private var choosingPhotos = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var confirmResave = false
+    @State private var confirmDeleteSheet = false
     @State private var saving = false
     @State private var showingLog = false
 
@@ -1744,6 +1843,13 @@ struct NotebookEditor: View {
                         Label("For review", systemImage: "graduationcap")
                     }
                     .accessibilityIdentifier("notebook-for-review")
+                    if model.isStack {
+                        Button { model.addSpaceBelow() } label: {
+                            Label("Add space below this page", systemImage: "rectangle.bottomhalf.inset.filled")
+                        }
+                        .disabled(!model.canAddSpace)
+                        .accessibilityIdentifier("notebook-add-space")
+                    }
                     Toggle(isOn: $model.zoomEnabled) {
                         Label("Zoom", systemImage: "plus.magnifyingglass")
                     }
@@ -1791,6 +1897,11 @@ struct NotebookEditor: View {
             Button("Save another entry") { save() }
             Button("Cancel", role: .cancel) {}
         }
+        .confirmationDialog("Delete this half page and what's written on it?", isPresented: $confirmDeleteSheet,
+                            titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { model.deleteCurrentPage() }
+            Button("Cancel", role: .cancel) {}
+        }
         .sheet(isPresented: $showHelp) { ScreenshotHelp(waiting: owner.notebooks.inboxCount()) }
         .sheet(isPresented: $showingLog) { NotebookLogSheet(log: model.log) }
         .onAppear {
@@ -1811,13 +1922,16 @@ struct NotebookEditor: View {
         Menu {
             ForEach(0..<model.pageCount, id: \.self) { index in
                 Button { model.go(to: index) } label: {
-                    if model.marked.contains(index) { Label("Page \(index + 1)", systemImage: "pencil") }
-                    else { Text("Page \(index + 1)") }
+                    if model.marked.contains(index) { Label("Page \(model.name(at: index))", systemImage: "pencil") }
+                    else { Text("Page \(model.name(at: index))") }
                 }
             }
             Divider()
             if model.canDeleteCurrent {
-                Button("Delete this page", systemImage: "trash", role: .destructive) { model.deleteCurrentPage() }
+                Button(model.currentIsSheet ? "Delete this half page" : "Delete this page",
+                       systemImage: "trash", role: .destructive) {
+                    if model.currentSheetIsWritten { confirmDeleteSheet = true } else { model.deleteCurrentPage() }
+                }
             }
         } label: { Text(model.pageLabel).monospacedDigit() }
         .accessibilityIdentifier("notebook-page")
@@ -1957,7 +2071,7 @@ struct NotebookSection: View {
                         preview(notebook)
                         VStack(alignment: .leading) {
                             Text(notebook.title)
-                            Text("\(notebook.pageCount) page\(notebook.pageCount == 1 ? "" : "s") · \(notebook.updatedAt.formatted(.dateTime.month().day().hour().minute()))")
+                            Text("\(notebook.pageCount - notebook.sheets.count) page\(notebook.pageCount - notebook.sheets.count == 1 ? "" : "s") · \(notebook.updatedAt.formatted(.dateTime.month().day().hour().minute()))")
                                 .font(.caption)
                             Text(status(notebook)).font(.caption).foregroundStyle(.secondary)
                         }

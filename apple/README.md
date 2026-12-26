@@ -97,6 +97,12 @@ what each device can currently do and which work remains device-only.
   earlier entry: the capture carries `replaces`, sync holds it until the entry it
   replaces has gone up, and `POST /api/journal` deletes that entry once the new one
   is in, so the day ends with one entry for the paper.
+  **Add space below this page** (⋯ menu, newspapers only) puts a blank half page
+  of notes under the page being read, full width, half that page's height, so
+  the print stays its size. Several stack in the order added, and each can be
+  deleted (asking first if written on). Save draws a page and its written half
+  pages into one tall picture. Column issues don't offer it. **Not yet run in a
+  simulator or on a device.**
   **Lock pictures on this page** (camera menu) pins a page's pictures under the
   ink so they can be written over but not selected or dragged; a lock badge
   shows beside the page number, and Unlock makes them movable again. PaperKit
