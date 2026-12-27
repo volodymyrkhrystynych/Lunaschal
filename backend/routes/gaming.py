@@ -54,6 +54,9 @@ def extend():
     same trade the chat's Another hour card makes. With no `id`, the hour is
     free only when no to-do is open."""
     body = request.get_json(silent=True) or {}
+    if body.get('skip') is True:
+        # A skip point instead of a to-do and the exercise (backend/gaming/skips.py).
+        return jsonify(lock.extend(get_db(), None, skip=True))
     choice = None
     if body.get('id') is not None:
         if body.get('kind') not in lock.CHOICE_KINDS or not isinstance(body.get('id'), str):

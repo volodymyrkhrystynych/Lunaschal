@@ -186,6 +186,8 @@ def refresh_required(db, messages: list[dict], day: str) -> list[dict]:
                     if current is None:
                         current = required_list(db, day)
                     card['data']['required'] = current
+                from backend.gaming import skips
+                card['data']['skips'] = {'left': skips.left(db, day), 'allowance': skips.allowance(db, day)}
                 state = lock.exercise_state(db, day, row)
                 if state is not None:
                     card['data']['exercise'] = state

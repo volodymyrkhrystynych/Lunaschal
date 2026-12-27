@@ -11,6 +11,7 @@ enum ChatFixture {
     static func ifAsked() -> ChatConversation? {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains(EmailFixture.chatArgument) { return EmailFixture.conversation }
+        if let gaming = GamingFixture.conversationIfAsked() { return gaming }
         return ProcessInfo.processInfo.arguments.contains(argument) ? conversation : nil
         #else
         nil

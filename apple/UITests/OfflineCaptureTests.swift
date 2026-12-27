@@ -1368,6 +1368,50 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Email accounts"].waitForExistence(timeout: 5))
     }
 
+    // A skip point on a gaming card: the switch says how many are left, and
+    // turning it on takes away what the step would otherwise cost.
+    func testGamingCardSkipPointHidesWhatTheStepCosts() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-gamingChatFixture")
+        app.launch()
+        selectTab(app, "Chat")
+        let toggle = app.switches["gaming-skip"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "No skip-point switch on the gaming card")
+        XCTAssertTrue(app.staticTexts["2 of 3 skip points left this week"].exists)
+        let todo = app.descendants(matching: .any)["gaming-choice"].firstMatch
+        XCTAssertTrue(todo.waitForExistence(timeout: 5), "The card should list its to-do before a skip")
+        XCTAssertEqual(toggle.value as? String, "0")
+        toggle.switches.firstMatch.tap()
+        XCTAssertEqual(toggle.value as? String, "1")
+        XCTAssertTrue(app.staticTexts["gaming-skip-note"].waitForExistence(timeout: 5))
+        XCTAssertTrue(todo.waitForNonExistence(timeout: 5), "A skip should hide the to-do it replaces")
+        toggle.switches.firstMatch.tap()
+        XCTAssertTrue(todo.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["gaming-skip-note"].exists)
+    }
+
+    // Settings → Gaming lock shows the week's points and the coach's reason,
+    // and offers an hour for a point; with no server, buying it says so.
+    func testGamingLockScreenOffersAnHourForASkipPoint() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-gamingLockFixture")
+        app.launch()
+        openMore(app, "Settings")
+        let link = app.buttons["settings-gaming-lock"]
+        for _ in 0..<8 where !link.isHittable { app.swipeUp() }
+        link.tap()
+        let button = app.buttons["gaming-skip-hour"]
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "No skip-point hour on a running session")
+        let points = app.staticTexts["gaming-skips"]
+        for _ in 0..<4 where !points.isHittable { app.swipeUp() }
+        XCTAssertEqual(points.label, "2 of 3 skip points left this week")
+        XCTAssertTrue(app.staticTexts["Coach: Three skips used two weeks running; trying two."].exists)
+        for _ in 0..<4 where !button.isHittable { app.swipeDown() }
+        button.tap()
+        XCTAssertTrue(app.staticTexts["gaming-lock-failure"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["gaming-lock-failure"].label, "Sign in to change the gaming lock.")
+    }
+
     // The fixture's five postings: strong, possible and an untriaged one that
     // scores well above the line; two stretches below it. On iPad they are a
     // list; on iPhone a deck where right queues, left dismisses and Undo brings
