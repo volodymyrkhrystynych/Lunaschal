@@ -3,7 +3,9 @@ import type { GamingStatus } from '../hooks/api';
 import {
   acceptableReason,
   duration,
+  exerciseBoxReps,
   exerciseLine,
+  exerciseTickReps,
   exerciseRepsHint,
   gamingSummary,
   parseReps,
@@ -140,5 +142,30 @@ describe('exerciseRepsHint', () => {
     expect(exerciseRepsHint(8, 10, 8)).toBe('Counts — 8 of 10 is enough');
     expect(exerciseRepsHint(10, 10, 8)).toBe('Right on target');
     expect(exerciseRepsHint(14, 10, 8)).toBe('4 over the target');
+  });
+});
+
+describe('the exercise box', () => {
+  const base = {
+    name: 'goblet squat',
+    label: 'Goblet squat',
+    target: 20,
+    needed: 16,
+    done: 12,
+    met: false,
+    logged: null,
+  };
+  it('ticks only what the workout log left missing', () => {
+    expect(exerciseTickReps(base)).toBe(8);
+    expect(exerciseBoxReps(base)).toBe(8);
+    // The card's own 3 are kept in what it logs in all.
+    expect(exerciseTickReps({ ...base, logged: 3 })).toBe(11);
+    expect(exerciseBoxReps({ ...base, logged: 3 })).toBe(11);
+  });
+  it('unticks only what the card logged, once ticked', () => {
+    expect(exerciseBoxReps({ ...base, done: 20, met: true, logged: 8 })).toBe(
+      0
+    );
+    expect(exerciseBoxReps({ ...base, done: 17, met: true })).toBeNull();
   });
 });

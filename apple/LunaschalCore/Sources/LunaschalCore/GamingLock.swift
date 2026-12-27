@@ -123,9 +123,22 @@ public struct GamingExerciseItem: Codable, Equatable, Hashable, Identifiable {
     /// The reps that count as done, as the server judges it.
     public var repsNeeded: Int { needed ?? target }
 
-    /// The reps the card sends when its box is ticked: the target as asked.
-    /// Unticking sends 0, which takes back only what the card logged.
-    public var tickReps: Int { target }
+    /// The reps the card sends when its box is ticked: only what is missing to
+    /// reach the target, on top of what the card already logged. Reps from the
+    /// workout log count toward the target rather than being logged again, so
+    /// a tick never makes `done` (and the next target) overshoot. The server
+    /// takes the number as what the card logged in all, so its own earlier
+    /// reps are kept in it. `exerciseTickReps` in src/lib/gamingLock.ts.
+    public var tickReps: Int { (logged ?? 0) + max(0, target - done) }
+
+    /// What tapping the box sends, matching what the box shows: an open box
+    /// ticks (`tickReps`), a ticked one takes back what the card logged (0),
+    /// and nil when it can do neither — ticked by the workout log alone.
+    /// `exerciseBoxReps` in src/lib/gamingLock.ts.
+    public var boxReps: Int? {
+        if !met { return tickReps }
+        return logged != nil ? 0 : nil
+    }
 
     /// What the reps field should say: what the card logged, else empty.
     public var repsFieldText: String { logged.map(String.init) ?? "" }

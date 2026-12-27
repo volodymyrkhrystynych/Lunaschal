@@ -418,23 +418,25 @@ private struct GamingCardFields: View {
     private func exerciseRow(_ item: GamingExerciseItem, step: Int) -> some View {
         let field = repsText[item.name] ?? item.repsFieldText
         let typed = GamingExerciseItem.reps(from: field)
-        // Only what the card logged can be unticked; a set from the workout log stays.
-        let canUntick = item.logged != nil
+        // The tap matches the box: an open box ticks (logging only what is
+        // missing), a ticked one takes back what the card logged, and one
+        // ticked by the workout log alone does nothing.
+        let boxReps = item.boxReps
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Button {
-                    Task { await log(item, reps: canUntick ? 0 : item.tickReps, step: step) }
+                    if let boxReps { Task { await log(item, reps: boxReps, step: step) } }
                 } label: {
                     Label(item.line, systemImage: item.met ? "checkmark.circle.fill" : "circle")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.borderless)
-                .disabled(working != nil || (item.met && !canUntick))
+                .disabled(working != nil || boxReps == nil)
                 .foregroundStyle(item.met ? .secondary : .primary)
                 .accessibilityIdentifier("gaming-exercise")
                 .accessibilityLabel("\(item.line), \(item.met ? "done" : "not done")")
-                .accessibilityHint(canUntick ? "Takes back the reps this card logged"
-                                   : item.met ? "" : "Logs \(item.tickReps) reps")
+                .accessibilityHint(boxReps == nil ? "" : item.met ? "Takes back the reps this card logged"
+                                   : "Logs \(item.tickReps - (item.logged ?? 0)) more reps")
                 TextField("reps", text: Binding(get: { field }, set: { repsText[item.name] = $0 }))
                     .keyboardType(.numberPad)
                     .multilineTextAlignment(.trailing)

@@ -231,6 +231,32 @@ def test_typing_reps_replaces_what_the_card_logged_and_zero_takes_it_back():
     assert db.execute('SELECT COUNT(*) FROM workout_sessions').fetchone()[0] == 0
 
 
+def test_a_tick_on_top_of_the_workout_log_lands_on_the_target_and_does_not_inflate_it():
+    """12 in the workout log, target 20: the clients tick by sending only the
+    missing 8 (`tickReps` / `exerciseTickReps`), so done is 20, not 32, and
+    the next target is the usual step up from 20."""
+    db = get_db()
+    items = card_state(db)['items']
+    for item in items:
+        from_log = exercise.needed(item['target']) - 1
+        if from_log > 0:
+            log(item['name'], from_log, NOW + 4)
+        now = next(i for i in card_state(db)['items'] if i['name'] == item['name'])
+        assert not now['met']
+        # What both clients' box sends: logged + (target - done).
+        tick = (now['logged'] or 0) + max(0, now['target'] - now['done'])
+        state = lock.log_exercise(db, item['name'], tick, now=NOW + 5)
+        after = next(i for i in state['items'] if i['name'] == item['name'])
+        assert after['met'] and after['done'] == item['target']
+    lock.lift(db, 'review', stop_at=STOP, now=NOW + 20)
+    plan = json.loads(db.execute('SELECT items FROM gaming_exercise_plans WHERE step=0').fetchone()['items'])
+    plans = exercise._before(db, '2026-11-12', 0)
+    for item in plan:
+        assert item['done'] == item['target']
+        assert exercise._target(plans, item['name'], None) == \
+            item['target'] + max(1, round(item['target'] * exercise.PROGRESSION))
+
+
 def test_unticking_spares_sets_logged_in_the_workout_log():
     db = get_db()
     item = card_state(db)['items'][0]

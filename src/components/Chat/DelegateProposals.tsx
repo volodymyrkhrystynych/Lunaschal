@@ -9,8 +9,10 @@ import {
 } from '../../hooks/api';
 import {
   duration,
+  exerciseBoxReps,
   exerciseLine,
   exerciseRepsHint,
+  exerciseTickReps,
   parseReps,
 } from '../../lib/gamingLock';
 import { ExerciseHowTo } from '../ExerciseGuide';
@@ -900,15 +902,18 @@ function GamingFields({
       </button>
     );
   };
-  /** One exercise: a box that logs the target as asked (or takes back what
-   *  the card logged), a reps field for what was really done (80% of the
+  /** One exercise: a box that logs what is missing from the target (or takes
+   *  back what the card logged, once ticked), a reps field for what was really done (80% of the
    *  target counts, more is better), and how to do it while it is owed.
    *  Mirrors `exerciseRow` in the iOS app's ChatCards.swift. */
   const exerciseRow = (i: GamingExerciseItem) => {
     const saved = i.logged != null ? String(i.logged) : '';
     const field = repsText[i.name] ?? saved;
     const typed = parseReps(field);
-    const canUntick = i.logged != null;
+    // The tap matches the box: an open box ticks (logging only what is
+    // missing), a ticked one takes back what the card logged, and one ticked
+    // by the workout log alone does nothing.
+    const boxReps = exerciseBoxReps(i);
     const needed = i.needed ?? i.target;
     const changed = typed != null && field !== saved;
     return (
@@ -918,20 +923,18 @@ function GamingFields({
             type="button"
             data-testid="gaming-exercise-tick"
             aria-pressed={i.met}
-            disabled={busy || (i.met && !canUntick)}
+            disabled={busy || boxReps == null}
             title={
-              canUntick
-                ? 'Take back the reps this card logged'
+              boxReps == null
+                ? undefined
                 : i.met
-                  ? undefined
-                  : `Log ${i.target} reps`
+                  ? 'Take back the reps this card logged'
+                  : `Log ${exerciseTickReps(i) - (i.logged ?? 0)} more reps`
             }
-            onClick={() =>
-              logExercise.mutate({
-                name: i.name,
-                reps: canUntick ? 0 : i.target,
-              })
-            }
+            onClick={() => {
+              if (boxReps != null)
+                logExercise.mutate({ name: i.name, reps: boxReps });
+            }}
             className={`flex flex-1 items-center gap-2 text-left text-sm disabled:cursor-default ${i.met ? 'opacity-60' : ''}`}
           >
             <span aria-hidden>{i.met ? '☑' : '☐'}</span> {exerciseLine(i)}
