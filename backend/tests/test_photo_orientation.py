@@ -100,9 +100,11 @@ def jpeg(image) -> io.BytesIO:
 
 
 @pytest.fixture()
-def vision(monkeypatch):
+def vision(client, monkeypatch):
+    """A caption model, and a chat model that is allowed to see photos."""
     monkeypatch.setattr('backend.ai.images.is_vision_configured', lambda: True)
     monkeypatch.setattr('backend.ai.audio_description.is_audio_configured', lambda: False)
+    client.patch('/api/settings/ai', json={'llamaChatVision': True})
 
 
 @pytest.fixture()
@@ -183,3 +185,120 @@ def test_colour_profile_survives_rotation(tmp_path):
     upright().save(path, icc_profile=b'fake-profile')
     rotate_clockwise(path, 2)
     assert Image.open(path).info['icc_profile'] == b'fake-profile'
+
+
+def test_the_gate_is_the_chat_models_vision_switch(client, vision, queued):
+    """The grid goes to the chat model, so a caption model alone is not enough."""
+    client.patch('/api/settings/ai', json={'llamaChatVision': False})
+    a = upload_journal(client, upright())
+    assert 'photo.orient' not in [k for k, target, _ in queued if target == a['id']]
+    client.patch('/api/settings/ai', json={'llamaChatVision': True})
+    b = upload_journal(client, upright())
+    assert 'photo.orient' in [k for k, target, _ in queued if target == b['id']]
+
+
+def test_switching_off_stops_photos_already_queued(client, vision, queued, monkeypatch):
+    a = upload_journal(client, orientation._turned(upright(), 1))
+    client.patch('/api/settings/ai', json={'autoRotatePhotos': False})
+    monkeypatch.setattr(orientation, '_ask', lambda uri: pytest.fail('asked the model'))
+    photo_orientation.orient('journal_attachments', a['id'])
+    row = stored('journal_attachments', a['id'])[1]
+    assert (row['auto_rotation'], row['image_version']) == (None, 0)
+
+
+@pytest.fixture()
+def gpu(monkeypatch, seeing_model):
+    """The seeing model, behind a pause switch the test controls."""
+    from backend.ai import service
+
+    state = {'paused': False}
+    seeing = orientation._ask
+
+    def ask(uri):
+        if state['paused']:
+            raise service.InferencePaused('paused in the test')
+        return seeing(uri)
+
+    monkeypatch.setattr(orientation, '_ask', ask)
+    return state
+
+
+@pytest.fixture()
+def captions(monkeypatch):
+    """The CPU caption model, recording whether each photo it read was upright."""
+    seen = []
+
+    def caption(path, hint=None):
+        image = Image.open(path).convert('RGB')
+        seen.append(quadrant_error(image, upright()) < 100)
+        return 'A photo.'
+
+    monkeypatch.setattr('backend.ai.images.caption_image', caption)
+    return seen
+
+
+def job(kind, target):
+    return get_db().execute('SELECT * FROM llm_jobs WHERE kind=? AND target_id=?',
+                            (kind, target)).fetchone()
+
+
+def test_a_caption_waits_out_a_pause_for_the_verdict(client, vision, gpu, captions):
+    from backend.ai import jobs
+
+    a = upload_journal(client, orientation._turned(upright(), 1))
+    caption = job('journal.transcribe_attachment', a['id'])
+
+    gpu['paused'] = True
+    assert jobs.process_one(caption['id'])['error'] == 'paused'
+    assert captions == []
+    assert job('journal.transcribe_attachment', a['id'])['status'] == 'pending'
+    assert job('photo.orient', a['id'])['status'] == 'pending'
+
+    gpu['paused'] = False
+    assert jobs.process_one(caption['id'])['ok']
+    assert captions == [True], 'the caption read the photo the right way up'
+    assert job('photo.orient', a['id'])['status'] == 'done'
+    assert stored('journal_attachments', a['id'])[1]['auto_rotation'] == 3
+
+
+@pytest.mark.parametrize('kind,table,job_kind', [
+    ('food', 'food_media', 'food.describe_media'),
+    ('spending', 'spending_media', 'spending.describe_media'),
+])
+def test_meal_and_receipt_descriptions_wait_too(client, vision, gpu, monkeypatch, kind, table, job_kind):
+    from backend.ai import jobs
+
+    read = []
+    monkeypatch.setattr(f'backend.routes.{kind}.describe_{kind}_media', lambda media_id: read.append(media_id))
+    client.post(f'/api/{kind}', data={'media': (jpeg(orientation._turned(upright(), 2)), 'p.jpg', 'image/jpeg')},
+                content_type='multipart/form-data')
+    media_id = get_db().execute(f'SELECT id FROM {table}').fetchone()['id']
+    describe = job(job_kind, media_id)
+    gpu['paused'] = True
+    assert jobs.process_one(describe['id'])['error'] == 'paused' and read == []
+    gpu['paused'] = False
+    assert jobs.process_one(describe['id'])['ok'] and read == [media_id]
+    assert stored(table, media_id)[1]['auto_rotation'] == 2
+
+
+def test_a_long_pause_does_not_hold_the_caption_forever(client, vision, gpu, captions):
+    from backend.ai import jobs
+
+    a = upload_journal(client, orientation._turned(upright(), 1))
+    get_db().execute("UPDATE llm_jobs SET created_at=created_at-? WHERE kind='photo.orient'",
+                     (photo_orientation.VERDICT_WAIT_SECONDS + 1,))
+    get_db().commit()
+    gpu['paused'] = True
+    assert jobs.process_one(job('journal.transcribe_attachment', a['id'])['id'])['ok']
+    assert captions == [False]
+    assert job('photo.orient', a['id'])['status'] == 'pending', 'still judged once the pause lifts'
+
+
+def test_a_caption_with_the_feature_off_does_not_wait(client, vision, gpu, captions):
+    from backend.ai import jobs
+
+    a = upload_journal(client, orientation._turned(upright(), 1))
+    client.patch('/api/settings/ai', json={'autoRotatePhotos': False})
+    gpu['paused'] = True
+    assert jobs.process_one(job('journal.transcribe_attachment', a['id'])['id'])['ok']
+    assert captions == [False]

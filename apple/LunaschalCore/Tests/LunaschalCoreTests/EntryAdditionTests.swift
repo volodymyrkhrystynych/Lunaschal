@@ -125,6 +125,18 @@ final class EntryAdditionTests: XCTestCase {
                        "https://lunaschal.example/api/journal/attachments/\(id)/file")
     }
 
+    func testUndoingAnAutoRotationGoesToEachCollectionsOwnRoute() throws {
+        let api = try JournalAPI(server: URL(string: "https://lunaschal.example")!, token: nil, allowCellular: false)
+        let id = ULID.make()
+        func path(_ collection: String) throws -> String {
+            try api.undoRotationPath(JournalAttachmentItem(id: id, entryID: entry, kind: "image", collection: collection))
+        }
+        XCTAssertEqual(try path("journal_attachments"), "api/journal/attachments/\(id)/undo-rotation")
+        XCTAssertEqual(try path("food_media"), "api/food/media/\(id)/undo-rotation")
+        XCTAssertEqual(try path("spending_media"), "api/spending/media/\(id)/undo-rotation")
+        XCTAssertThrowsError(try api.undoRotationPath(JournalAttachmentItem(id: "../x", entryID: entry, kind: "image")))
+    }
+
     func testAnEmptyClipIsDroppedFromItsEntrysDraft() throws {
         let silent = try store.beginClip(transcribe: true, into: entry)
         XCTAssertThrowsError(try store.finishClip(silent.attachmentID))

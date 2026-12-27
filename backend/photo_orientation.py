@@ -10,11 +10,17 @@ Two columns on each media table:
   that cache by id know their copy is old.
 - `auto_rotation` is NULL until the photo has been judged, then the quarter
   turns clockwise applied by the app (0 = nothing, or undone, or rotated by hand).
+
+The question goes to the *chat* model, so the switch that says it can see is
+`llama_chat_vision` ("Chat model reads photos"), not the caption model's.
+
+Anything that reads the photo waits for the verdict: see `await_verdict`.
 """
 import logging
+import time
 from pathlib import Path
 
-from backend.ai import jobs
+from backend.ai import jobs, service
 from backend.db.connection import get_db
 from backend.food import storage as food_storage
 from backend.journal import storage as journal_storage
@@ -36,11 +42,44 @@ _ELIGIBLE = {
 }
 
 
+# How long a photo's reader waits for the verdict. Past this it reads the photo
+# as it is: a pause left on for days must not hold every caption behind it.
+VERDICT_WAIT_SECONDS = 12 * 3600
+
+
 def enabled() -> bool:
-    from backend.ai.images import is_vision_configured
+    from backend.ai.provider import chat_vision_enabled
 
     row = get_db().execute('SELECT auto_rotate_photos FROM settings LIMIT 1').fetchone()
-    return bool(row and row['auto_rotate_photos']) and is_vision_configured()
+    return bool(row and row['auto_rotate_photos']) and chat_vision_enabled()
+
+
+def await_verdict(media_id: str) -> None:
+    """Called by a background job that reads a photo, before it reads it.
+
+    A queued `photo.orient` for the photo runs first, inline, so the caption
+    sees the photo the right way up even when the two jobs were picked out of
+    order. If it cannot run now (the GPU is paused or llama-server is down, or a
+    chat took the lane), this raises the same exception, and the reader is
+    requeued behind it instead of reading a sideways photo on the CPU lane.
+    A verdict older than `VERDICT_WAIT_SECONDS`, or the feature switched off,
+    is not waited for.
+    """
+    db = get_db()
+    row = db.execute(
+        "SELECT id, created_at FROM llm_jobs WHERE kind='photo.orient' AND target_id=?"
+        " AND status='pending' ORDER BY created_at LIMIT 1", (media_id,)).fetchone()
+    if row is None or not enabled():
+        return
+    if time.time() - (row['created_at'] or 0) > VERDICT_WAIT_SECONDS:
+        return
+    error = jobs.process_one(row['id']).get('error')
+    if error == 'unreachable':
+        raise service.InferenceUnreachable('waiting for the photo orientation check')
+    if error == 'paused':
+        raise service.InferencePaused('waiting for the photo orientation check')
+    if error == 'preempted':
+        raise service.Preempted('waiting for the photo orientation check')
 
 
 def queue(table: str, media_id: str, *, commit: bool = True) -> None:
@@ -65,6 +104,9 @@ def _candidate(table: str, media_id: str) -> Path | None:
 def orient(table: str, media_id: str) -> None:
     from backend.ai.orientation import clockwise_turns_needed
 
+    # Switched off since this was queued: leave the photo as it is.
+    if not enabled():
+        return
     path = _candidate(table, media_id)
     if path is None:
         return

@@ -200,14 +200,16 @@ export function LlamaConfigSection() {
                 <input
                   type="checkbox"
                   checked={autoRotatePhotos}
+                  disabled={!llamaChatVision}
                   onChange={e => setAutoRotatePhotos(e.target.checked)}
                 />
                 Turn sideways photos upright
               </label>
               <p className="text-xs text-[var(--color-text-muted)] mt-1">
                 After upload, the chat model checks journal, meal and receipt
-                photos and rotates the ones it is sure about. Needs a vision
-                model selected above. Each rotation can be undone.
+                photos and rotates the ones it is sure about; captions wait for
+                that check. Needs the chat model to read photos (above). Each
+                rotation can be undone.
               </p>
             </div>
             <button

@@ -880,6 +880,9 @@ private struct PhotoViewer: View {
     @State private var missing = false
     @State private var shareURL: URL?
     @State private var copied = false
+    /// Why Undo did not work. Shown here: the app-wide alert sits behind this
+    /// cover, and presenting it would close the photo out from under the user.
+    @State private var undoProblem: String?
     @State private var zoom: CGFloat = 1
     @GestureState private var pinch: CGFloat = 1
 
@@ -924,7 +927,9 @@ private struct PhotoViewer: View {
                     if item.autoRotation != 0 {
                         // Closes on success: the strip behind shows the result.
                         Button {
-                            Task { if await model.undoRotation(item) { dismiss() } }
+                            Task {
+                                if let problem = await model.undoRotation(item) { undoProblem = problem } else { dismiss() }
+                            }
                         } label: { Label("Undo auto-rotate", systemImage: "arrow.uturn.backward") }
                             .accessibilityIdentifier("photo-undo-rotation")
                     }
@@ -942,6 +947,9 @@ private struct PhotoViewer: View {
             .toolbarBackground(.black, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .navigationTitle(item.name).navigationBarTitleDisplayMode(.inline)
+            .alert("Lunaschal", isPresented: Binding(get: { undoProblem != nil }, set: { if !$0 { undoProblem = nil } })) {
+                Button("OK") { undoProblem = nil }
+            } message: { Text(undoProblem ?? "") }
         }
         .task {
             if let file = await model.journalMediaFile(item) {

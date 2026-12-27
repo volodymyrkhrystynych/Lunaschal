@@ -1076,18 +1076,15 @@ final class CaptureModel: ObservableObject {
     }
 
     /// Puts back a photo the server rotated by itself. Needs the server.
-    func undoRotation(_ item: JournalAttachmentItem) async -> Bool {
-        guard signedIn, let api = chatAPI() else {
-            message = "Sign in to your server to undo."
-            return false
-        }
+    /// Returns why it could not, for the viewer to show over itself; nil when done.
+    func undoRotation(_ item: JournalAttachmentItem) async -> String? {
+        guard signedIn, let api = chatAPI() else { return "Sign in to your server to undo." }
         do {
             try await api.undoRotation(item)
             syncOnForeground()
-            return true
+            return nil
         } catch {
-            message = error.localizedDescription
-            return false
+            return error.localizedDescription
         }
     }
 
