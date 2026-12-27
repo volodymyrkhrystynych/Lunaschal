@@ -94,11 +94,7 @@ final class OfflineCaptureTests: XCTestCase {
         let record = app.buttons["journal-context-record-\(entryID)"]
         XCTAssertTrue(scrollTo(record, in: app))
         record.tap()
-        let stopped = NSPredicate(format: "label == 'Stop'")
-        if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: stopped, object: record)], timeout: 3) != .completed {
-            app.tap()
-        }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: stopped, object: record)], timeout: settle), .completed)
+        XCTAssertTrue(waitForRecording(app, timeout: settle) { record.label == "Stop" }, "the clip started recording")
         Thread.sleep(forTimeInterval: 1.5)
         record.tap()
         XCTAssertTrue(app.staticTexts["Transcription"].waitForExistence(timeout: settle))
@@ -688,10 +684,18 @@ final class OfflineCaptureTests: XCTestCase {
         // interruption handler may already have answered that; iOS then holds
         // the Always upgrade back until the app uses location in the
         // background. So a prompt here is possible, not certain.
+        // The switch reads iOS's answer, which arrives after the prompt is
+        // answered, and on a slow simulator the prompt itself can take longer
+        // than 5 seconds to appear. Reading the value at once failed with "0".
+        // Keep answering a prompt that shows up until the switch says on.
         let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-        if alert.waitForExistence(timeout: 5) {
-            let allow = alert.buttons["Allow While Using App"]
-            (allow.exists ? allow : alert.buttons.element(boundBy: 1)).tap()
+        let on = NSPredicate(format: "value == '1'")
+        for _ in 0..<4 {
+            if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: on, object: toggle)], timeout: 4) == .completed { break }
+            guard alert.exists else { continue }
+            let allow = ["Allow While Using App", "Change to Always Allow", "Allow"]
+                .map { alert.buttons[$0] }.first(where: \.exists)
+            (allow ?? alert.buttons.element(boundBy: 1)).tap()
         }
 
         XCTAssertEqual(toggle.value as? String, "1")
@@ -2139,8 +2143,16 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertFalse(jump.waitForExistence(timeout: 1))
         app.swipeDown(velocity: .slow)
         XCTAssertFalse(jump.waitForExistence(timeout: 1), "scrolling back to re-read isn't a flick")
-        app.swipeDown(velocity: 6000)
-        XCTAssertTrue(jump.waitForExistence(timeout: 3))
+        // A synthesized flick on a loaded simulator can arrive slower than it
+        // was sent and read as ordinary scrolling, so allow it a second go
+        // (from further down again); what must never offer the jump is the
+        // slow scroll above, and that is still checked once, strictly.
+        for attempt in 0..<3 {
+            app.swipeDown(velocity: 6000)
+            if jump.waitForExistence(timeout: 3) { break }
+            if attempt < 2 { for _ in 0..<2 { app.swipeUp(velocity: 6000) } }
+        }
+        XCTAssertTrue(jump.exists, "a fast flick up offers the top of the chapter")
         jump.tap()
         XCTAssertTrue(app.buttons["chapter-next-top"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["chapter-next-top"].isHittable)
@@ -3083,14 +3095,30 @@ final class OfflineCaptureTests: XCTestCase {
         return false
     }
 
-    private func dismissShareSheet(_ app: XCUIApplication) {
+    /// The share sheet is iOS's, and on CI's slow simulator it is often still
+    /// sliding up (or still filling in its rows) when the test asks it to go:
+    /// its Close button isn't in the tree yet, and a tap outside it lands
+    /// mid-animation and is dropped, which failed the copy-and-share test on
+    /// its first attempt in most CI runs. So wait for Close, and if a dismissal
+    /// doesn't take, try again, then fall back to the gestures iOS also honours.
+    private func dismissShareSheet(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let sheet = app.otherElements["ActivityListView"]
         let close = sheet.buttons["Close"]
-        // The sheet sits at the top of the screen; a tap below it closes it.
-        if close.exists { close.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap() }
         let gone = NSPredicate(format: "exists == false")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: sheet)], timeout: 5),
-                       .completed, "the share sheet closed")
+        for attempt in 0..<3 {
+            if close.waitForExistence(timeout: attempt == 0 ? 5 : 2), close.isHittable {
+                close.tap()
+            } else if attempt < 2 {
+                sheet.swipeDown(velocity: .fast)
+            } else {
+                // The sheet sits at the top of the screen; a tap below it closes it.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+            }
+            if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: sheet)], timeout: 5) == .completed {
+                return
+            }
+        }
+        XCTFail("the share sheet closed", file: file, line: line)
     }
 
     /// An event made from an entry's photos opens that entry, with its photos,
@@ -3392,6 +3420,7 @@ final class OfflineCaptureTests: XCTestCase {
     func testYouTubeLinksAttachToTheEntryAndSaveStaysPinned() {
         let app = XCUIApplication()
         app.launch()
+        discardLeftoverDraft(app)
         let save = app.buttons["Save"]
         XCTAssertTrue(save.waitForExistence(timeout: 10))
         let window = app.windows.firstMatch.frame
@@ -3428,12 +3457,8 @@ final class OfflineCaptureTests: XCTestCase {
     func testEntryBoxPastesImagesIntoThePersistentDraft() {
         let app = XCUIApplication()
         app.launch()
+        discardLeftoverDraft(app)
         let discard = app.buttons["Discard draft"]
-        XCTAssertTrue(discard.waitForExistence(timeout: 10))
-        if discard.isEnabled {
-            discard.tap()
-            app.alerts["Discard this draft?"].buttons["Discard"].tap()
-        }
         let editor = app.textViews["Journal text"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
         editor.tap()
@@ -3464,6 +3489,7 @@ final class OfflineCaptureTests: XCTestCase {
     func testPasteYouTubeLinkAddsItWithoutAnotherTap() {
         let app = XCUIApplication()
         app.launch()
+        discardLeftoverDraft(app)
         let paste = app.buttons["youtube-paste"]
         XCTAssertTrue(paste.waitForExistence(timeout: 10))
         UIPasteboard.general.string = "https://youtu.be/aircAruvnKk"
@@ -3480,6 +3506,7 @@ final class OfflineCaptureTests: XCTestCase {
     func testAWebPageLinkIsAddedLikeAVideo() {
         let app = XCUIApplication()
         app.launch()
+        discardLeftoverDraft(app)
         let field = app.textFields["Web or YouTube link"]
         XCTAssertTrue(field.waitForExistence(timeout: settle))
         field.tap()
@@ -3510,6 +3537,7 @@ final class OfflineCaptureTests: XCTestCase {
     func testYouTubeOnlyEntryHasAttachmentsWithoutOriginalText() {
         let app = XCUIApplication()
         app.launch()
+        discardLeftoverDraft(app)
         let save = app.buttons["Save"]
         XCTAssertTrue(save.waitForExistence(timeout: settle))
         let field = app.textFields["Web or YouTube link"]
@@ -3536,6 +3564,7 @@ final class OfflineCaptureTests: XCTestCase {
     func testTheDraftIsKeptUntilDiscarded() {
         let app = XCUIApplication()
         app.launch()
+        discardLeftoverDraft(app)
         let words = "Draft \(UUID().uuidString.prefix(8))"
         let editor = app.textViews["Journal text"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
@@ -3574,6 +3603,7 @@ final class OfflineCaptureTests: XCTestCase {
     func testSaveFoodEntrySitsLeftOfSaveEntryAndLeavesTheLinks() {
         let app = XCUIApplication()
         app.launch()
+        discardLeftoverDraft(app)
         let food = app.buttons["Food"]
         let save = app.buttons["Save"]
         XCTAssertTrue(food.waitForExistence(timeout: 10))
@@ -3625,6 +3655,7 @@ final class OfflineCaptureTests: XCTestCase {
     func testSaveSpendingSitsBetweenFoodAndSaveAndFilesAPurchase() {
         let app = XCUIApplication()
         app.launch()
+        discardLeftoverDraft(app)
         let food = app.buttons["Food"]
         let spending = app.buttons["Save spending"]
         let save = app.buttons["Save"]
@@ -3654,16 +3685,7 @@ final class OfflineCaptureTests: XCTestCase {
     func testCaptureActionsShareOneLineAndAPhotoAttachesToTheEntry() {
         let app = XCUIApplication()
         app.launch()
-        // Drafts survive launches, including a failed CI attempt. This test
-        // owns its entry and must not append to another test's unfinished words.
-        let discard = app.buttons["Discard draft"]
-        XCTAssertTrue(discard.waitForExistence(timeout: 10))
-        if discard.isEnabled {
-            discard.tap()
-            let confirmation = app.alerts["Discard this draft?"]
-            XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
-            confirmation.buttons["Discard"].tap()
-        }
+        discardLeftoverDraft(app)
         let names = ["Attach file", "Choose photo", "Take photo", "Record", "Transcribe"]
         let first = app.buttons[names[0]]
         XCTAssertTrue(first.waitForExistence(timeout: 10))
@@ -3731,14 +3753,12 @@ final class OfflineCaptureTests: XCTestCase {
             return true
         }
         app.launch()
+        discardLeftoverDraft(app)
         let transcribe = app.buttons["Transcribe"]
         XCTAssertTrue(transcribe.waitForExistence(timeout: 10))
         transcribe.tap()
         let stop = app.buttons["Stop recording"]
-        if !stop.waitForExistence(timeout: 3) {
-            app.tap() // lets the interruption monitor answer the prompt
-        }
-        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForRecording(app) { stop.exists }, "the clip started recording")
         Thread.sleep(forTimeInterval: 1.5)
         stop.tap()
 
@@ -3858,8 +3878,7 @@ final class OfflineCaptureTests: XCTestCase {
         let record = app.buttons["chat-record"]
         record.tap()
         let stop = app.buttons["Stop and send"]
-        if !stop.waitForExistence(timeout: 3) { app.tap() }
-        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForRecording(app) { stop.exists }, "the clip started recording")
         Thread.sleep(forTimeInterval: 1.5)
         stop.tap()
         let pending = app.staticTexts["chat-recording-pending"]
@@ -4099,25 +4118,22 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertTrue(counter.waitForExistence(timeout: 10))
         let tools = app.buttons["drawing-all-tools"]
         XCTAssertTrue(tools.waitForExistence(timeout: 5))
-        XCTAssertTrue(tools.isHittable, "toolbar shown on the first page")
+        XCTAssertTrue(becomesHittable(tools), "toolbar shown on the first page")
 
         app.buttons["notebook-add-page"].tap()
         XCTAssertTrue(waitForLabel(counter, equalTo: "2 / 2"))
-        sleep(1)
         attach(app, "toolbar after adding a page")
-        XCTAssertTrue(tools.exists && tools.isHittable, "toolbar shown after adding a page")
+        XCTAssertTrue(becomesHittable(tools), "toolbar shown after adding a page")
 
         app.buttons["Previous page"].tap()
         XCTAssertTrue(waitForLabel(counter, equalTo: "1 / 2"))
-        sleep(1)
         attach(app, "toolbar after turning back")
-        XCTAssertTrue(tools.exists && tools.isHittable, "toolbar shown after turning back")
+        XCTAssertTrue(becomesHittable(tools), "toolbar shown after turning back")
 
         counter.tap()
         app.buttons["Page 2"].tap()
         XCTAssertTrue(waitForLabel(counter, equalTo: "2 / 2"))
-        sleep(1)
-        XCTAssertTrue(tools.exists && tools.isHittable, "toolbar shown after picking a page")
+        XCTAssertTrue(becomesHittable(tools), "toolbar shown after picking a page")
 
         app.navigationBars.buttons.element(boundBy: 0).tap()
         detachDraftNotes(app)
@@ -4192,6 +4208,54 @@ final class OfflineCaptureTests: XCTestCase {
 
         app.navigationBars.buttons.element(boundBy: 0).tap()
         detachDraftNotes(app)
+    }
+
+    /// The composer keeps its draft (words, links, a typed URL, clips) in the
+    /// app's own storage, and nothing resets that between tests: whatever one
+    /// test leaves in it is the next one's starting draft, and a failed attempt
+    /// leaves its own for the retry. A test that saves from the composer, or
+    /// checks what it starts with, owns its entry and starts from an empty one.
+    /// (testAWebPageLinkIsAddedLikeAVideo left a link behind, and an entry
+    /// saved 26 tests later in the same shard came out with "2 links".)
+    private func discardLeftoverDraft(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let discard = app.buttons["Discard draft"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 10), "No Discard draft on the Capture tab", file: file, line: line)
+        guard discard.isEnabled else { return }
+        discard.tap()
+        let confirmation = app.alerts["Discard this draft?"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5), file: file, line: line)
+        confirmation.buttons["Discard"].tap()
+        let empty = NSPredicate(format: "enabled == false")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: empty, object: discard)], timeout: 5),
+                       .completed, "the leftover draft was discarded", file: file, line: line)
+    }
+
+    /// Waits for `element` to be on screen and tappable. A page turn's
+    /// animation can still be running a second later on CI's iPad simulator,
+    /// so a fixed sleep and one look was a coin toss there.
+    private func becomesHittable(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        let hittable = NSPredicate(format: "exists == true AND hittable == true")
+        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: element)],
+                              timeout: timeout) == .completed
+    }
+
+    /// Waits for recording to have started, answering the microphone prompt
+    /// whenever it shows. iOS asks on the first recording of a fresh simulator
+    /// and the prompt can take several seconds to appear on CI; the tests used
+    /// to tap the app once after 3 seconds so the interruption monitor would
+    /// answer it, and a prompt that came later than that one tap was never
+    /// answered. The prompt belongs to SpringBoard, so answer it there directly.
+    private func waitForRecording(_ app: XCUIApplication, timeout: TimeInterval = 15,
+                                  until started: () -> Bool) -> Bool {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if started() { return true }
+            let allow = springboard.alerts.buttons["Allow"]
+            if allow.exists { allow.tap() }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        } while Date() < deadline
+        return started()
     }
 
     private func detachDraftNotes(_ app: XCUIApplication) {
