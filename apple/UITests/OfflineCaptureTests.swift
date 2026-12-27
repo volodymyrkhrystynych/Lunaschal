@@ -3839,6 +3839,73 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertTrue(waitForLabel(counter, equalTo: "p. 4 / 4"))
     }
 
+    /// A newspaper page takes half pages of notes under it from the menu. They
+    /// don't count as issue pages, an empty one goes without asking, and one
+    /// that was written on asks first. Ends with none, as it started.
+    func testANewspaperPageTakesHalfPagesOfNotesBelowIt() {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        let app = XCUIApplication()
+        app.launchArguments.append("-newspaperFixture")
+        app.launch()
+        tab(app, "Draw").tap()
+        let row = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Toronto Star'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let counter = app.buttons["notebook-page"]
+        XCTAssertTrue(counter.waitForExistence(timeout: 10))
+        XCTAssertEqual(counter.label, "p. 1 / 4")
+        let more = app.buttons["notebook-more"]
+        let addSpace = app.buttons["notebook-add-space"]
+        more.tap()
+        XCTAssertTrue(addSpace.waitForExistence(timeout: 5))
+        addSpace.tap()
+        XCTAssertTrue(waitForLabel(counter, equalTo: "p. 1 notes / 4"), counter.label)
+        attach(app, "newspaper half page")
+
+        // Nothing on it: it goes at once, back to the page above.
+        counter.tap()
+        let delete = app.buttons["Delete this half page"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.tap()
+        XCTAssertTrue(waitForLabel(counter, equalTo: "p. 1 / 4"), counter.label)
+
+        // Written on, it asks first.
+        more.tap()
+        XCTAssertTrue(addSpace.waitForExistence(timeout: 5))
+        addSpace.tap()
+        XCTAssertTrue(waitForLabel(counter, equalTo: "p. 1 notes / 4"), counter.label)
+        app.buttons["drawing-all-tools"].tap()
+        let list = app.descendants(matching: .any).matching(identifier: "drawing-tools-list").firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        let insert = app.buttons["Insert shape or text"]
+        for _ in 0..<5 where !insert.isHittable { list.swipeUp() }
+        XCTAssertTrue(insert.isHittable, app.debugDescription)
+        insert.tap()
+        // PaperKit's own insert menu: a text box is something on the half page.
+        let text = app.staticTexts["Add Text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "insert menu")
+        text.tap()
+        sleep(1)
+        attach(app, "half page written on")
+
+        counter.tap()
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.tap()
+        let ask = app.staticTexts["Delete this half page and what's written on it?"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 5), "a written half page asks first: \(app.debugDescription)")
+        XCTAssertEqual(counter.label, "p. 1 notes / 4", "nothing goes before the answer")
+        attach(app, "delete written half page")
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(waitForLabel(counter, equalTo: "p. 1 / 4"), counter.label)
+        counter.tap()
+        XCTAssertTrue(app.buttons["Page 2"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Page 1 notes"].exists, "the half page is gone")
+        XCTAssertFalse(app.buttons["Delete this page"].exists, "an issue page stays")
+        app.buttons["Page 2"].tap()
+        XCTAssertTrue(waitForLabel(counter, equalTo: "p. 2 / 4"))
+    }
+
     /// Nothing on a notes page moves sideways: a drag from either side, or
     /// anywhere else, neither turns nor adds a page. The toolbar does both.
     func testDrawingToolSizesApplyImmediatelyAndSurviveReopening() {

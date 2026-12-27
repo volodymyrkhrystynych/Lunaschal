@@ -21,6 +21,9 @@ and app unit tests; not verified on device.
 The Capture entry text box accepts pasted images as persistent draft photo
 attachments, alongside typed text. Standard text paste remains available.
 
+A newspaper page can be given half pages of notes beneath it (⋯ menu, **Add
+space below this page**); a page and its notes are saved as one picture.
+
 iPad Notes and Newspaper canvases have a 44-point favorites toolbar with Undo/Redo,
 all eight native inks, both erasers, selection, ruler and shape/text insertion.
 Favorites store color and width and can be added, edited, reordered or removed.

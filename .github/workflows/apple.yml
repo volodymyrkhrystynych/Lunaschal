@@ -134,6 +134,7 @@ jobs:
             -only-testing:LunaschalUITests/OfflineCaptureTests/testChapterBackGoesToTheChapterListOnce \
             -only-testing:LunaschalUITests/OfflineCaptureTests/testNotebookFillsTheWindowContinuesFromDrawAndSavesToTheJournal \
             -only-testing:LunaschalUITests/OfflineCaptureTests/testNewspaperScrollsAsOneColumn \
+            -only-testing:LunaschalUITests/OfflineCaptureTests/testANewspaperPageTakesHalfPagesOfNotesBelowIt \
             -only-testing:LunaschalUITests/OfflineCaptureTests/testNotesPagesDoNotTurnWithASwipe \
             -only-testing:LunaschalUITests/OfflineCaptureTests/testDrawingToolbarStaysThroughPageChanges \
             -only-testing:LunaschalUITests/OfflineCaptureTests/testNotebookZoomIsOffUntilSwitchedOn \
