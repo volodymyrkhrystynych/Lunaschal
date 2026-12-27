@@ -766,6 +766,11 @@ def delete_journal_entry(db, id):
     # entry link has no cascading delete because deleting the draft itself
     # would let a late upload replay recreate work the user just removed.
     photo_events.forget_entry(db, id)
+    # Whatever still points at the entry is the user's own event now: an edited
+    # photo event whose photos went (its ledger row with them), or one linked
+    # some other way. `journal_id` has no ON DELETE, so leaving the link would
+    # make the foreign key refuse the delete below.
+    db.execute('UPDATE calendar_events SET journal_id=NULL WHERE journal_id=?', (id,))
     db.execute('UPDATE journal_voice_drafts SET entry_id=NULL WHERE entry_id=?', (id,))
     db.execute('DELETE FROM journal_entries WHERE id=?', (id,))
 

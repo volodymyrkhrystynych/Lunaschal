@@ -207,6 +207,27 @@ def test_deleting_the_entry_keeps_an_edited_event(model):
     assert (row['title'], row['journal_id']) == ('Mine', None)
 
 
+def test_an_entry_still_deletes_after_its_edited_event_lost_its_photos(model):
+    """Removing a photo forgets the event (the ledger row goes) but keeps it,
+    because the user renamed it, still linked to the entry. Deleting the entry
+    must clear that link too, or the foreign key refuses the delete."""
+    e = entry('', at('13:00'))
+    second = photo(e, at('14:00'))
+    photo_events.sync_entry(e)
+    db = get_db()
+    db.execute("UPDATE calendar_events SET title='Mine'")
+    db.execute('DELETE FROM journal_attachments WHERE id=?', (second,))
+    db.commit()
+    photo_events.sync_entry(e)
+    assert [ev['title'] for ev in events(e)] == ['Mine']
+
+    delete_journal_entry(db, e)
+    db.commit()
+    [row] = db.execute('SELECT title, journal_id FROM calendar_events').fetchall()
+    assert (row['title'], row['journal_id']) == ('Mine', None)
+    assert db.execute('SELECT COUNT(*) FROM journal_entries WHERE id=?', (e,)).fetchone()[0] == 0
+
+
 def test_a_capture_that_may_leave_the_journal_waits_for_autofile(model):
     e = entry('', at('13:00'), at('14:00'), auto_file=1)
     photo_events.sync_entry(e)
