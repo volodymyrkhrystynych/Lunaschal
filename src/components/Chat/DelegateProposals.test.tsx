@@ -982,6 +982,39 @@ describe('the exercise a gaming card costs', () => {
     );
   });
 
+  it('a tick logs only what the workout log left missing', async () => {
+    vi.mocked(api.gaming.logExercise).mockResolvedValue({
+      step: 0,
+      met: true,
+      items: [item({ target: 20, needed: 16, done: 20, met: true, logged: 8 })],
+    });
+    // 12 already in the workout log, target 20: the tick logs 8, not 20.
+    renderProposals([
+      card([item({ target: 20, needed: 16, done: 12, met: false })]),
+    ]);
+    fireEvent.click(screen.getByTestId('gaming-exercise-tick'));
+    await waitFor(() =>
+      expect(api.gaming.logExercise).toHaveBeenCalledWith('push up', 8, 0)
+    );
+  });
+
+  it('an open box ticks even when the card logged part of it', async () => {
+    vi.mocked(api.gaming.logExercise).mockResolvedValue({
+      step: 0,
+      met: true,
+      items: [item({ done: 10, met: true, logged: 10 })],
+    });
+    // 3 typed on the card: the box shows ☐, so tapping it ticks (3 + 7 = 10)
+    // rather than taking the 3 back.
+    renderProposals([card([item({ done: 3, met: false, logged: 3 })])]);
+    const tick = screen.getByTestId('gaming-exercise-tick');
+    expect(tick.textContent).toContain('☐');
+    fireEvent.click(tick);
+    await waitFor(() =>
+      expect(api.gaming.logExercise).toHaveBeenCalledWith('push up', 10, 0)
+    );
+  });
+
   it('cannot untick reps that came from the workout log', () => {
     renderProposals([card([item({ done: 10, met: true, logged: null })])]);
     const tick = screen.getByTestId(

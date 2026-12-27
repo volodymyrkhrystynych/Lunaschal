@@ -134,6 +134,9 @@ final class GamingLockTests: XCTestCase {
         XCTAssertEqual(items[0].logged, 9)
         XCTAssertEqual(items[0].repsFieldText, "9")
         XCTAssertEqual(items[0].tickReps, 10)
+        // Met and logged by the card: the box takes it back.
+        XCTAssertEqual(items[0].boxReps, 0)
+        XCTAssertEqual(items[1].boxReps, 12)
         // An older server sent neither: the whole target counted, nothing was logged by the card.
         XCTAssertEqual(items[1].repsNeeded, 12)
         XCTAssertNil(items[1].logged)
@@ -154,6 +157,29 @@ final class GamingLockTests: XCTestCase {
         // A server from before skip points sends neither.
         XCTAssertNil(try status(#"{"day": "2026-11-11", "applies": true, "locked": true, "# + settings + "}").skips)
         XCTAssertNil(ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "unlock_gaming", "data": {}}"#)!)!.gamingSkips)
+    }
+
+    func testATickLogsOnlyWhatIsMissingFromTheTarget() {
+        // 12 squats already in the workout log, target 20 (16 count): the tick
+        // logs the 8 missing, not another 20, so done lands on 20.
+        let fromLog = GamingExerciseItem(name: "goblet squat", label: "Goblet squat", target: 20, done: 12,
+                                         met: false, needed: 16)
+        XCTAssertEqual(fromLog.tickReps, 8)
+        XCTAssertEqual(fromLog.boxReps, 8)
+        // The card already logged 3 of the 12: it now logs 3 + 8 = 11 in all.
+        let partly = GamingExerciseItem(name: "goblet squat", label: "Goblet squat", target: 20, done: 12,
+                                        met: false, needed: 16, logged: 3)
+        XCTAssertEqual(partly.tickReps, 11)
+        // An open box ticks even when the card logged something: it never takes it back.
+        XCTAssertEqual(partly.boxReps, 11)
+        // Ticked by the workout log alone: the box can do nothing.
+        let byLog = GamingExerciseItem(name: "goblet squat", label: "Goblet squat", target: 20, done: 17,
+                                       met: true, needed: 16)
+        XCTAssertNil(byLog.boxReps)
+        // Met and partly from the card: the box takes back what the card logged.
+        let ticked = GamingExerciseItem(name: "goblet squat", label: "Goblet squat", target: 20, done: 20,
+                                        met: true, needed: 16, logged: 8)
+        XCTAssertEqual(ticked.boxReps, 0)
     }
 
     func testTypedRepsParseAndExplainThemselves() {

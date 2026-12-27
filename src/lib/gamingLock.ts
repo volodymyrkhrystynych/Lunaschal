@@ -62,6 +62,24 @@ export function exerciseLine(i: GamingExerciseItem): string {
   return `${i.label} ${i.done}/${i.target}`;
 }
 
+/** The reps a card's box sends when ticked: only what is missing to reach the
+ *  target, on top of what the card already logged. Reps from the workout log
+ *  count toward the target rather than being logged again, so a tick never
+ *  makes `done` (and the next target) overshoot. The server takes the number
+ *  as what the card logged in all. Mirrors `GamingExerciseItem.tickReps`. */
+export function exerciseTickReps(i: GamingExerciseItem): number {
+  return (i.logged ?? 0) + Math.max(0, i.target - i.done);
+}
+
+/** What tapping the box sends, matching what it shows: an open box ticks,
+ *  a ticked one takes back what the card logged (0), and null when it can do
+ *  neither (ticked by the workout log alone). Mirrors
+ *  `GamingExerciseItem.boxReps` in the iOS core. */
+export function exerciseBoxReps(i: GamingExerciseItem): number | null {
+  if (!i.met) return exerciseTickReps(i);
+  return i.logged != null ? 0 : null;
+}
+
 /** A typed rep count, or null when it isn't one (blank, negative, letters,
  *  over 1000). Mirrors `GamingExerciseItem.reps(from:)` in the iOS core. */
 export function parseReps(text: string): number | null {
