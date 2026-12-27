@@ -51,7 +51,12 @@ def apply(body):
             raise ValueError(f'{field} must be text')
     if 'tags' in data and (not isinstance(data['tags'], list) or not all(isinstance(t, str) for t in data['tags'])):
         raise ValueError('tags must be a list of strings')
-    return transact(body, journal_mutation)
+    result, status = transact(body, journal_mutation)
+    if status == 200 and body['action'] != 'delete' and 'content' in body['data']:
+        # After the transaction: the words name any event made from the photos.
+        from backend.journal import photo_events
+        photo_events.enqueue(body['recordId'])
+    return result, status
 
 
 FOOD_FIELDS = ('dish', 'place', 'notes')

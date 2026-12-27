@@ -961,6 +961,24 @@ final class CaptureModel: ObservableObject {
         return api
     }
 
+    // MARK: What an event was made from
+
+    /// The replica's copy of an entry and its photos; nil until it has synced.
+    func eventSource(entryID: String) -> (record: SyncChange, photos: [JournalAttachmentItem])? {
+        guard let record = try? replica.record(collection: "journal_entries", id: entryID),
+              !record.deleted else { return nil }
+        let rows = (try? replica.relatedRecords(collection: "journal_attachments", field: "entryId",
+                                                value: entryID)) ?? []
+        let photos = (JournalAttachmentItem.grouped(rows)[entryID] ?? []).filter { $0.media == .image }
+        return (record, photos)
+    }
+
+    /// The day's card if the feed has it; otherwise enough of one to open the map.
+    func locationDay(_ date: String) -> LocationDay {
+        locationDays.first { $0.date == date }
+            ?? LocationDay(date: date, archivedAt: "", pointCount: 0, placeCount: 0, entryCount: 0, imageUrl: "")
+    }
+
     // MARK: Journal media
 
     /// Attachments fetched to be shown in the feed. Caches, so iOS may take the

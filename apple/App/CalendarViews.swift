@@ -1071,6 +1071,7 @@ private struct CalendarEventDetail: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editing = false
     @State private var finished = false
+    @State private var showingMap = false
 
     /// The event as it is now, so a tick shows at once; the opened copy if it's gone.
     private var event: CalendarEvent {
@@ -1099,6 +1100,33 @@ private struct CalendarEventDetail: View {
             }
             if !event.tags.isEmpty {
                 Section("Tags") { Text(event.tags.joined(separator: ", ")) }
+            }
+            if let source = event.journalID.flatMap({ model.eventSource(entryID: $0) }) {
+                Section("Journal entry") {
+                    NavigationLink { JournalRecordView(model: model, record: source.record) } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let title = source.record.authored("title", fallback: .ai) {
+                                AuthoredTextView(text: title).font(.headline)
+                            } else {
+                                Text("Untitled").font(.headline)
+                            }
+                            if let content = source.record.authored("content",
+                                                                    fallback: source.record.journalContentFallback) {
+                                AuthoredTextView(text: content).lineLimit(6)
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("calendar-event-source")
+                    if !source.photos.isEmpty { PhotoStrip(model: model, photos: source.photos) }
+                }
+            }
+            if let day = event.mapDay {
+                Section("Location trail") {
+                    Button { showingMap = true } label: { Label("Show that day's map", systemImage: "map") }
+                        .fullScreenCover(isPresented: $showingMap) {
+                            DayMapView(model: model, day: model.locationDay(day), fallback: nil)
+                        }
+                }
             }
             Section {
                 CategoryChecklist(selected: Set(event.categoryTags)) { category in

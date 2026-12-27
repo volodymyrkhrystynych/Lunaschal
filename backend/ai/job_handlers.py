@@ -36,6 +36,8 @@ def _journal_metadata(target_id, payload):
     # Not when this run was deferred: it will be back, and queue it then.
     if service.deferred_reason() is None:
         jobs.enqueue('journal.extract_todos', target_id)
+    from backend.journal import photo_events
+    photo_events.enqueue(target_id)
 
 
 @jobs.handler('journal.extract_todos')
@@ -48,6 +50,14 @@ def _journal_extract_todos(target_id, payload):
 def _journal_autofile(target_id, payload):
     from backend.routes.journal import autofile_entry
     autofile_entry(target_id)
+    from backend.journal import photo_events
+    photo_events.enqueue(target_id)
+
+
+@jobs.handler('journal.photo_events')
+def _journal_photo_events(target_id, payload):
+    from backend.journal.photo_events import sync_entry
+    sync_entry(target_id)
 
 
 @jobs.handler('journal.transcribe_attachment')

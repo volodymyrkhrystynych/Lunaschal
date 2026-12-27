@@ -507,7 +507,13 @@ export interface CalendarEvent {
   // 0/1, like every other boolean column in this API.
   allDay: boolean;
   tags: string | null;
+  /** The entry the event is linked to, or was made from. */
   journalId: string | null;
+  /** Set on an event the location trail made: the day whose map shows it. */
+  mapDay?: string | null;
+  /** The single-event GET only: that day's map at its current version, or
+   * null once the day has no trail to draw. */
+  mapImageUrl?: string | null;
   createdAt: string;
   // Recurrence rule. repeatFreq null = a one-off event.
   repeatFreq: 'daily' | 'weekly' | 'monthly' | 'yearly' | null;

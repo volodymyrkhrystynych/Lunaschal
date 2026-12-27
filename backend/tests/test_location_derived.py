@@ -247,6 +247,19 @@ def test_a_day_with_no_work_event_gets_a_one_off(client, places):
     assert [r['end_time'] for r in rows] == ['14:30']
 
 
+def test_a_trail_made_event_opens_its_days_map_at_the_current_version(client, places):
+    workday(client, arrive='10:00', leave='14:00')
+    row = get_db().execute("SELECT id, map_day FROM calendar_events WHERE title='At Office'").fetchone()
+    assert row['map_day'] == DAY
+    url = client.get(f"/api/calendar/{row['id']}").get_json()['mapImageUrl']
+    assert url == days.image_url(DAY, days.version(DAY))
+    assert client.get(url).status_code == 200
+    # The trail gone, there is no picture to point at.
+    get_db().execute('DELETE FROM location_points')
+    get_db().commit()
+    assert client.get(f"/api/calendar/{row['id']}").get_json()['mapImageUrl'] is None
+
+
 def test_an_edit_by_the_user_releases_the_day_for_good(client, places):
     work_series()
     workday(client, arrive='09:12', leave='17:41')
