@@ -299,6 +299,14 @@ def get_event(id):
         linked_journals = _enrich_with_attachments(db, [row_to_dict(r) for r in jrows])
 
     event['linkedJournals'] = linked_journals
+    # The trail-made event's map, at the URL that names its current picture
+    # (the Journal map card's); None once the day has no trail to draw.
+    event['mapImageUrl'] = None
+    if event.get('mapDay'):
+        from backend.location import days as location_days
+        ver = location_days.version(event['mapDay'])
+        if ver is not None:
+            event['mapImageUrl'] = location_days.image_url(event['mapDay'], ver)
     return jsonify(event)
 
 

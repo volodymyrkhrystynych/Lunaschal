@@ -912,11 +912,32 @@ describe('what an automatic event was made from', () => {
     expect(screen.queryByText('Unlink')).toBeNull();
   });
 
-  it('shows the day map for a trail event', async () => {
-    await open({ mapDay: '2026-02-04' });
+  it('shows the day map for a trail event, at its current version', async () => {
+    await open({
+      mapDay: '2026-02-04',
+      mapImageUrl: '/api/location/days/2026-02-04/map.png?v=abc',
+    });
     const map = await screen.findByAltText('Map of 2026-02-04');
     expect(map.getAttribute('src')).toBe(
-      '/api/location/days/2026-02-04/map.png'
+      '/api/location/days/2026-02-04/map.png?v=abc'
     );
+    expect(screen.getByText('Made from your location trail')).toBeTruthy();
+  });
+
+  it('shows no map when the day has none to draw', async () => {
+    await open({ mapDay: '2026-02-04', mapImageUrl: null });
+    await screen.findByText('Edit');
+    expect(screen.queryByAltText('Map of 2026-02-04')).toBeNull();
+    expect(screen.queryByText('Made from your location trail')).toBeNull();
+  });
+
+  it('hides the map when its picture fails to load', async () => {
+    await open({
+      mapDay: '2026-02-04',
+      mapImageUrl: '/api/location/days/2026-02-04/map.png?v=abc',
+    });
+    fireEvent.error(await screen.findByAltText('Map of 2026-02-04'));
+    expect(screen.queryByAltText('Map of 2026-02-04')).toBeNull();
+    expect(screen.queryByText('Made from your location trail')).toBeNull();
   });
 });

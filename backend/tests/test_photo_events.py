@@ -135,11 +135,68 @@ def test_one_photo_with_a_stated_span_is_an_event(model):
 
 
 def test_one_photo_with_no_stated_span_is_not(model):
-    e = entry('a nice tree', at('10:00'))
+    model.answer.update(startTime='', endTime='')
+    e = entry('a nice tree, and we stayed till noon?', at('10:00'))
     photo_events.sync_entry(e)
     photo_events.sync_entry(e)
     assert events(e) == []
     assert len(model.calls) == 1
+
+
+def test_one_photo_whose_words_cannot_state_a_time_skips_the_model(model):
+    model.answer.update(startTime='09:00', endTime='12:00')
+    e = entry('a nice tree', at('10:00'))
+    photo_events.sync_entry(e)
+    assert events(e) == [] and model.calls == []
+    # Two photos are named whatever the words say.
+    photo(e, at('10:30'))
+    photo_events.sync_entry(e)
+    assert len(model.calls) == 1 and events(e)[0]['title'] == 'Walk in High Park'
+
+
+@pytest.mark.parametrize('words', [
+    'hiked 9 to 12', 'we were there for an hour', 'left at noon', 'all afternoon',
+    'from eleven to five', "until five o'clock", 'stayed till late evening',
+    'гуляли дві години', 'з дев’ятої до обіду', 'были там три часа', 'весь вечер',
+    'пів на п\'яту',
+])
+def test_the_time_gate_lets_stated_times_through(words):
+    assert photo_events.may_state_time(words)
+
+
+@pytest.mark.parametrize('words', ['a nice tree', 'look at this cat', 'гарне дерево', 'красивый вид', ''])
+def test_the_time_gate_stops_words_with_no_time_in_them(words):
+    assert not photo_events.may_state_time(words)
+
+
+def test_a_lone_photo_event_is_read_again_when_its_time_is_gone(model):
+    model.answer.update(startTime='09:00', endTime='12:00')
+    e = entry('hiked from nine to noon', at('10:00'))
+    photo_events.sync_entry(e)
+    assert len(events(e)) == 1
+    model.answer.update(startTime='', endTime='')
+    db = get_db()
+    db.execute("UPDATE journal_entries SET raw_content='a nice tree' WHERE id=?", (e,))
+    db.commit()
+    photo_events.sync_entry(e)
+    photo_events.sync_entry(e)
+    assert len(model.calls) == 2, 'the gate does not stand in front of an event that exists'
+    assert events(e) == []
+
+
+def test_a_caption_landing_on_a_named_day_names_it_again(model):
+    e = entry('picnic', at('13:00'), at('14:00'))
+    photo_events.sync_entry(e)
+    assert len(model.calls) == 1
+    third = photo(e, at('15:00'))
+    db = get_db()
+    db.execute("UPDATE journal_attachments SET transcript='A red kite over the lake.',"
+               " transcript_status='done' WHERE id=?", (third,))
+    db.commit()
+    photo_events.sync_entry(e)
+    photo_events.sync_entry(e)
+    assert len(model.calls) == 2
+    assert 'A red kite over the lake.' in model.calls[1]
 
 
 def test_each_day_gets_its_own_event_and_4am_divides_them(model):

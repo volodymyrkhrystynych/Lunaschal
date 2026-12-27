@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useDraftState } from '@/hooks/useDraftState';
 import { ImageLightbox, useLightbox } from '../ImageLightbox';
 import { AuthoredText } from '../AuthoredText';
@@ -33,6 +34,9 @@ export function EventDetails({
 }) {
   const queryClient = useQueryClient();
   const lightbox = useLightbox();
+  // The map URL that failed to load, so a picture that is gone hides its
+  // section rather than drawing a broken image.
+  const [brokenMap, setBrokenMap] = useState<string | null>(null);
   // 'view' -> 'confirmDelete' asks which occurrences to remove; 'edit' ->
   // 'confirmScope' asks the same about a change. Both questions only exist for
   // a recurring event.
@@ -368,26 +372,27 @@ export function EventDetails({
             </div>
           )}
 
-        {event.mapDay && (
-          <div className="mb-4">
-            <h3 className="text-sm font-medium text-[var(--color-text)] mb-2">
-              Made from your location trail
-            </h3>
-            <button
-              type="button"
-              onClick={() =>
-                lightbox.open(`/api/location/days/${event.mapDay}/map.png`)
-              }
-              className="block w-full"
-            >
-              <img
-                src={`/api/location/days/${event.mapDay}/map.png`}
-                alt={`Map of ${event.mapDay}`}
-                className="w-full rounded-lg"
-              />
-            </button>
-          </div>
-        )}
+        {event.mapDay &&
+          event.mapImageUrl &&
+          brokenMap !== event.mapImageUrl && (
+            <div className="mb-4">
+              <h3 className="text-sm font-medium text-[var(--color-text)] mb-2">
+                Made from your location trail
+              </h3>
+              <button
+                type="button"
+                onClick={() => lightbox.open(event.mapImageUrl!)}
+                className="block w-full"
+              >
+                <img
+                  src={event.mapImageUrl}
+                  alt={`Map of ${event.mapDay}`}
+                  onError={() => setBrokenMap(event.mapImageUrl ?? null)}
+                  className="w-full rounded-lg"
+                />
+              </button>
+            </div>
+          )}
 
         {event.linkedJournals && event.linkedJournals.length > 0 && (
           <div className="mb-4">

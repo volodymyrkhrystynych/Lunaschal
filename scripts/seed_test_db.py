@@ -2166,7 +2166,8 @@ def seed_location(db):
 def seed_work_attendance(db):
     """Yesterday's seeded afternoon downtown, as the work calendar records it:
     a one-off "At Downtown office" event, since the demo has no recurring work
-    event (backend/location/work_calendar.py). Runs after seed_memory, which
+    event (backend/location/work_calendar.py), carrying the day whose map
+    shows it. Runs after seed_memory, which
     makes the office a Work place."""
     from datetime import datetime
 
@@ -2177,10 +2178,10 @@ def seed_work_attendance(db):
     event_id = new_id()
     db.execute(
         'INSERT INTO calendar_events (id, title, description, date, time, end_time, created_at,'
-        ' category_tags, classified_at) VALUES (?,?,?,?,?,?,?,?,?)',
+        ' category_tags, classified_at, map_day) VALUES (?,?,?,?,?,?,?,?,?,?)',
         (event_id, 'At Downtown office', 'Recorded from your location trail.',
          datetime.fromtimestamp(arrive).date().isoformat(), clock(arrive), clock(leave), ts(1),
-         json.dumps(['work']), ts(1)))
+         json.dumps(['work']), ts(1), today_key(1)))
     db.execute(
         'INSERT INTO work_attendance (day_key, event_id, occurrence_date, created_event, place_name,'
         ' written_time, written_end_time, released, updated_at) VALUES (?,?,NULL,1,?,?,?,0,?)',

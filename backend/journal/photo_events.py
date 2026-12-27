@@ -10,6 +10,9 @@ the afternoon began.
 times come first and need no model, so they are right even while inference is
 paused. The words are read second, once per version of them.
 
+`words_hash` is a hash of what the naming read: the words and the photos'
+captions, so a caption landing on a day already named names it again.
+
 `journal_photo_events` is the ledger. It keeps what was last written to each
 event, so a field changed by hand is never written over, and a deleted event
 (`calendar_event_id` NULL, `written` set) is never recreated.
@@ -76,6 +79,33 @@ _lock = threading.RLock()
 
 _TIME_FIELDS = ('date', 'time', 'end_time')
 _CATEGORY_FIELDS = ('category_tags', 'classified_at')
+
+# A lone photo becomes an event only when the words state a span, and asking
+# the model whether they do costs a GPU call on nearly every photo entry with
+# a caption. Words that match none of this cannot state a time, so the call is
+# skipped. Deliberately wide: any digit, units, parts of the day, spelled
+# numbers, in English, Ukrainian and Russian (stems, so every case ending
+# matches). "3pm" has its digit; "am" alone is left out, being a word. A false
+# match only costs the call the gate exists to save; a miss, in a language
+# not listed, loses a lone photo's event, never a named one.
+_TIMEISH = re.compile(
+    r"\d"
+    r"|\b(?:hours?|hrs?|minutes?|mins?|o'?clock|noon|midday|midnight|morning|"
+    r"afternoon|evening|night|tonight|overnight|dawn|dusk|sunrise|sunset|"
+    r"breakfast|brunch|lunch|dinner|supper|half|quarter|until|till|til|since|"
+    r"all\s+day|whole\s+day|one|two|three|four|five|six|seven|"
+    r"eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|couple)\b"
+    r"|годин|хвилин|минут|час|ранк|ранок|утр|вечор|вечер|ніч|ноч|"
+    r"обід|обед|полудн|опівн|полноч|світан|рассвет|захід|закат|"
+    r"один|одна|одну|дв[аіе]|три|чотир|четыр|п'ят|п’ят|пят|шіст|шест|сім|сем|"
+    r"вісім|восем|дев'ят|дев’ят|девят|десят|дванадц|двенадц|одинадц|одиннадц",
+    re.IGNORECASE,
+)
+
+
+def may_state_time(words: str) -> bool:
+    """False only when `words` cannot be saying when something began or ended."""
+    return bool(_TIMEISH.search(words or ''))
 
 
 def enqueue(entry_id: str) -> None:
@@ -302,9 +332,7 @@ def _prompt(day: str, photos: list, words: str) -> str:
     times = ', '.join(_wall(day, _offset(p['captured_at'], day))[1] for p in photos)
     lines = [f'Date: {date.fromisoformat(day):%A} {day}',
              f'Photos taken at: {times}']
-    captions = [p['transcript'].strip()[:MAX_CAPTION_CHARS] for p in photos
-                if p['transcript_status'] == 'done' and (p['transcript'] or '').strip()]
-    lines += [f'Photo: {c}' for c in captions[:MAX_CAPTIONS]]
+    lines += [f'Photo: {c}' for c in _captions(photos)[:MAX_CAPTIONS]]
     lines.append(f"\nThe user's words:\n{words}")
     return '\n'.join(lines)
 
@@ -331,10 +359,25 @@ def _clean(data: dict) -> dict:
     return values
 
 
+def _captions(photos: list) -> list[str]:
+    return [p['transcript'].strip()[:MAX_CAPTION_CHARS] for p in photos
+            if p['transcript_status'] == 'done' and (p['transcript'] or '').strip()]
+
+
+def _read_hash(words: str, photos: list) -> str:
+    """What the naming reads, minus the photo times (which need no model)."""
+    return hashlib.sha256(json.dumps([words, _captions(photos)[:MAX_CAPTIONS]]).encode()).hexdigest()
+
+
 def _name_day(db, entry_id: str, day: str, photos: list, words: str) -> None:
-    words_hash = hashlib.sha256(words.encode()).hexdigest()
+    words_hash = _read_hash(words, photos)
     row = _ledger(db, entry_id).get(day) or {'entry_id': entry_id, 'day': day}
     if row.get('words_hash') == words_hash or _deleted_by_hand(db, row):
+        return
+    # One photo and no event yet: the call can only make one by finding a
+    # stated span, and these words state none.
+    if (len(photos) < MIN_PHOTOS and _event(db, row.get('calendar_event_id')) is None
+            and not may_state_time(words)):
         return
 
     # Slow. Everything read before it is read again after it.

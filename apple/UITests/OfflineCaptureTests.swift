@@ -3049,6 +3049,41 @@ final class OfflineCaptureTests: XCTestCase {
                        .completed, "the share sheet closed")
     }
 
+    /// An event made from an entry's photos opens that entry, with its photos,
+    /// and a trail-made one offers its day's map, all from the replica.
+    func testCalendarEventOpensWhatItWasMadeFrom() throws {
+        // The fixture's event starts two hours ago. Before 6am that is before
+        // 4am, which is yesterday's page of the 4am-day timeline.
+        let hour = Calendar.current.component(.hour, from: Date())
+        if (4..<6).contains(hour) { throw XCTSkip("the fixture event is on yesterday's page until 6am") }
+        let app = XCUIApplication()
+        app.launchArguments.append("-journalFeedFixture")
+        app.launch()
+        selectTab(app, "Journal")
+        let pages = app.segmentedControls["journal-page"]
+        XCTAssertTrue(pages.waitForExistence(timeout: 5))
+        pages.buttons["Calendar"].tap()
+
+        let walk = calendarEvent(app, "Walk by the river")
+        XCTAssertTrue(walk.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !walk.isHittable { app.swipeDown() }
+        eventLine(walk).tap()
+        XCTAssertTrue(app.navigationBars["Walk by the river"].waitForExistence(timeout: settle))
+
+        let source = app.buttons["calendar-event-source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 5), "the entry it was made from")
+        XCTAssertTrue(source.label.contains("Fixture walk"), source.label)
+        XCTAssertTrue(app.buttons.matching(identifier: "journal-photo")
+            .matching(NSPredicate(format: "label == %@", "River")).firstMatch.exists, "with its photos")
+        let map = app.buttons["Show that day's map"]
+        for _ in 0..<4 where !map.isHittable { app.swipeUp() }
+        XCTAssertTrue(map.exists, "a trail-made event offers its day's map")
+
+        for _ in 0..<4 where !source.isHittable { app.swipeDown() }
+        source.tap()
+        XCTAssertTrue(app.navigationBars["Fixture walk"].waitForExistence(timeout: 5), "and opens the entry")
+    }
+
     /// The feed reads like the desktop's: the event's border around what was
     /// written during it, and the entry's photo, clip and video on its card.
     func testJournalFeedShowsMediaInsideTheCalendarBorder() {
