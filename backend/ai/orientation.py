@@ -86,11 +86,17 @@ def clockwise_turns_needed(path: Path) -> int | None:
         image = ImageOps.exif_transpose(source).convert('RGB')
     image.thumbnail((768, 768))
 
-    # Seeded by the file name, so a preempted job asks the same questions again.
-    rng = random.Random(Path(path).name)
+    # One panel order for every round. The image itself turns a quarter each
+    # round, so the upright view lands in a different panel each time: a model
+    # that favours one grid position votes four different corrections and never
+    # reaches NEEDED, while one that sees which way is up votes the same one.
+    # (A fresh shuffle per round only made that unlikely, and seeding it by the
+    # file name made it the same shuffle for every journal photo, which are all
+    # `attachment.jpg`.) Seeded by the whole path, so a preempted job asks the
+    # same questions again and different photos get different layouts.
+    order = random.Random(str(path)).sample(range(4), 4)
     votes: list[int] = []
     for turned in range(ROUNDS):
-        order = rng.sample(range(4), 4)
         panel = _ask(_grid_uri(_turned(image, turned), order))
         if panel is not None:
             # The chosen panel is the view turned `turned` then `order[i]`.

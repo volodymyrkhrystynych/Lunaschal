@@ -67,11 +67,29 @@ def test_disagreeing_rounds_leave_the_photo_alone_and_stop_early(tmp_path, monke
     assert len(calls) == 2
 
 
-def test_a_model_that_always_picks_one_panel_rarely_reaches_agreement(tmp_path, monkeypatch):
-    path = tmp_path / 'photo.jpg'
-    upright().save(path)
-    monkeypatch.setattr(orientation, '_ask', lambda uri: None)
-    assert orientation.clockwise_turns_needed(path) is None
+@pytest.mark.parametrize('panel', list('ABCD'))
+def test_a_model_that_always_picks_one_panel_never_reaches_agreement(tmp_path, monkeypatch, panel):
+    """Position bias must never become a rotation, for any photo. Journal photos
+    are all stored as `<id>/attachment.jpg`, so several share a file name."""
+    upright_image = upright()
+    for i in range(20):
+        path = tmp_path / str(i) / 'attachment.jpg'
+        path.parent.mkdir()
+        upright_image.save(path)
+        monkeypatch.setattr(orientation, '_ask', lambda uri: panel)
+        assert orientation.clockwise_turns_needed(path) is None
+
+
+def test_photos_with_the_same_file_name_get_different_layouts(tmp_path, monkeypatch):
+    layouts = set()
+    for i in range(8):
+        path = tmp_path / str(i) / 'attachment.jpg'
+        path.parent.mkdir()
+        upright().save(path)
+        calls = answers(monkeypatch, [None] * 4)
+        orientation.clockwise_turns_needed(path)
+        layouts.add(calls[0])
+    assert len(layouts) > 1
 
 
 def jpeg(image) -> io.BytesIO:
