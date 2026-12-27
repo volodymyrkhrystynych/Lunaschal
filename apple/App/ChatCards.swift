@@ -9,12 +9,22 @@ import LunaschalCore
 @MainActor
 protocol ProposalResolver: AnyObject {
     func resolve(messageID: String, proposal: ChatProposal, accept: Bool, data: [String: JSONValue]) async -> String?
-    /// Tick off one of a gaming card's to-dos, so the card can then be accepted.
-    func finish(_ choice: GamingChoice) async -> String?
+    /// Tick one of a gaming card's to-dos off (so the card can then be
+    /// accepted), or back on when `done` is false.
+    func finish(_ choice: GamingChoice, done: Bool) async -> String?
+    /// Log `reps` of one of a gaming card's exercises (0 takes back what the
+    /// card logged). Answers with the exercise as it now stands, or why not.
+    func logExercise(_ item: GamingExerciseItem, reps: Int, step: Int?) async -> Result<GamingExercise, CardProblem>
 }
 
+/// Why a card action failed, as the card shows it.
+struct CardProblem: Error { let message: String }
+
 extension ProposalResolver {
-    func finish(_ choice: GamingChoice) async -> String? { "Tick it off in the Chat tab." }
+    func finish(_ choice: GamingChoice, done: Bool) async -> String? { "Tick it off in the Chat tab." }
+    func logExercise(_ item: GamingExerciseItem, reps: Int, step: Int?) async -> Result<GamingExercise, CardProblem> {
+        .failure(CardProblem(message: "Log it in the Chat tab."))
+    }
 }
 
 extension ChatModel: ProposalResolver {}
@@ -73,7 +83,7 @@ private struct PendingCard: View {
             if proposal.isGamingCard {
                 GamingCardFields(resolver: resolver, kind: proposal.kind, choices: proposal.gamingChoices,
                                  required: proposal.gamingRequired,
-                                 exercise: proposal.gamingExercise, data: $data)
+                                 exercise: proposal.gamingExercise, skips: proposal.gamingSkips, data: $data)
             }
             HStack {
                 Spacer()
@@ -361,10 +371,19 @@ private struct GamingCardFields: View {
     /// The exercise this step costs, counted from the workout log; the server
     /// redraws it on every read, so the card shows reps as they are logged.
     var exercise: GamingExercise?
+    /// The week's skip points; one spent here buys the step without the rest.
+    var skips: GamingCardSkips?
     @Binding var data: [String: JSONValue]
-    @State private var finished: Set<String> = []
+    /// To-dos ticked (true) or unticked (false) here since the card was drawn.
+    @State private var toggled: [String: Bool] = [:]
     @State private var working: String?
     @State private var problem: String?
+    /// The exercise as the last log answered it, until the chat redraws the card.
+    @State private var logged: GamingExercise?
+    @State private var repsText: [String: String] = [:]
+    @FocusState private var focused: String?
+
+    private var shownExercise: GamingExercise? { logged ?? exercise }
 
     var body: some View {
         if kind != "extend_gaming" {
@@ -376,6 +395,29 @@ private struct GamingCardFields: View {
                  : "Two hours of play, then an hour per to-do.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+        if let skips {
+            Toggle(isOn: Binding(get: { skipping }, set: { data["skip"] = $0 ? .bool(true) : nil })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Use a skip point")
+                    Text(skips.line).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!skips.canSkip && !skipping)
+            .accessibilityIdentifier("gaming-skip")
+            if skipping {
+                Text("Skips the habits, the to-do and the exercise for this step. If they're already done, no point is spent.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("gaming-skip-note")
+            }
+        }
+        if !skipping { requirements }
+        if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
+    }
+
+    private var skipping: Bool { data["skip"]?.bool == true }
+
+    /// What the step costs when no skip point is spent.
+    @ViewBuilder private var requirements: some View {
         if !required.isEmpty && kind != "extend_gaming" {
             Text("Do these habits before gaming:").font(.caption.weight(.medium))
             ForEach(required) { tick($0, id: "gaming-required") }
@@ -385,40 +427,96 @@ private struct GamingCardFields: View {
                 .font(.caption.weight(.medium))
             ForEach(choices) { tick($0, id: "gaming-choice") }
         }
-        if let exercise {
-            Text(exercise.met ? "Exercise done:" : "Do this exercise (log it in your workouts):")
+        if let exercise = shownExercise {
+            Text(exercise.met ? "Exercise done:" : "Do this exercise — tick it, or type the reps you did:")
                 .font(.caption.weight(.medium))
-            ForEach(exercise.items) { item in
-                VStack(alignment: .leading, spacing: 4) {
+                // Once the chat redraws the card, its copy is the newer one.
+                .onChange(of: self.exercise) { _, _ in logged = nil }
+            ForEach(exercise.items) { item in exerciseRow(item, step: exercise.step) }
+        }
+    }
+
+    /// One exercise: a box that logs the target as asked (or takes back what
+    /// the card logged), a reps field for what was really done (80% of the
+    /// target counts, more is better), and how to do it while it is owed.
+    private func exerciseRow(_ item: GamingExerciseItem, step: Int) -> some View {
+        let field = repsText[item.name] ?? item.repsFieldText
+        let typed = GamingExerciseItem.reps(from: field)
+        // The tap matches the box: an open box ticks (logging only what is
+        // missing), a ticked one takes back what the card logged, and one
+        // ticked by the workout log alone does nothing.
+        let boxReps = item.boxReps
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Button {
+                    if let boxReps { Task { await log(item, reps: boxReps, step: step) } }
+                } label: {
                     Label(item.line, systemImage: item.met ? "checkmark.circle.fill" : "circle")
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .foregroundStyle(item.met ? .secondary : .primary)
-                        .accessibilityIdentifier("gaming-exercise")
-                    if let guide = item.guide, !item.met { ExerciseHowTo(guide: guide) }
+                }
+                .buttonStyle(.borderless)
+                .disabled(working != nil || boxReps == nil)
+                .foregroundStyle(item.met ? .secondary : .primary)
+                .accessibilityIdentifier("gaming-exercise")
+                .accessibilityLabel("\(item.line), \(item.met ? "done" : "not done")")
+                .accessibilityHint(boxReps == nil ? "" : item.met ? "Takes back the reps this card logged"
+                                   : "Logs \(item.tickReps - (item.logged ?? 0)) more reps")
+                TextField("reps", text: Binding(get: { field }, set: { repsText[item.name] = $0 }))
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 56)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($focused, equals: item.name)
+                    .accessibilityLabel("Reps of \(item.label)")
+                    .accessibilityIdentifier("gaming-exercise-reps")
+                if let typed, field != item.repsFieldText {
+                    Button("Log") { Task { await log(item, reps: typed, step: step) } }
+                        .buttonStyle(.bordered).controlSize(.small)
+                        .disabled(working != nil)
+                        .accessibilityIdentifier("gaming-exercise-log")
                 }
             }
+            if let typed, field != item.repsFieldText, typed > 0 {
+                Text(GamingExerciseItem.hint(reps: typed, target: item.target, needed: item.repsNeeded))
+                    .font(.caption2).foregroundStyle(typed >= item.repsNeeded ? Color.secondary : Color.orange)
+            }
+            if let guide = item.guide, !item.met { ExerciseHowTo(guide: guide) }
         }
-        if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
+    }
+
+    private func log(_ item: GamingExerciseItem, reps: Int, step: Int) async {
+        working = item.name
+        focused = nil
+        switch await resolver.logExercise(item, reps: reps, step: step) {
+        case .success(let exercise):
+            logged = exercise
+            repsText[item.name] = nil
+            problem = nil
+        case .failure(let failure):
+            problem = failure.message
+        }
+        working = nil
     }
 
     private func tick(_ choice: GamingChoice, id: String) -> some View {
-        let done = choice.isDone || finished.contains(choice.id)
+        let done = toggled[choice.id] ?? choice.isDone
         return Button {
-            Task { await finish(choice) }
+            Task { await finish(choice, done: !done) }
         } label: {
             Label(choice.label, systemImage: done ? "checkmark.circle.fill" : "circle")
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(.borderless)
-        .disabled(done || working != nil)
+        .disabled(working != nil)
         .foregroundStyle(done ? .secondary : .primary)
         .accessibilityIdentifier(id)
+        .accessibilityHint(done ? "Marks it not done" : "Marks it done")
     }
 
-    private func finish(_ choice: GamingChoice) async {
+    private func finish(_ choice: GamingChoice, done: Bool) async {
         working = choice.id
-        problem = await resolver.finish(choice)
-        if problem == nil { finished.insert(choice.id) }
+        problem = await resolver.finish(choice, done: done)
+        if problem == nil { toggled[choice.id] = done }
         working = nil
     }
 }

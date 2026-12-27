@@ -99,7 +99,7 @@ final class GamingLockTests: XCTestCase {
 
     func testTheExerciseAStepCostsDecodesFromTheStatusAndTheCard() throws {
         let s = try status(#"{"day": "2026-11-11", "applies": true, "workday": true, "locked": true, "exercise": {"step": 0, "met": false, "items": [{"name": "squat", "label": "Squat", "target": 20, "done": 12, "met": false}, {"name": "push up", "label": "Push up", "target": 10, "done": 14, "met": true}]}, "# + settings + "}")
-        XCTAssertEqual(s.exercise?.items.map(\.line), ["Squat 12/20", "Push up 10/10"])
+        XCTAssertEqual(s.exercise?.items.map(\.line), ["Squat 12/20", "Push up 14/10"])
         XCTAssertEqual(s.exercise?.met, false)
         let card = ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "extend_gaming", "data": {"choices": [], "exercise": {"step": 1, "met": true, "items": [{"name": "lunge", "label": "Lunge", "target": 16, "done": 16, "met": true}]}}}"#)!)!
         XCTAssertEqual(card.gamingExercise?.step, 1)
@@ -125,6 +125,71 @@ final class GamingLockTests: XCTestCase {
         XCTAssertEqual(guide.spokenLabel, "Goblet squat: start and down positions")
         let card = ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "extend_gaming", "data": {"choices": [], "exercise": {"step": 1, "met": false, "items": [{"name": "goblet squat", "label": "Goblet squat", "target": 12, "done": 0, "met": false, "guide": "# + guideJSON + #"}]}}}"#)!)!
         XCTAssertEqual(card.gamingExercise?.items.first?.guide?.id, "goblet-squat")
+    }
+
+    func testAnItemCarriesWhatCountsAndWhatTheCardLogged() throws {
+        let card = ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "unlock_gaming", "data": {"choices": [], "exercise": {"step": 0, "day": "2026-11-11", "met": false, "items": [{"name": "push up", "label": "Push up", "target": 10, "needed": 8, "done": 9, "met": true, "logged": 9}, {"name": "squat", "label": "Squat", "target": 12, "done": 0, "met": false}]}}}"#)!)!
+        let items = try XCTUnwrap(card.gamingExercise?.items)
+        XCTAssertEqual(items[0].repsNeeded, 8)
+        XCTAssertEqual(items[0].logged, 9)
+        XCTAssertEqual(items[0].repsFieldText, "9")
+        XCTAssertEqual(items[0].tickReps, 10)
+        // Met and logged by the card: the box takes it back.
+        XCTAssertEqual(items[0].boxReps, 0)
+        XCTAssertEqual(items[1].boxReps, 12)
+        // An older server sent neither: the whole target counted, nothing was logged by the card.
+        XCTAssertEqual(items[1].repsNeeded, 12)
+        XCTAssertNil(items[1].logged)
+        XCTAssertEqual(items[1].repsFieldText, "")
+    }
+
+    func testSkipPointsDecodeFromTheStatusAndTheCard() throws {
+        let s = try status(#"{"day": "2026-11-11", "applies": true, "workday": true, "locked": true, "skips": {"week": "2026-11-09", "allowance": 3, "used": 1, "left": 2, "history": [{"week": "2026-11-09", "allowance": 3, "used": 1}, {"week": "2026-11-02", "allowance": 3, "used": 3}], "reason": "Fewer skips for a while.", "changedAt": 1794437000}, "# + settings + "}")
+        XCTAssertEqual(s.skips?.left, 2)
+        XCTAssertEqual(s.skips?.history.map(\.used), [1, 3])
+        XCTAssertEqual(s.skips?.reason, "Fewer skips for a while.")
+        XCTAssertEqual(s.skips?.line, "2 of 3 skip points left this week")
+        let card = ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "unlock_gaming", "data": {"choices": [], "skips": {"left": 0, "allowance": 1}}}"#)!)!
+        XCTAssertEqual(card.gamingSkips, GamingCardSkips(left: 0, allowance: 1))
+        XCTAssertEqual(card.gamingSkips?.canSkip, false)
+        XCTAssertEqual(card.gamingSkips?.line, "0 of 1 skip point left this week")
+        XCTAssertEqual(GamingCardSkips(left: 0, allowance: 0).line, "No skip points this week")
+        // A server from before skip points sends neither.
+        XCTAssertNil(try status(#"{"day": "2026-11-11", "applies": true, "locked": true, "# + settings + "}").skips)
+        XCTAssertNil(ChatProposal(JSONValue.parse(#"{"id": "1", "kind": "unlock_gaming", "data": {}}"#)!)!.gamingSkips)
+    }
+
+    func testATickLogsOnlyWhatIsMissingFromTheTarget() {
+        // 12 squats already in the workout log, target 20 (16 count): the tick
+        // logs the 8 missing, not another 20, so done lands on 20.
+        let fromLog = GamingExerciseItem(name: "goblet squat", label: "Goblet squat", target: 20, done: 12,
+                                         met: false, needed: 16)
+        XCTAssertEqual(fromLog.tickReps, 8)
+        XCTAssertEqual(fromLog.boxReps, 8)
+        // The card already logged 3 of the 12: it now logs 3 + 8 = 11 in all.
+        let partly = GamingExerciseItem(name: "goblet squat", label: "Goblet squat", target: 20, done: 12,
+                                        met: false, needed: 16, logged: 3)
+        XCTAssertEqual(partly.tickReps, 11)
+        // An open box ticks even when the card logged something: it never takes it back.
+        XCTAssertEqual(partly.boxReps, 11)
+        // Ticked by the workout log alone: the box can do nothing.
+        let byLog = GamingExerciseItem(name: "goblet squat", label: "Goblet squat", target: 20, done: 17,
+                                       met: true, needed: 16)
+        XCTAssertNil(byLog.boxReps)
+        // Met and partly from the card: the box takes back what the card logged.
+        let ticked = GamingExerciseItem(name: "goblet squat", label: "Goblet squat", target: 20, done: 20,
+                                        met: true, needed: 16, logged: 8)
+        XCTAssertEqual(ticked.boxReps, 0)
+    }
+
+    func testTypedRepsParseAndExplainThemselves() {
+        XCTAssertEqual(GamingExerciseItem.reps(from: " 12 "), 12)
+        XCTAssertEqual(GamingExerciseItem.reps(from: "0"), 0)
+        for bad in ["", "  ", "-3", "1.5", "ten", "1001"] { XCTAssertNil(GamingExerciseItem.reps(from: bad), bad) }
+        XCTAssertEqual(GamingExerciseItem.hint(reps: 7, target: 10, needed: 8), "1 short — 8 of 10 counts")
+        XCTAssertEqual(GamingExerciseItem.hint(reps: 8, target: 10, needed: 8), "Counts — 8 of 10 is enough")
+        XCTAssertEqual(GamingExerciseItem.hint(reps: 10, target: 10, needed: 8), "Right on target")
+        XCTAssertEqual(GamingExerciseItem.hint(reps: 14, target: 10, needed: 8), "4 over the target")
     }
 
     func testAMissingOrUnreadableGuideLeavesTheExerciseUsable() throws {

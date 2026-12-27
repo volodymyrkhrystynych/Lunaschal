@@ -27,6 +27,7 @@ from backend.ai.service import InferencePaused, Preempted, refusal
 from backend import youtube_history
 from backend.journal import archive, context_prompts, playable, storage, voice_drafts, web_archive, youtube_import
 from backend.journal import location as entry_location
+from backend.journal import photo_events
 from backend.journal import refile
 from backend.journal import video as journal_video
 from backend.imaging import HEIC_EXTS, transcode_to_jpeg
@@ -738,6 +739,8 @@ def update_entry(id):
     if any(field in body for field in ('content', 'title', 'tags')):
         _close_screenshot_session(db, id)
     db.commit()
+    if 'content' in body:
+        photo_events.enqueue(id)
     return jsonify({'success': True})
 
 
@@ -763,6 +766,12 @@ def delete_journal_entry(db, id):
     # A completed voice draft remains as replay/history after promotion. Its
     # entry link has no cascading delete because deleting the draft itself
     # would let a late upload replay recreate work the user just removed.
+    photo_events.forget_entry(db, id)
+    # Whatever still points at the entry is the user's own event now: an edited
+    # photo event whose photos went (its ledger row with them), or one linked
+    # some other way. `journal_id` has no ON DELETE, so leaving the link would
+    # make the foreign key refuse the delete below.
+    db.execute('UPDATE calendar_events SET journal_id=NULL WHERE journal_id=?', (id,))
     db.execute('UPDATE journal_voice_drafts SET entry_id=NULL WHERE entry_id=?', (id,))
     db.execute('DELETE FROM journal_entries WHERE id=?', (id,))
 
@@ -1236,6 +1245,8 @@ def _store_attachment(
         return _attachment_dict(_load_attachment(attachment_id)), None
 
     _notify_subscribers(entry_id)
+    if kind == 'image' and not screenshot:
+        photo_events.enqueue(entry_id)
     if auto_describe:
         _describe_attachment_bg(attachment_id, entry_id, str(path), name)
     photo_orientation.queue('journal_attachments', attachment_id)
@@ -1894,6 +1905,7 @@ def delete_attachment(attachment_id):
                 " WHERE entry_id=? AND kind='youtube'", (entry_id,)).fetchall()
         ):
             youtube_history.unmark_journaled(vid, entry_id)
+    photo_events.enqueue(entry_id)
     _notify_subscribers(entry_id)
     return jsonify({'success': True})
 
@@ -2661,6 +2673,9 @@ def _transcribe_attachment_bg(
                 " AND kind='audio' AND duration_seconds > 0 LIMIT 1", (entry_id,),
             ).fetchone():
                 _retitle_bg(entry_id)
+
+            if kind == 'image':
+                photo_events.enqueue(entry_id)
 
             # A watched video's words are not the entry's words (so `merge` is
             # false for one), but they are the only thing the summary can be

@@ -117,9 +117,13 @@ enum JournalFixture {
             // under the rotated version's name, and the viewer offers Undo.
             change("food_media", mealPhoto, ["entryId": meal, "kind": "image", "mime": "image/jpeg", "position": 0,
                                              "imageVersion": 1, "autoRotation": 1]),
+            // Made from the walk's photos, so its page opens the entry. It
+            // carries a map day too, which only a trail-made event has, so the
+            // one fixture shows both of an event's source sections.
             change("calendar_events", event, ["title": "Walk by the river", "date": date, "time": time,
                                               "endTime": endTime, "allDay": 0, "repeatInterval": 1,
-                                              "categoryTags": "[\"outside\",\"exercise\"]"]),
+                                              "categoryTags": "[\"outside\",\"exercise\"]",
+                                              "journalId": entry, "mapDay": date]),
         ] + (arrivalEnabled ? (10..<40).map { n in
             change("journal_entries", "01K6ZZZZZZZZZZZZZZZZZZZY\(n)",
                    ["title": "Filler \(n - 9)", "content": "An older entry to scroll past.",

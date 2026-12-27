@@ -36,7 +36,7 @@ COLLECTIONS = {
     'messages': 'id conversation_id role content status raw_content created_at',
     # Read-only on the device: the phone expands the series itself, so it gets
     # the template rows and their per-occurrence exceptions, not instances.
-    'calendar_events': 'id title description date time end_time all_day tags category_tags repeat_freq repeat_interval repeat_byweekday repeat_until created_at',
+    'calendar_events': 'id title description date time end_time all_day tags category_tags repeat_freq repeat_interval repeat_byweekday repeat_until journal_id map_day created_at',
     'calendar_event_exceptions': 'id event_id date action new_date new_time new_end_time created_at',
     # The food log, so a meal logged anywhere can be read and added to on the
     # phone. `generated_notes` and the weather check time are server bookkeeping.

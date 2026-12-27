@@ -727,7 +727,7 @@ private struct DraftNotesRow: View {
                 }
                 VStack(alignment: .leading) {
                     Text("Notes")
-                    Text("\(notebook.pageCount) page\(notebook.pageCount == 1 ? "" : "s")")
+                    Text(notebook.pageSummary)
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

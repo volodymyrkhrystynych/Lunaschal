@@ -361,19 +361,33 @@ final class ChatModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         } catch { return error.localizedDescription }
     }
 
-    /// Tick off a to-do a gaming card offers: a Todos-list item or a bar item.
-    func finish(_ choice: GamingChoice) async -> String? {
+    /// Tick a to-do a gaming card offers off, or back on when `done` is
+    /// false: a Todos-list item, a bar item or a habit.
+    func finish(_ choice: GamingChoice, done: Bool) async -> String? {
         guard let api = capture.chatAPI() else { return "Connect to your server to tick this off." }
         do {
             switch choice.kind {
-            case "chat_todo": try await api.updateChatTodo(choice.id, done: true)
+            case "chat_todo": try await api.updateChatTodo(choice.id, done: done)
             // Today's 4am day, as the habit list ticks it.
-            case "habit": try await api.setDailyTask(choice.id, day: DayKey.of(Date()), done: true, at: Date())
-            default: try await api.setTodo(choice.id, done: true)
+            case "habit": try await api.setDailyTask(choice.id, day: DayKey.of(Date()), done: done, at: Date())
+            default: try await api.setTodo(choice.id, done: done)
             }
             await refreshTodos()
             return nil
         } catch { return error.localizedDescription }
+    }
+
+    /// Log a gaming card's exercise as a workout set (0 takes it back), then
+    /// redraw the transcript so every card shows the new count.
+    func logExercise(_ item: GamingExerciseItem, reps: Int, step: Int?) async -> Result<GamingExercise, CardProblem> {
+        guard let api = capture.chatAPI() else { return .failure(CardProblem(message: "Connect to your server to log this.")) }
+        do {
+            let exercise = try await api.logGamingExercise(item.name, reps: reps, step: step)
+            await refresh()
+            return .success(exercise)
+        } catch let refusal as GamingLockRefusal {
+            return .failure(CardProblem(message: refusal.message))
+        } catch { return .failure(CardProblem(message: error.localizedDescription)) }
     }
 
     // MARK: "Flashcard this"

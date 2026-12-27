@@ -278,7 +278,10 @@ CREATE TABLE IF NOT EXISTS calendar_events (
     -- emails.classified_at.
     category_tags TEXT,
     classified_at INTEGER,
-    classification_error TEXT
+    classification_error TEXT,
+    -- Set on an event the location trail created: the 4am day whose map shows
+    -- the stay it came from (backend/location/work_calendar.py).
+    map_day TEXT
 );
 
 -- A clip spoken into an event's description. Transcribed in the background after
@@ -309,6 +312,23 @@ CREATE TABLE IF NOT EXISTS calendar_event_exceptions (
     new_end_time TEXT,
     created_at INTEGER NOT NULL,
     UNIQUE(event_id, date)
+);
+
+-- The events made from an entry's photos, one per 4am day they were taken on
+-- (backend/journal/photo_events.py). `written` is what was last put on the
+-- event, so a hand edit is never overwritten; with `calendar_event_id` NULL it
+-- marks an event the user deleted, which is not recreated.
+CREATE TABLE IF NOT EXISTS journal_photo_events (
+    entry_id TEXT NOT NULL REFERENCES journal_entries(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    calendar_event_id TEXT REFERENCES calendar_events(id) ON DELETE SET NULL,
+    written TEXT,
+    words_hash TEXT,
+    -- Start and end the words state, in minutes past the day's 4am.
+    said_start INTEGER,
+    said_end INTEGER,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (entry_id, day)
 );
 
 CREATE TABLE IF NOT EXISTS calendar_journal_links (
@@ -1085,6 +1105,42 @@ CREATE TABLE IF NOT EXISTS gaming_exercise_plans (
     created_at INTEGER NOT NULL,
     completed_at INTEGER,
     UNIQUE(day, step)
+);
+
+-- Sets a gaming card logged for an exercise (backend/gaming/exercise.py
+-- set_reps): real rows in workout_sets, listed here so unticking the card
+-- removes exactly what it added and never a set logged in the workout log.
+CREATE TABLE IF NOT EXISTS gaming_exercise_sets (
+    set_id TEXT PRIMARY KEY,
+    day TEXT NOT NULL,
+    step INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    reps INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gaming_exercise_sets_step ON gaming_exercise_sets(day, step, name);
+
+-- Skip points (backend/gaming/skips.py): one row per step of game time bought
+-- without its to-do, exercise or required habits. `week` is the Monday of the
+-- 4am day, so a week's use is one indexed count.
+CREATE TABLE IF NOT EXISTS gaming_skips (
+    id TEXT PRIMARY KEY,
+    day TEXT NOT NULL,
+    week TEXT NOT NULL,
+    step INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gaming_skips_day ON gaming_skips(day);
+
+-- Every change the agent made to the weekly skip allowance, with its reason.
+-- The allowance of a week is the newest row from that week or before; none
+-- means skips.DEFAULT_ALLOWANCE. Never updated, only added to.
+CREATE TABLE IF NOT EXISTS gaming_skip_allowances (
+    id TEXT PRIMARY KEY,
+    week TEXT NOT NULL,
+    allowance INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    set_at INTEGER NOT NULL
 );
 
 -- One row per moment the coach considered a reminder (backend/coach/engine.py):

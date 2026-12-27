@@ -1368,6 +1368,50 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Email accounts"].waitForExistence(timeout: 5))
     }
 
+    // A skip point on a gaming card: the switch says how many are left, and
+    // turning it on takes away what the step would otherwise cost.
+    func testGamingCardSkipPointHidesWhatTheStepCosts() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-gamingChatFixture")
+        app.launch()
+        selectTab(app, "Chat")
+        let toggle = app.switches["gaming-skip"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "No skip-point switch on the gaming card")
+        XCTAssertTrue(app.staticTexts["2 of 3 skip points left this week"].exists)
+        let todo = app.descendants(matching: .any)["gaming-choice"].firstMatch
+        XCTAssertTrue(todo.waitForExistence(timeout: 5), "The card should list its to-do before a skip")
+        XCTAssertEqual(toggle.value as? String, "0")
+        toggle.switches.firstMatch.tap()
+        XCTAssertEqual(toggle.value as? String, "1")
+        XCTAssertTrue(app.staticTexts["gaming-skip-note"].waitForExistence(timeout: 5))
+        XCTAssertTrue(todo.waitForNonExistence(timeout: 5), "A skip should hide the to-do it replaces")
+        toggle.switches.firstMatch.tap()
+        XCTAssertTrue(todo.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["gaming-skip-note"].exists)
+    }
+
+    // Settings → Gaming lock shows the week's points and the coach's reason,
+    // and offers an hour for a point; with no server, buying it says so.
+    func testGamingLockScreenOffersAnHourForASkipPoint() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-gamingLockFixture")
+        app.launch()
+        openMore(app, "Settings")
+        let link = app.buttons["settings-gaming-lock"]
+        for _ in 0..<8 where !link.isHittable { app.swipeUp() }
+        link.tap()
+        let button = app.buttons["gaming-skip-hour"]
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "No skip-point hour on a running session")
+        let points = app.staticTexts["gaming-skips"]
+        for _ in 0..<4 where !points.isHittable { app.swipeUp() }
+        XCTAssertEqual(points.label, "2 of 3 skip points left this week")
+        XCTAssertTrue(app.staticTexts["Coach: Three skips used two weeks running; trying two."].exists)
+        for _ in 0..<4 where !button.isHittable { app.swipeDown() }
+        button.tap()
+        XCTAssertTrue(app.staticTexts["gaming-lock-failure"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["gaming-lock-failure"].label, "Sign in to change the gaming lock.")
+    }
+
     // The fixture's five postings: strong, possible and an untriaged one that
     // scores well above the line; two stretches below it. On iPad they are a
     // list; on iPhone a deck where right queues, left dismisses and Undo brings
@@ -3049,6 +3093,41 @@ final class OfflineCaptureTests: XCTestCase {
                        .completed, "the share sheet closed")
     }
 
+    /// An event made from an entry's photos opens that entry, with its photos,
+    /// and a trail-made one offers its day's map, all from the replica.
+    func testCalendarEventOpensWhatItWasMadeFrom() throws {
+        // The fixture's event starts two hours ago. Before 6am that is before
+        // 4am, which is yesterday's page of the 4am-day timeline.
+        let hour = Calendar.current.component(.hour, from: Date())
+        if (4..<6).contains(hour) { throw XCTSkip("the fixture event is on yesterday's page until 6am") }
+        let app = XCUIApplication()
+        app.launchArguments.append("-journalFeedFixture")
+        app.launch()
+        selectTab(app, "Journal")
+        let pages = app.segmentedControls["journal-page"]
+        XCTAssertTrue(pages.waitForExistence(timeout: 5))
+        pages.buttons["Calendar"].tap()
+
+        let walk = calendarEvent(app, "Walk by the river")
+        XCTAssertTrue(walk.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !walk.isHittable { app.swipeDown() }
+        eventLine(walk).tap()
+        XCTAssertTrue(app.navigationBars["Walk by the river"].waitForExistence(timeout: settle))
+
+        let source = app.buttons["calendar-event-source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 5), "the entry it was made from")
+        XCTAssertTrue(source.label.contains("Fixture walk"), source.label)
+        XCTAssertTrue(app.buttons.matching(identifier: "journal-photo")
+            .matching(NSPredicate(format: "label == %@", "River")).firstMatch.exists, "with its photos")
+        let map = app.buttons["Show that day's map"]
+        for _ in 0..<4 where !map.isHittable { app.swipeUp() }
+        XCTAssertTrue(map.exists, "a trail-made event offers its day's map")
+
+        for _ in 0..<4 where !source.isHittable { app.swipeDown() }
+        source.tap()
+        XCTAssertTrue(app.navigationBars["Fixture walk"].waitForExistence(timeout: 5), "and opens the entry")
+    }
+
     /// The feed reads like the desktop's: the event's border around what was
     /// written during it, and the entry's photo, clip and video on its card.
     /// A photo the server turned upright by itself offers Undo in the viewer;
@@ -3843,6 +3922,73 @@ final class OfflineCaptureTests: XCTestCase {
         XCTAssertFalse(app.buttons["Delete this page"].exists, "an issue's pages share one canvas")
         app.buttons["Page 4"].tap()
         XCTAssertTrue(waitForLabel(counter, equalTo: "p. 4 / 4"))
+    }
+
+    /// A newspaper page takes half pages of notes under it from the menu. They
+    /// don't count as issue pages, an empty one goes without asking, and one
+    /// that was written on asks first. Ends with none, as it started.
+    func testANewspaperPageTakesHalfPagesOfNotesBelowIt() {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        let app = XCUIApplication()
+        app.launchArguments.append("-newspaperFixture")
+        app.launch()
+        tab(app, "Draw").tap()
+        let row = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Toronto Star'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let counter = app.buttons["notebook-page"]
+        XCTAssertTrue(counter.waitForExistence(timeout: 10))
+        XCTAssertEqual(counter.label, "p. 1 / 4")
+        let more = app.buttons["notebook-more"]
+        let addSpace = app.buttons["notebook-add-space"]
+        more.tap()
+        XCTAssertTrue(addSpace.waitForExistence(timeout: 5))
+        addSpace.tap()
+        XCTAssertTrue(waitForLabel(counter, equalTo: "p. 1 notes / 4"), counter.label)
+        attach(app, "newspaper half page")
+
+        // Nothing on it: it goes at once, back to the page above.
+        counter.tap()
+        let delete = app.buttons["Delete this half page"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.tap()
+        XCTAssertTrue(waitForLabel(counter, equalTo: "p. 1 / 4"), counter.label)
+
+        // Written on, it asks first.
+        more.tap()
+        XCTAssertTrue(addSpace.waitForExistence(timeout: 5))
+        addSpace.tap()
+        XCTAssertTrue(waitForLabel(counter, equalTo: "p. 1 notes / 4"), counter.label)
+        app.buttons["drawing-all-tools"].tap()
+        let list = app.descendants(matching: .any).matching(identifier: "drawing-tools-list").firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        let insert = app.buttons["Insert shape or text"]
+        for _ in 0..<5 where !insert.isHittable { list.swipeUp() }
+        XCTAssertTrue(insert.isHittable, app.debugDescription)
+        insert.tap()
+        // PaperKit's own insert menu: a text box is something on the half page.
+        let text = app.staticTexts["Add Text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "insert menu")
+        text.tap()
+        sleep(1)
+        attach(app, "half page written on")
+
+        counter.tap()
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.tap()
+        let ask = app.staticTexts["Delete this half page and what's written on it?"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 5), "a written half page asks first: \(app.debugDescription)")
+        XCTAssertEqual(counter.label, "p. 1 notes / 4", "nothing goes before the answer")
+        attach(app, "delete written half page")
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(waitForLabel(counter, equalTo: "p. 1 / 4"), counter.label)
+        counter.tap()
+        XCTAssertTrue(app.buttons["Page 2"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Page 1 notes"].exists, "the half page is gone")
+        XCTAssertFalse(app.buttons["Delete this page"].exists, "an issue page stays")
+        app.buttons["Page 2"].tap()
+        XCTAssertTrue(waitForLabel(counter, equalTo: "p. 2 / 4"))
     }
 
     /// Nothing on a notes page moves sideways: a drag from either side, or

@@ -56,10 +56,52 @@ export function gamingSummary(s: GamingStatus): string {
   return text;
 }
 
-/** "Squat 12/20", how one exercise of a step reads, the reps done capped at
- *  the target. Mirrors `GamingExerciseItem.line` in the iOS core. */
+/** "Squat 12/20". Reps past the target show ("Push up 14/10"): more is
+ *  better. Mirrors `GamingExerciseItem.line` in the iOS core. */
 export function exerciseLine(i: GamingExerciseItem): string {
-  return `${i.label} ${Math.min(i.done, i.target)}/${i.target}`;
+  return `${i.label} ${i.done}/${i.target}`;
+}
+
+/** The reps a card's box sends when ticked: only what is missing to reach the
+ *  target, on top of what the card already logged. Reps from the workout log
+ *  count toward the target rather than being logged again, so a tick never
+ *  makes `done` (and the next target) overshoot. The server takes the number
+ *  as what the card logged in all. Mirrors `GamingExerciseItem.tickReps`. */
+export function exerciseTickReps(i: GamingExerciseItem): number {
+  return (i.logged ?? 0) + Math.max(0, i.target - i.done);
+}
+
+/** What tapping the box sends, matching what it shows: an open box ticks,
+ *  a ticked one takes back what the card logged (0), and null when it can do
+ *  neither (ticked by the workout log alone). Mirrors
+ *  `GamingExerciseItem.boxReps` in the iOS core. */
+export function exerciseBoxReps(i: GamingExerciseItem): number | null {
+  if (!i.met) return exerciseTickReps(i);
+  return i.logged != null ? 0 : null;
+}
+
+/** A typed rep count, or null when it isn't one (blank, negative, letters,
+ *  over 1000). Mirrors `GamingExerciseItem.reps(from:)` in the iOS core. */
+export function parseReps(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return value <= 1000 ? value : null;
+}
+
+/** How a typed number compares with what counts (80% of the target).
+ *  Mirrors `GamingExerciseItem.hint` in the iOS core, word for word. */
+export function exerciseRepsHint(
+  reps: number,
+  target: number,
+  needed: number
+): string {
+  if (reps >= target)
+    return reps > target
+      ? `${reps - target} over the target`
+      : 'Right on target';
+  if (reps >= needed) return `Counts — ${needed} of ${target} is enough`;
+  return `${needed - reps} short — ${needed} of ${target} counts`;
 }
 
 export function acceptableReason(reason: string): boolean {
@@ -71,4 +113,11 @@ export function toggleDay(days: number[], day: number): number[] {
   return (
     days.includes(day) ? days.filter(d => d !== day) : [...days, day]
   ).sort((a, b) => a - b);
+}
+
+/** "2 of 3 skip points left this week". Mirrors `GamingCardSkips.line` in
+ *  the iOS core, word for word. */
+export function skipsLine(s: { left: number; allowance: number }): string {
+  if (s.allowance === 0) return 'No skip points this week';
+  return `${s.left} of ${s.allowance} skip point${s.allowance === 1 ? '' : 's'} left this week`;
 }

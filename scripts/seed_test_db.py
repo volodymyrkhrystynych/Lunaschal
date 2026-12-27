@@ -476,6 +476,32 @@ def seed_calendar(db, journal_ids):
          time.strftime('%Y-%m-%d', end_local), time.strftime('%H:%M:%S', end_local),
          captured_start, captured_end),
     )
+    # An event made from an entry's photos (backend/journal/photo_events.py),
+    # with the ledger row that says what the app wrote to it.
+    photo = db.execute(
+        "SELECT entry_id, captured_at FROM journal_attachments WHERE kind='image'"
+        ' AND captured_at IS NOT NULL AND is_screenshot=0 ORDER BY created_at LIMIT 1'
+    ).fetchone()
+    photo_day = day_key_for(photo['captured_at'])
+    start = time.localtime(photo['captured_at'])
+    written = {
+        'title': 'Fixing the drawer',
+        'date': time.strftime('%Y-%m-%d', start),
+        'time': time.strftime('%H:%M', start),
+        'end_time': time.strftime('%H:%M', time.localtime(photo['captured_at'] + 45 * 60)),
+    }
+    photo_event_id = new_id()
+    db.execute(
+        'INSERT INTO calendar_events (id, title, date, time, end_time, journal_id, created_at)'
+        ' VALUES (?, ?, ?, ?, ?, ?, ?)',
+        (photo_event_id, written['title'], written['date'], written['time'],
+         written['end_time'], photo['entry_id'], photo['captured_at']),
+    )
+    db.execute(
+        'INSERT INTO journal_photo_events (entry_id, day, calendar_event_id, written, updated_at)'
+        ' VALUES (?, ?, ?, ?, ?)',
+        (photo['entry_id'], photo_day, photo_event_id, json.dumps(written), photo['captured_at']),
+    )
     # The run's images came through the shortcut, so they carry the flag that
     # gets them the transcribing caption prompt, and the entry has the nightly
     # description the briefing reads in place of its empty body.
@@ -2142,7 +2168,8 @@ def seed_location(db):
 def seed_work_attendance(db):
     """Yesterday's seeded afternoon downtown, as the work calendar records it:
     a one-off "At Downtown office" event, since the demo has no recurring work
-    event (backend/location/work_calendar.py). Runs after seed_memory, which
+    event (backend/location/work_calendar.py), carrying the day whose map
+    shows it. Runs after seed_memory, which
     makes the office a Work place."""
     from datetime import datetime
 
@@ -2153,10 +2180,10 @@ def seed_work_attendance(db):
     event_id = new_id()
     db.execute(
         'INSERT INTO calendar_events (id, title, description, date, time, end_time, created_at,'
-        ' category_tags, classified_at) VALUES (?,?,?,?,?,?,?,?,?)',
+        ' category_tags, classified_at, map_day) VALUES (?,?,?,?,?,?,?,?,?,?)',
         (event_id, 'At Downtown office', 'Recorded from your location trail.',
          datetime.fromtimestamp(arrive).date().isoformat(), clock(arrive), clock(leave), ts(1),
-         json.dumps(['work']), ts(1)))
+         json.dumps(['work']), ts(1), today_key(1)))
     db.execute(
         'INSERT INTO work_attendance (day_key, event_id, occurrence_date, created_event, place_name,'
         ' written_time, written_end_time, released, updated_at) VALUES (?,?,NULL,1,?,?,?,0,?)',
@@ -3245,7 +3272,28 @@ def seed_coach(db):
         db.execute("INSERT INTO gaming_exercise_plans (id,day,step,items,created_at,completed_at) "
                    "VALUES (?,?,?,?,?,?)",
                    (new_id(), today_key(1), step,
-                    json.dumps([{'name': n, 'target': t} for n, t in items]), ts(1), ts(1)))
+                    json.dumps([{'name': n, 'target': t, 'done': t + (2 if n == 'push up' else 0)}
+                                for n, t in items]), ts(1), ts(1)))
+    # Yesterday's push ups were logged from the card's reps field (8, two over the
+    # target): a real workout set, listed in gaming_exercise_sets so unticking
+    # the card would take back exactly that set.
+    card_session, card_exercise, card_set = new_id(), new_id(), new_id()
+    db.execute("INSERT INTO workout_sessions (id,date,location_type,raw_text,parse_status,created_at,updated_at,"
+               "capture_kind,started_at,ended_at) VALUES (?,?,'unassigned','push up 8','done',?,?,'strength',?,?)",
+               (card_session, today_key(1), ts(1), ts(1), ts(1), ts(1)))
+    db.execute('INSERT INTO workout_exercises (id,session_id,name_raw,name_canonical,position,logged_at)'
+               " VALUES (?,?,'push up','push up',0,?)", (card_exercise, card_session, ts(1)))
+    db.execute("INSERT INTO workout_sets (id,exercise_id,weight,reps,set_order) VALUES (?,?,NULL,8,0)",
+               (card_set, card_exercise))
+    db.execute("INSERT INTO gaming_exercise_sets (set_id,day,step,name,reps,created_at) VALUES (?,?,0,'push up',8,?)",
+               (card_set, today_key(1), ts(1)))
+    # A skip point spent on an hour two days ago (backend/gaming/skips.py), and the
+    # agent's one change to the allowance, with the reason Settings shows.
+    from backend.gaming.skips import week_of
+    db.execute('INSERT INTO gaming_skips (id,day,week,step,created_at) VALUES (?,?,?,1,?)',
+               (new_id(), today_key(2), week_of(today_key(2)), ts(2)))
+    db.execute('INSERT INTO gaming_skip_allowances (id,week,allowance,reason,set_at) VALUES (?,?,2,?,?)',
+               (new_id(), week_of(today_key(3)), 'Three skips used two weeks running; trying two.', ts(3)))
     # Sized-up to-dos and habits (backend/ai/todo_assessment.py), so the gaming
     # card has minutes to show and the Todos list has its estimates: one judged
     # unimportant, never offered, and one sized by hand.

@@ -27,7 +27,7 @@ from datetime import date
 from ulid import ULID
 
 from backend.day_boundary import day_bounds, day_key_for
-from backend.gaming import exercise, session
+from backend.gaming import exercise, session, skips
 
 DEFAULT_DAYS = [0, 1, 2, 3, 4]  # Monday–Friday, date.weekday()
 # Matched against a process's name and its first argument's basename,
@@ -171,6 +171,8 @@ def status(db, now: int | None = None) -> dict:
         'exercise': exercise_state(db, day, row, now) if on and (row is None or wants) else None,
         # Habits still to tick before today's unlock or start card will take.
         'requiredHabits': session.required_open(db, day) if on and row is None else [],
+        # The week's skip points, which the agent sets (backend/gaming/skips.py).
+        'skips': skips.state(db, day) if on else None,
         'settings': settings(db),
     }
 
@@ -197,11 +199,29 @@ def exercise_state(db, day: str, row: dict | None, now: int | None = None) -> di
     return exercise.progress(db, day, step, min(paid_since(db, day, row), now), now)
 
 
-def check_exercise(db, day: str, row: dict | None, now: int | None = None) -> None:
-    """ValueError naming the exercise still to do before the next step."""
+def check_exercise(db, day: str, row: dict | None, now: int | None = None) -> dict | None:
+    """ValueError naming the exercise still to do before the next step; else
+    the step's exercise state (None when there is none), for `exercise.complete`."""
     state = exercise_state(db, day, row, now)
     if state is not None and not state['met']:
         raise ValueError('Do these exercises first: ' + exercise.left(state))
+    return state
+
+
+def log_exercise(db, name: str, reps: int, step: int | None = None, now: int | None = None) -> dict:
+    """Set what the card logged for one of the next step's exercises to `reps`
+    (0 takes it back) and return the step's exercise state afterwards. `step`,
+    when given, must still be the next step: a card left open across an hour
+    bought must not log toward the wrong one."""
+    now = _now(now)
+    day = day_key_for(now)
+    state = exercise_state(db, day, unlock_row(db, day), now)
+    if state is None:
+        raise ValueError('No exercise is owed right now')
+    if step is not None and step != state['step']:
+        raise ValueError('That exercise was for an earlier step; reopen the card')
+    exercise.set_reps(db, day, state['step'], name, reps, now)
+    return exercise_state(db, day, unlock_row(db, day), now)
 
 
 def next_choices(db, day: str, row: dict | None = None) -> list[dict]:
@@ -253,7 +273,7 @@ def unlock(db, day: str, method: str, *, reason: str | None = None, rating: int 
 
 
 def lift(db, method: str, *, reason: str | None = None, stop_at: str | None = None,
-         earned_by: dict | None = None, now: int | None = None) -> dict:
+         earned_by: dict | None = None, skip: bool = False, now: int | None = None) -> dict:
     """Unlock today and bring today's review up to date with it.
 
     A review unlock stamps the rating the user was just shown; an override
@@ -275,15 +295,29 @@ def lift(db, method: str, *, reason: str | None = None, stop_at: str | None = No
         stop_at = session.parse_stop(stop_at)
         if session.stop_moment(day, stop_at) <= now:
             raise ValueError('Pick a stop time later than now')
-        if unlock_row(db, day) is None:
-            check_required(db, day)
-            check_exercise(db, day, None, now)
+    state = None
     first = unlock_row(db, day) is None
+    # A skip point stands in for the required habits, the exercise and the to-do.
+    skip = skip and first and method in ('review', 'start')
+    if skip:
+        if skips.left(db, day) <= 0:
+            raise ValueError(f'No skip points left this week ({skips.allowance(db, day)} a week)')
+        earned_by = {'skipped': True}
+    elif method in ('review', 'start') and first:
+        check_required(db, day)
+        state = check_exercise(db, day, None, now)
     rating = review.draft(day, now)['rating'] if method == 'review' else None
     row = unlock(db, day, method, reason=reason, rating=rating, stop_at=stop_at,
                  earned_by=earned_by, now=now)
-    if first and row['method'] != 'override':
-        exercise.complete(db, day, 0, now)
+    if skip and _earned(row) == {'skipped': True}:
+        # Charged against step 0 itself, not against this request: when two
+        # skipped accepts land in the same second both see the one row the
+        # UNIQUE(day) kept, and UNIQUE(day, step) keeps it to one point.
+        skips.spend(db, day, 0, now)
+        db.commit()
+    elif first and row['method'] != 'override':
+        # A skipped step's exercise was not done, so its targets hold.
+        exercise.complete(db, day, 0, now, state)
     if row['method'] == 'override':
         review.revise(day, now)
     return status(db, now)
@@ -297,7 +331,7 @@ def check_required(db, day: str) -> None:
         raise ValueError('Do these habits before gaming: ' + ', '.join(c['title'] for c in left))
 
 
-def extend(db, earned_by: dict, now: int | None = None) -> dict:
+def extend(db, earned_by: dict | None, now: int | None = None, skip: bool = False) -> dict:
     """Buy an hour with a finished to-do (or `{"waived": true}` when none was
     open). Refused when there is no session to extend, the cap is reached, or
     the stop time is what ends it."""
@@ -313,8 +347,18 @@ def extend(db, earned_by: dict, now: int | None = None) -> dict:
         if current['budgetMinutes'] >= current['capMinutes']:
             raise ValueError(f"That's the {current['capMinutes'] // 60} hours for today")
         raise ValueError(f"Your stop time ({current['stopAt']}) comes first")
-    check_exercise(db, day, row, now)
     step = len(session.extensions(db, day)) + 1
+    if skip:
+        # The hour is the skip point's: no to-do, no exercise, and its targets hold.
+        skip_id, charged = skips.spend(db, day, step, now)
+        if not charged:
+            # Another accept bought this same hour a moment ago.
+            raise ValueError('That hour was just bought — reopen the card')
+        db.execute('INSERT INTO gaming_extensions (id, day, source_kind, source_id, title, created_at)'
+                   " VALUES (?,?,'waived',?,'Skip point',?)", (str(ULID()), day, skip_id, now))
+        db.commit()
+        return status(db, now)
+    state = check_exercise(db, day, row, now)
     if earned_by.get('waived'):
         kind, ref, title = 'waived', str(ULID()), None
     else:
@@ -324,7 +368,7 @@ def extend(db, earned_by: dict, now: int | None = None) -> dict:
     db.execute('INSERT OR IGNORE INTO gaming_extensions (id, day, source_kind, source_id, title, created_at)'
                ' VALUES (?,?,?,?,?,?)', (str(ULID()), day, kind, ref, title, now))
     db.commit()
-    exercise.complete(db, day, step, now)
+    exercise.complete(db, day, step, now, state)
     return status(db, now)
 
 
@@ -387,6 +431,29 @@ def earned_for(db, day: str, data: dict, now: int) -> dict:
     return hit
 
 
+GAMING_SKIPPABLE = ('unlock_gaming', 'start_gaming', 'extend_gaming')
+
+
+def _paid_already(db, kind: str, day: str, data: dict, now: int) -> bool:
+    """Whether the step a card buys is already paid for without a skip
+    point: the required habits ticked (unlock and start), the exercise met,
+    and a to-do finished (unlock and extend). Read-only: the checks the
+    ordinary accept runs, with nothing written."""
+    row = unlock_row(db, day)
+    if kind != 'extend_gaming' and session.required_open(db, day):
+        return False
+    state = exercise_state(db, day, row, now)
+    if state is not None and not state['met']:
+        return False
+    if kind == 'start_gaming':
+        return True
+    try:
+        earned_for(db, day, data, now)
+    except ValueError:
+        return False
+    return True
+
+
 def accept_card(db, kind: str, data: dict, now: int | None = None) -> dict:
     """Accept one of the three gaming cards. Model-free, since the GPU is
     about to be handed to a game. A card left over from yesterday cannot act
@@ -395,13 +462,26 @@ def accept_card(db, kind: str, data: dict, now: int | None = None) -> dict:
     day = day_key_for(now)
     if data.get('day') != day:
         raise ValueError('this card was for another day — ask me again')
-    if kind in ('unlock_gaming', 'start_gaming') and unlock_row(db, day) is None:
+    # Spending a skip point is the user's choice on the card (`data.skip`).
+    # An unlock or start card on a day already unlocked buys nothing, so its
+    # skip costs nothing either and the accept stays the no-op it always was.
+    first = unlock_row(db, day) is None
+    skip = data.get('skip') is True and kind in GAMING_SKIPPABLE and (first or kind == 'extend_gaming')
+    if skip and _paid_already(db, kind, day, data, now):
+        # The step is paid for as it stands (reps logged on the card, a to-do
+        # done): accept it the ordinary way, so the reps count toward its
+        # plan and the point stays unspent.
+        skip = False
+    if skip and skips.left(db, day) <= 0:
+        raise ValueError(f'No skip points left this week ({skips.allowance(db, day)} a week)')
+    if kind in ('unlock_gaming', 'start_gaming') and first and not skip:
         check_required(db, day)
     if kind == 'unlock_gaming':
         stop_at = session.parse_stop(data.get('stopAt'))
-        return lift(db, 'review', stop_at=stop_at, earned_by=earned_for(db, day, data, now), now=now)
+        earned = None if skip else earned_for(db, day, data, now)
+        return lift(db, 'review', stop_at=stop_at, earned_by=earned, skip=skip, now=now)
     if kind == 'start_gaming':
-        return lift(db, 'start', stop_at=data.get('stopAt'), now=now)
+        return lift(db, 'start', stop_at=data.get('stopAt'), skip=skip, now=now)
     if kind == 'extend_gaming':
-        return extend(db, earned_for(db, day, data, now), now)
+        return extend(db, None if skip else earned_for(db, day, data, now), now, skip=skip)
     raise ValueError(f'Unknown gaming card {kind!r}')

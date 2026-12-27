@@ -511,7 +511,13 @@ export interface CalendarEvent {
   // 0/1, like every other boolean column in this API.
   allDay: boolean;
   tags: string | null;
+  /** The entry the event is linked to, or was made from. */
   journalId: string | null;
+  /** Set on an event the location trail made: the day whose map shows it. */
+  mapDay?: string | null;
+  /** The single-event GET only: that day's map at its current version, or
+   * null once the day has no trail to draw. */
+  mapImageUrl?: string | null;
   createdAt: string;
   // Recurrence rule. repeatFreq null = a one-off event.
   repeatFreq: 'daily' | 'weekly' | 'monthly' | 'yearly' | null;
@@ -3765,6 +3771,22 @@ export interface GamingSession {
   extensions: number;
 }
 
+/** The week's skip points (backend/gaming/skips.py): spending one on a
+ *  gaming card buys that step without its to-do, exercise or required habits.
+ *  The agent sets the allowance from how they are used. */
+export interface GamingSkips {
+  /** The Monday of the week, a 4am day key. */
+  week: string;
+  allowance: number;
+  used: number;
+  left: number;
+  /** This week and the four before it, newest first. */
+  history: { week: string; allowance: number; used: number }[];
+  /** The agent's reason for its latest change, null until it made one. */
+  reason: string | null;
+  changedAt: number | null;
+}
+
 /** One exercise a step of game time costs, with the reps logged toward it
  *  (backend/gaming/exercise.py). */
 export interface GamingExerciseItem {
@@ -3773,6 +3795,12 @@ export interface GamingExerciseItem {
   target: number;
   done: number;
   met: boolean;
+  /** The reps that count as done: 80% of the target, rounded up. Absent from
+   *  a server that predates it, which wanted the whole target. */
+  needed?: number;
+  /** What the card itself logged toward it (its tick or its reps field), so
+   *  the card shows it ticked and can untick it. Null when it logged nothing. */
+  logged?: number | null;
   /** How to do it: a diagram and form cues (backend/gaming/library.py).
    *  Null for an exercise outside the library. */
   guide?: ExerciseGuide | null;
@@ -3844,6 +3872,8 @@ export interface GamingStatus {
   requiredHabits?: GamingChoice[];
   /** What the next unlock or hour costs in exercise; null when switched off. */
   exercise?: GamingExercise | null;
+  /** The week's skip points; null when the lock is off. */
+  skips?: GamingSkips | null;
   settings: {
     enabled: boolean;
     days: number[];
@@ -3904,6 +3934,13 @@ export const api = {
         '/api/gaming/extend',
         choice ? { kind: choice.kind, id: choice.id } : {}
       ),
+    /** An hour for a skip point: no to-do, no exercise. */
+    skipForHour: () => post<GamingStatus>('/api/gaming/extend', { skip: true }),
+    /** Make what a card logged for one of the next step's exercises exactly
+     *  `reps` (0 takes it back). Real workout sets; answers with the step's
+     *  exercise as it now stands. */
+    logExercise: (name: string, reps: number, step?: number) =>
+      put<GamingExercise>('/api/gaming/exercise', { name, reps, step }),
   },
   goals: {
     list: () => get<Goal[]>('/api/goals'),

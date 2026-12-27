@@ -321,7 +321,7 @@ def test_calendar_series_and_exceptions_replicate_read_only(client):
     event = by_collection['calendar_events']
     assert event['id'] == id and event['repeatFreq'] == 'weekly' and event['repeatByweekday'] == '1,3'
     assert event['endTime'] == '08:00' and json.loads(event['tags']) == ['health']
-    assert 'journalId' not in event and 'classificationError' not in event
+    assert event['journalId'] is None and 'classificationError' not in event
     skip = by_collection['calendar_event_exceptions']
     assert skip['eventId'] == id and skip['date'] == '2026-10-07' and skip['action'] == 'skip'
     edit = {'id': str(ULID()), 'epoch': page['epoch'], 'collection': 'calendar_events', 'recordId': id,
