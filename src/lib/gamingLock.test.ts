@@ -3,8 +3,12 @@ import type { GamingStatus } from '../hooks/api';
 import {
   acceptableReason,
   duration,
+  exerciseBoxReps,
   exerciseLine,
+  exerciseTickReps,
+  exerciseRepsHint,
   gamingSummary,
+  parseReps,
   toggleDay,
 } from './gamingLock';
 
@@ -115,9 +119,53 @@ describe('exerciseLine', () => {
   it('shows reps done over the target', () => {
     expect(exerciseLine(item)).toBe('Push up 4/10');
   });
-  it('caps what was done at the target', () => {
+  it('shows reps past the target: more is better', () => {
     expect(exerciseLine({ ...item, done: 14, met: true })).toBe(
-      'Push up 10/10'
+      'Push up 14/10'
     );
+  });
+});
+
+describe('parseReps', () => {
+  it('reads a whole number from 0 to 1000', () => {
+    expect(parseReps(' 12 ')).toBe(12);
+    expect(parseReps('0')).toBe(0);
+    for (const bad of ['', '  ', '-3', '1.5', 'ten', '1001'])
+      expect(parseReps(bad)).toBeNull();
+  });
+});
+
+describe('exerciseRepsHint', () => {
+  // The same four sentences as GamingLockTests.testTypedRepsParseAndExplainThemselves.
+  it('says how typed reps compare with 80% of the target', () => {
+    expect(exerciseRepsHint(7, 10, 8)).toBe('1 short — 8 of 10 counts');
+    expect(exerciseRepsHint(8, 10, 8)).toBe('Counts — 8 of 10 is enough');
+    expect(exerciseRepsHint(10, 10, 8)).toBe('Right on target');
+    expect(exerciseRepsHint(14, 10, 8)).toBe('4 over the target');
+  });
+});
+
+describe('the exercise box', () => {
+  const base = {
+    name: 'goblet squat',
+    label: 'Goblet squat',
+    target: 20,
+    needed: 16,
+    done: 12,
+    met: false,
+    logged: null,
+  };
+  it('ticks only what the workout log left missing', () => {
+    expect(exerciseTickReps(base)).toBe(8);
+    expect(exerciseBoxReps(base)).toBe(8);
+    // The card's own 3 are kept in what it logs in all.
+    expect(exerciseTickReps({ ...base, logged: 3 })).toBe(11);
+    expect(exerciseBoxReps({ ...base, logged: 3 })).toBe(11);
+  });
+  it('unticks only what the card logged, once ticked', () => {
+    expect(exerciseBoxReps({ ...base, done: 20, met: true, logged: 8 })).toBe(
+      0
+    );
+    expect(exerciseBoxReps({ ...base, done: 17, met: true })).toBeNull();
   });
 });

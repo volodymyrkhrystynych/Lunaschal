@@ -99,21 +99,70 @@ public struct GamingExerciseItem: Codable, Equatable, Hashable, Identifiable {
     /// How to do it: the diagram and form cues. Nil for an exercise outside
     /// the server's library, or from a server that doesn't send one.
     public var guide: ExerciseGuide?
+    /// The reps that count as done: 80% of the target, rounded up. Absent
+    /// from a server that predates it, which wanted the whole target.
+    public var needed: Int?
+    /// What the card itself logged toward it (its tick or its reps field), so
+    /// the card shows it ticked and can untick it. Nil when it logged nothing.
+    public var logged: Int?
 
     public var id: String { name }
 
-    public init(name: String, label: String, target: Int, done: Int, met: Bool, guide: ExerciseGuide? = nil) {
+    public init(name: String, label: String, target: Int, done: Int, met: Bool, guide: ExerciseGuide? = nil,
+                needed: Int? = nil, logged: Int? = nil) {
         self.name = name
         self.label = label
         self.target = target
         self.done = done
         self.met = met
         self.guide = guide
+        self.needed = needed
+        self.logged = logged
     }
 
-    /// "Squat 12/20", the reps done capped at the target. `exerciseLine` in
-    /// src/lib/gamingLock.ts, word for word.
-    public var line: String { "\(label) \(min(done, target))/\(target)" }
+    /// The reps that count as done, as the server judges it.
+    public var repsNeeded: Int { needed ?? target }
+
+    /// The reps the card sends when its box is ticked: only what is missing to
+    /// reach the target, on top of what the card already logged. Reps from the
+    /// workout log count toward the target rather than being logged again, so
+    /// a tick never makes `done` (and the next target) overshoot. The server
+    /// takes the number as what the card logged in all, so its own earlier
+    /// reps are kept in it. `exerciseTickReps` in src/lib/gamingLock.ts.
+    public var tickReps: Int { (logged ?? 0) + max(0, target - done) }
+
+    /// What tapping the box sends, matching what the box shows: an open box
+    /// ticks (`tickReps`), a ticked one takes back what the card logged (0),
+    /// and nil when it can do neither — ticked by the workout log alone.
+    /// `exerciseBoxReps` in src/lib/gamingLock.ts.
+    public var boxReps: Int? {
+        if !met { return tickReps }
+        return logged != nil ? 0 : nil
+    }
+
+    /// What the reps field should say: what the card logged, else empty.
+    public var repsFieldText: String { logged.map(String.init) ?? "" }
+
+    /// A typed rep count, or nil when it isn't one (blank, negative, letters,
+    /// over 1000). `exercise.set_reps` on the server takes 0 to 1000.
+    public static func reps(from text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, trimmed.allSatisfy(\.isNumber), let value = Int(trimmed),
+              (0...1000).contains(value) else { return nil }
+        return value
+    }
+
+    /// The hint under a typed number: how it compares with what counts.
+    /// `exerciseRepsHint` in src/lib/gamingLock.ts, word for word.
+    public static func hint(reps: Int, target: Int, needed: Int) -> String {
+        if reps >= target { return reps > target ? "\(reps - target) over the target" : "Right on target" }
+        if reps >= needed { return "Counts — \(needed) of \(target) is enough" }
+        return "\(needed - reps) short — \(needed) of \(target) counts"
+    }
+
+    /// "Squat 12/20". Reps past the target show ("Push up 14/10"): more is
+    /// better. `exerciseLine` in src/lib/gamingLock.ts, word for word.
+    public var line: String { "\(label) \(done)/\(target)" }
 }
 
 /// The exercise the next unlock or hour costs: three exercises counted from
@@ -138,7 +187,8 @@ public struct GamingExercise: Codable, Equatable {
             guard let name = item["name"]?.string, let target = item["target"]?.int else { return nil }
             return GamingExerciseItem(name: name, label: item["label"]?.string ?? name, target: target,
                                       done: item["done"]?.int ?? 0, met: item["met"]?.bool == true,
-                                      guide: ExerciseGuide.from(item["guide"]))
+                                      guide: ExerciseGuide.from(item["guide"]),
+                                      needed: item["needed"]?.int, logged: item["logged"]?.int)
         }
         guard !parsed.isEmpty else { return nil }
         return GamingExercise(step: value["step"]?.int ?? 0, items: parsed,
@@ -249,6 +299,29 @@ extension JournalAPI {
 
     /// An hour more for a to-do finished since the session last grew; with
     /// no choice, the hour the server gives when no to-do is open.
+    /// Log one of the next step's exercises from a card: makes what the card
+    /// logged for it exactly `reps` (0 takes it back out). The sets are real
+    /// workout sets. Answers with the step's exercise as it now stands.
+    public func logGamingExercise(_ name: String, reps: Int, step: Int?) async throws -> GamingExercise {
+        var body: [String: Any] = ["name": name, "reps": reps]
+        if let step { body["step"] = step }
+        var req = request("api/gaming/exercise", method: "PUT")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if (400..<500).contains(status), let message = GamingLockRefusal.message(from: data) {
+                throw GamingLockRefusal(message: message)
+            }
+            throw HTTPFailure(status: status)
+        }
+        guard let exercise = GamingExercise.from(JSONValue.parse(String(decoding: data, as: UTF8.self))) else {
+            throw HTTPFailure(status: http.statusCode)
+        }
+        return exercise
+    }
+
     public func extendGaming(with choice: GamingChoice?) async throws -> GamingStatus {
         try await sendGaming("api/gaming/extend", method: "POST",
                              body: choice.map { ["kind": $0.kind, "id": $0.id] } ?? [:])

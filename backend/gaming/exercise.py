@@ -22,6 +22,16 @@ Three rules shape the plan, and all of it is derived from rows:
   history), and each later time it is asked for the target
   is the last one plus `PROGRESSION` (at least a rep) — but only when that
   last plan was completed. Missing one holds the target rather than raising it.
+* **80% counts, more is better.** An exercise is met at `ACCEPT` of its
+  target (`needed`). A plan completed short of the full target holds it; one
+  completed past it starts the next target from what was done (at most
+  `OVERSHOOT_CAP` times the target, so a typo cannot set a wall), plus the
+  usual step. The reps done are written into the plan when it completes.
+
+The card can log the exercise itself (`set_reps`): its tick logs the target,
+its reps field logs the number typed. Those are real workout sets, so they
+show in the workout log and in history, and `gaming_exercise_sets` lists them
+so unticking takes back exactly what the card added.
 
 Reps count only from sets logged since the step was last paid for
 (`lock.paid_since`), told apart by the time in a set's ULID because an
@@ -30,6 +40,7 @@ A logged name counts toward an exercise through `library.matches`, not
 equality, because the log folds names onto what was trained before.
 """
 import json
+import math
 import random
 import statistics
 from datetime import date, timedelta
@@ -46,6 +57,11 @@ PROGRESSION = 0.03
 # However far a sibling has moved, the others follow by at most this factor.
 FAMILY_CAP = 2.0
 MIN_TARGET = 5
+# The share of a target that counts as having done it.
+ACCEPT = 0.8
+# A plan done past its target carries at most this multiple of the target on.
+OVERSHOOT_CAP = 1.5
+MAX_REPS = 1000
 # Where a bodyweight session is "at home": quick entries start unassigned.
 HOME_LOCATIONS = ('lifting_home', 'unassigned')
 
@@ -115,15 +131,26 @@ def _canon(name: str) -> str:
     return entry.name if entry else name
 
 
+def needed(target: int) -> int:
+    """The reps that count as having done `target`: `ACCEPT` of it, rounded up."""
+    return max(1, math.ceil(target * ACCEPT - 1e-9))
+
+
 def _target(plans: list[dict], name: str, start: int | None) -> int | None:
     """What `name` is asked for now: the last plan's target for it, up by
-    `PROGRESSION` if that plan was completed, else where it starts."""
+    `PROGRESSION` if that plan was completed (from what was done, when that
+    was more), held if it was completed short of the full target or missed,
+    else where it starts. A plan completed before `done` was recorded counts
+    as done in full."""
     for plan in plans:
         for item in json.loads(plan['items']):
             if _canon(item['name']) == _canon(name):
                 target = int(item['target'])
                 if plan['completed_at']:
-                    target += max(1, round(target * PROGRESSION))
+                    done = item.get('done')
+                    if done is None or done >= target:
+                        base = min(max(target, int(done or 0)), math.ceil(target * OVERSHOOT_CAP))
+                        target = base + max(1, round(base * PROGRESSION))
                 return target
     return start
 
@@ -211,19 +238,70 @@ def progress(db, day: str, step: int, since: int, now: int) -> dict:
     for item in json.loads(plan(db, day, step, now)['items']):
         done = reps_since(db, item['name'], since)
         entry = library.find(item['name'])
+        logged = card_reps(db, day, step, item['name'])
+        need = needed(item['target'])
         items.append({'name': item['name'], 'label': label(item['name']), 'target': item['target'],
-                      'done': done, 'met': done >= item['target'],
+                      'needed': need, 'done': done, 'met': done >= need,
+                      # What the card itself logged toward it (its tick or its reps field), so
+                      # the card can show it ticked and untick it; None when it logged nothing.
+                      'logged': logged,
                       'guide': library.guide(entry.id) if entry else None})
-    return {'step': step, 'items': items, 'met': all(i['met'] for i in items)}
+    return {'step': step, 'day': day, 'items': items, 'met': all(i['met'] for i in items)}
 
 
 def left(state: dict) -> str:
     """What is still to do, as the refusal says it: "Squat: 12 more, Push up: 3 more"."""
-    return ', '.join(f"{i['label']}: {i['target'] - i['done']} more" for i in state['items'] if not i['met'])
+    return ', '.join(f"{i['label']}: {i['needed'] - i['done']} more" for i in state['items'] if not i['met'])
 
 
-def complete(db, day: str, step: int, now: int) -> None:
-    """Stamp the step's plan as done, which is what lets its targets go up."""
-    db.execute('UPDATE gaming_exercise_plans SET completed_at=? WHERE day=? AND step=? AND completed_at IS NULL',
-               (now, day, step))
+def complete(db, day: str, step: int, now: int, state: dict | None = None) -> None:
+    """Stamp the step's plan as done, which is what lets its targets go up,
+    with the reps done toward each item when `state` (its `progress`) is given."""
+    row = db.execute('SELECT items FROM gaming_exercise_plans WHERE day=? AND step=? AND completed_at IS NULL',
+                     (day, step)).fetchone()
+    if row is None:
+        return
+    items = json.loads(row['items'])
+    if state is not None:
+        done = {i['name']: i['done'] for i in state['items']}
+        for item in items:
+            if item['name'] in done:
+                item['done'] = done[item['name']]
+    db.execute('UPDATE gaming_exercise_plans SET completed_at=?, items=? WHERE day=? AND step=? AND completed_at IS NULL',
+               (now, json.dumps(items), day, step))
     db.commit()
+
+
+def card_reps(db, day: str, step: int, name: str) -> int | None:
+    """Reps the card logged for `name` toward (day, step), or None."""
+    row = db.execute('SELECT SUM(reps) AS reps FROM gaming_exercise_sets WHERE day=? AND step=? AND name=?',
+                     (day, step, name)).fetchone()
+    return int(row['reps']) if row and row['reps'] is not None else None
+
+
+def set_reps(db, day: str, step: int, name: str, reps: int, now: int) -> None:
+    """Make what the card logged for `name` toward (day, step) exactly `reps`:
+    the sets it logged before are taken out of the workout log, and one set of
+    `reps` goes in (none for 0). Only an item of the step's plan can be set."""
+    from backend.lifestyle import capture
+    if isinstance(reps, bool) or not isinstance(reps, int) or not 0 <= reps <= MAX_REPS:
+        raise ValueError(f'reps must be a whole number from 0 to {MAX_REPS}')
+    items = json.loads(plan(db, day, step, now)['items'])
+    if not any(i['name'] == name for i in items):
+        raise ValueError(f'{name} is not part of this exercise')
+    raw_name = label(name).lower()
+    with capture.LOCK:
+        for r in db.execute('SELECT set_id, reps FROM gaming_exercise_sets WHERE day=? AND step=? AND name=?',
+                            (day, step, name)).fetchall():
+            capture.remove_set(db, r['set_id'], f"{raw_name} {r['reps']}")
+            db.execute('DELETE FROM gaming_exercise_sets WHERE set_id=?', (r['set_id'],))
+        db.commit()
+        if reps == 0:
+            return
+        set_id = str(ULID())
+        entry = {'name': name, 'raw_name': raw_name, 'kind': 'strength', 'duration': None,
+                 'weight': None, 'reps': reps}
+        db.execute('INSERT INTO gaming_exercise_sets (set_id, day, step, name, reps, created_at)'
+                   ' VALUES (?,?,?,?,?,?)', (set_id, day, step, name, reps, now))
+        # store_entry commits both together.
+        capture.store_entry(db, entry, f'{raw_name} {reps}', now, now, set_id)

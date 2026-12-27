@@ -60,3 +60,19 @@ def extend():
             raise ValueError("kind must be 'todo', 'chat_todo' or 'habit', with an id")
         choice = {'kind': body['kind'], 'id': body['id']}
     return jsonify(lock.extend_with(get_db(), choice))
+
+
+@bp.put('/exercise')
+def log_exercise():
+    """Log one of the next step's exercises from a card: `{name, reps}` makes
+    what the card logged for it exactly `reps` (0 takes it back out). The
+    tick sends the target; the reps field sends what was typed. The sets are
+    real workout sets (backend/gaming/exercise.py set_reps). Returns the
+    step's exercise state."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or not isinstance(body.get('name'), str):
+        raise ValueError('expected {"name": ..., "reps": ...}')
+    step = body.get('step')
+    if step is not None and (isinstance(step, bool) or not isinstance(step, int)):
+        raise ValueError('step must be a whole number')
+    return jsonify(lock.log_exercise(get_db(), body['name'], body.get('reps'), step))
