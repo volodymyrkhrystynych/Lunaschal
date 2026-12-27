@@ -134,6 +134,7 @@ struct GamingLockScreen: View {
     }
 
     private func load() async {
+        if let fixture = GamingFixture.statusIfAsked() { status = fixture; return }
         guard let api = reminders.api else { problem = "Sign in to change the gaming lock."; return }
         do {
             status = try await api.gamingStatus()

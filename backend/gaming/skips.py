@@ -61,15 +61,29 @@ def left(db, day: str) -> int:
     return max(0, allowance(db, day) - len(used(db, day)))
 
 
-def spend(db, day: str, step: int, now: int) -> str:
-    """Spend a point on (day, step), or ValueError when none is left. Does
-    not commit: it goes in with the unlock or extension it paid for."""
+def spent_on(db, day: str, step: int) -> str | None:
+    """The id of the point already spent on (day, step), if one was."""
+    row = db.execute('SELECT id FROM gaming_skips WHERE day=? AND step=?', (day, step)).fetchone()
+    return row['id'] if row else None
+
+
+def spend(db, day: str, step: int, now: int) -> tuple[str, bool]:
+    """Spend a point on (day, step): `(id, True)` for a new charge, `(id,
+    False)` when that step already had one, or ValueError when none is left.
+    UNIQUE(day, step) (`_ensure_gaming_skip_steps`) makes it one charge per
+    step however many accepts land together. Does not commit: it goes in with
+    the unlock or extension it paid for."""
+    existing = spent_on(db, day, step)
+    if existing is not None:
+        return existing, False
     if left(db, day) <= 0:
         raise ValueError(f'No skip points left this week ({allowance(db, day)} a week)')
     skip_id = str(ULID())
-    db.execute('INSERT INTO gaming_skips (id, day, week, step, created_at) VALUES (?,?,?,?,?)',
-               (skip_id, day, week_of(day), step, now))
-    return skip_id
+    cur = db.execute('INSERT OR IGNORE INTO gaming_skips (id, day, week, step, created_at) VALUES (?,?,?,?,?)',
+                     (skip_id, day, week_of(day), step, now))
+    if not cur.rowcount:
+        return spent_on(db, day, step), False
+    return skip_id, True
 
 
 def set_allowance(db, day: str, value, reason, now: int) -> dict:

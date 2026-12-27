@@ -1002,7 +1002,8 @@ function GamingFields({
       )}
       {skipping && (
         <p className="text-xs text-[var(--color-text-muted)]">
-          Skips the habits, the to-do and the exercise for this step.
+          Skips the habits, the to-do and the exercise for this step. If
+          they&apos;re already done, no point is spent.
         </p>
       )}
       {!skipping && required.length > 0 && kind !== 'extend_gaming' && (

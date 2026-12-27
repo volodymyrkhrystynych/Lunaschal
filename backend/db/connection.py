@@ -332,6 +332,7 @@ def init_db() -> None:
     _ensure_gaming_session(db)
     _ensure_todo_estimates(db)
     _ensure_gaming_doable(db)
+    _ensure_gaming_skip_steps(db)
     _ensure_push_device_columns(db)
     _ensure_research_settings(db)
     _ensure_timeout_settings(db)
@@ -2577,6 +2578,18 @@ def _ensure_gaming_doable(db: sqlite3.Connection) -> None:
         for name in ('time_bound', 'no_gaming'):
             if name not in cols:
                 db.execute(f'ALTER TABLE {table} ADD COLUMN {name} INTEGER')
+    db.commit()
+
+
+def _ensure_gaming_skip_steps(db: sqlite3.Connection) -> None:
+    """One skip point per step of a day (backend/gaming/skips.py), so two
+    accepts landing together cannot both be charged for the same unlock or
+    hour. Here rather than in schema.sql because a database that already has
+    the table may hold a duplicate, and the index would then fail to build:
+    the newer duplicate goes first, which hands that point back."""
+    db.execute('DELETE FROM gaming_skips WHERE rowid NOT IN '
+               '(SELECT MIN(rowid) FROM gaming_skips GROUP BY day, step)')
+    db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_gaming_skips_step ON gaming_skips(day, step)')
     db.commit()
 
 

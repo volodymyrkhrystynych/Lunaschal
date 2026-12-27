@@ -8,7 +8,7 @@ from ulid import ULID
 from backend.coach import tools
 from backend.db.connection import get_db
 from backend.gaming import exercise, lock, session, skips
-from backend.tests.test_gaming_session import DAY, NOW, STOP, todo
+from backend.tests.test_gaming_session import DAY, NOW, STOP, finish, todo
 
 
 @pytest.fixture(autouse=True)
@@ -196,3 +196,112 @@ def test_cards_carry_the_points_left():
                                                       'data': event['proposal']['data']}]})}
     redrawn = session.refresh_required(db, [message], DAY)[0]
     assert json.loads(redrawn['metadata'])['proposals'][0]['data']['skips'] == {'left': 2, 'allowance': 3}
+
+
+# --- one charge per step ------------------------------------------------------------
+
+def test_two_skipped_unlocks_in_the_same_second_cost_one_point():
+    # Phone and web accepting together: both see the one unlock row UNIQUE(day)
+    # kept, and UNIQUE(day, step) keeps the charge to one.
+    db = get_db()
+    card = {**unlock_card(db), 'skip': True}
+    lock.accept_card(db, 'unlock_gaming', card, now=NOW + 60)
+    lock.lift(db, 'review', stop_at=STOP, skip=True, now=NOW + 60)
+    skips.spend(db, DAY, 0, NOW + 60)
+    db.commit()
+    assert skips.state(db, DAY)['used'] == 1
+
+
+def test_a_step_already_charged_is_not_charged_again():
+    db = get_db()
+    first, charged = skips.spend(db, DAY, 3, NOW)
+    assert charged
+    assert skips.spend(db, DAY, 3, NOW + 1) == (first, False)
+    db.commit()
+    assert skips.state(db, DAY)['used'] == 1
+
+
+def test_an_hour_bought_twice_at_once_is_refused_the_second_time(monkeypatch):
+    db = get_db()
+    lock.accept_card(db, 'unlock_gaming', {**unlock_card(db), 'skip': True}, now=NOW + 60)
+    # The other accept's charge for hour 1 landed first.
+    skips.spend(db, DAY, 1, NOW + 70)
+    db.commit()
+    with pytest.raises(ValueError, match='just bought'):
+        lock.extend(db, None, NOW + 80, skip=True)
+    assert session.extensions(db, DAY) == []
+    assert skips.state(db, DAY)['used'] == 2
+
+
+def test_the_index_survives_a_database_that_already_holds_a_duplicate():
+    from backend.db.connection import _ensure_gaming_skip_steps
+    db = get_db()
+    db.execute('DROP INDEX idx_gaming_skips_step')
+    for n in range(2):
+        db.execute("INSERT INTO gaming_skips (id,day,week,step,created_at) VALUES (?,?,?,0,?)",
+                   (str(ULID()), DAY, skips.week_of(DAY), NOW + n))
+    db.commit()
+    _ensure_gaming_skip_steps(db)
+    assert skips.state(db, DAY)['used'] == 1
+    with pytest.raises(Exception):
+        db.execute("INSERT INTO gaming_skips (id,day,week,step,created_at) VALUES (?,?,?,0,?)",
+                   (str(ULID()), DAY, skips.week_of(DAY), NOW))
+    db.rollback()
+
+
+# --- a skip that would buy nothing ------------------------------------------------------
+
+def test_a_skipped_unlock_card_on_a_day_already_unlocked_is_a_no_op_even_with_none_left():
+    db = get_db()
+    card = {**unlock_card(db), 'skip': True}
+    lock.accept_card(db, 'unlock_gaming', card, now=NOW + 60)
+    skips.set_allowance(db, DAY, 0, 'No more skips this week after today.', NOW + 61)
+    state = lock.accept_card(db, 'unlock_gaming', card, now=NOW + 70)
+    assert state['locked'] is False and state['earnedBy'] == {'skipped': True}
+    assert skips.state(db, DAY)['used'] == 1
+
+
+# --- a step paid for as it stands ---------------------------------------------------------
+
+def _do_the_exercise(db, now):
+    state = lock.status(db, now)['exercise']
+    for item in state['items']:
+        lock.log_exercise(db, item['name'], item['target'], step=state['step'], now=now)
+    assert lock.status(db, now)['exercise']['met']
+
+
+def test_reps_logged_on_the_card_then_a_skip_pays_the_ordinary_way():
+    db = get_db()
+    tid = todo('Dishes')
+    card = {**unlock_card(db, NOW + 10), 'skip': True}
+    finish(tid, at=NOW + 30)
+    _do_the_exercise(db, NOW + 40)
+    state = lock.accept_card(db, 'unlock_gaming', card, now=NOW + 60)
+    # No point spent, the to-do is what bought it, and the reps completed the plan.
+    assert state['skips']['used'] == 0
+    assert state['earnedBy']['id'] == tid
+    assert db.execute('SELECT completed_at FROM gaming_exercise_plans WHERE step=0').fetchone()[0] is not None
+
+
+def test_an_hour_already_paid_for_spends_no_point():
+    db = get_db()
+    lock.accept_card(db, 'unlock_gaming', {**unlock_card(db), 'skip': True}, now=NOW + 60)
+    tid = todo('Dishes')
+    card = {'day': DAY, 'stagedAt': NOW + 70, 'choices': lock.status(db, NOW + 70)['choices']}
+    finish(tid, at=NOW + 75)
+    _do_the_exercise(db, NOW + 78)
+    state = lock.accept_card(db, 'extend_gaming', {**card, 'skip': True}, now=NOW + 80)
+    assert state['skips']['used'] == 1      # only the unlock's
+    ext = session.extensions(db, DAY)[0]
+    assert (ext['source_kind'], ext['source_id']) == ('todo', tid)
+
+
+def test_reps_short_of_the_target_still_need_the_point():
+    db = get_db()
+    state = lock.status(db, NOW)['exercise']
+    item = state['items'][0]
+    lock.log_exercise(db, item['name'], 1, step=0, now=NOW + 30)
+    state = lock.accept_card(db, 'unlock_gaming', {**unlock_card(db, NOW + 40), 'skip': True}, now=NOW + 60)
+    assert state['skips']['used'] == 1
+    # The set the card logged is a real workout set and stays in the log.
+    assert db.execute('SELECT COUNT(*) FROM gaming_exercise_sets').fetchone()[0] == 1

@@ -309,7 +309,10 @@ def lift(db, method: str, *, reason: str | None = None, stop_at: str | None = No
     rating = review.draft(day, now)['rating'] if method == 'review' else None
     row = unlock(db, day, method, reason=reason, rating=rating, stop_at=stop_at,
                  earned_by=earned_by, now=now)
-    if skip and row['unlocked_at'] == now and _earned(row) == {'skipped': True}:
+    if skip and _earned(row) == {'skipped': True}:
+        # Charged against step 0 itself, not against this request: when two
+        # skipped accepts land in the same second both see the one row the
+        # UNIQUE(day) kept, and UNIQUE(day, step) keeps it to one point.
         skips.spend(db, day, 0, now)
         db.commit()
     elif first and row['method'] != 'override':
@@ -347,7 +350,10 @@ def extend(db, earned_by: dict | None, now: int | None = None, skip: bool = Fals
     step = len(session.extensions(db, day)) + 1
     if skip:
         # The hour is the skip point's: no to-do, no exercise, and its targets hold.
-        skip_id = skips.spend(db, day, step, now)
+        skip_id, charged = skips.spend(db, day, step, now)
+        if not charged:
+            # Another accept bought this same hour a moment ago.
+            raise ValueError('That hour was just bought — reopen the card')
         db.execute('INSERT INTO gaming_extensions (id, day, source_kind, source_id, title, created_at)'
                    " VALUES (?,?,'waived',?,'Skip point',?)", (str(ULID()), day, skip_id, now))
         db.commit()
@@ -428,6 +434,26 @@ def earned_for(db, day: str, data: dict, now: int) -> dict:
 GAMING_SKIPPABLE = ('unlock_gaming', 'start_gaming', 'extend_gaming')
 
 
+def _paid_already(db, kind: str, day: str, data: dict, now: int) -> bool:
+    """Whether the step a card buys is already paid for without a skip
+    point: the required habits ticked (unlock and start), the exercise met,
+    and a to-do finished (unlock and extend). Read-only: the checks the
+    ordinary accept runs, with nothing written."""
+    row = unlock_row(db, day)
+    if kind != 'extend_gaming' and session.required_open(db, day):
+        return False
+    state = exercise_state(db, day, row, now)
+    if state is not None and not state['met']:
+        return False
+    if kind == 'start_gaming':
+        return True
+    try:
+        earned_for(db, day, data, now)
+    except ValueError:
+        return False
+    return True
+
+
 def accept_card(db, kind: str, data: dict, now: int | None = None) -> dict:
     """Accept one of the three gaming cards. Model-free, since the GPU is
     about to be handed to a game. A card left over from yesterday cannot act
@@ -437,10 +463,18 @@ def accept_card(db, kind: str, data: dict, now: int | None = None) -> dict:
     if data.get('day') != day:
         raise ValueError('this card was for another day — ask me again')
     # Spending a skip point is the user's choice on the card (`data.skip`).
-    skip = data.get('skip') is True
-    if skip and kind in GAMING_SKIPPABLE and skips.left(db, day) <= 0:
+    # An unlock or start card on a day already unlocked buys nothing, so its
+    # skip costs nothing either and the accept stays the no-op it always was.
+    first = unlock_row(db, day) is None
+    skip = data.get('skip') is True and kind in GAMING_SKIPPABLE and (first or kind == 'extend_gaming')
+    if skip and _paid_already(db, kind, day, data, now):
+        # The step is paid for as it stands (reps logged on the card, a to-do
+        # done): accept it the ordinary way, so the reps count toward its
+        # plan and the point stays unspent.
+        skip = False
+    if skip and skips.left(db, day) <= 0:
         raise ValueError(f'No skip points left this week ({skips.allowance(db, day)} a week)')
-    if kind in ('unlock_gaming', 'start_gaming') and unlock_row(db, day) is None and not skip:
+    if kind in ('unlock_gaming', 'start_gaming') and first and not skip:
         check_required(db, day)
     if kind == 'unlock_gaming':
         stop_at = session.parse_stop(data.get('stopAt'))

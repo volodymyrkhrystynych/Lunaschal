@@ -405,8 +405,9 @@ private struct GamingCardFields: View {
             .disabled(!skips.canSkip && !skipping)
             .accessibilityIdentifier("gaming-skip")
             if skipping {
-                Text("Skips the habits, the to-do and the exercise for this step.")
+                Text("Skips the habits, the to-do and the exercise for this step. If they're already done, no point is spent.")
                     .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("gaming-skip-note")
             }
         }
         if !skipping { requirements }
