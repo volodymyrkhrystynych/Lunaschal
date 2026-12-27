@@ -288,6 +288,50 @@ final class NotebookTests: XCTestCase {
         XCTAssertEqual(try store.restorePrevious(paper.id).sheets, [1])
     }
 
+    func testRestoreBringsBackTheMarksCountedAmongItsSheets() throws {
+        let root = try directory(), store = try NotebookStore(root: root)
+        let paper = try store.createNewspaper(date: "2026-10-02", pdf: pdf(in: root), pageCount: 3)
+        let preview = Data([9])
+        // Page 3 written on.
+        try store.checkpoint(paper.id, pages: [Data([1]), Data([2]), Data([3])], marked: [2], preview: preview)
+        // A half page under page 1 moves page 3 to position 3, and the sheet is written on too.
+        let added = try store.checkpoint(paper.id, pages: [Data([1]), Data([4]), Data([2]), Data([3])],
+                                         marked: [1, 3], preview: preview, sheets: [1])
+        XCTAssertEqual(added.markedPages, [1, 3])
+        let restored = try store.restorePrevious(paper.id)
+        XCTAssertEqual(restored.sheets, [])
+        XCTAssertEqual(restored.markedPages, [2], "page 3's mark, back at page 3's position")
+        XCTAssertEqual(try store.notebook(paper.id).markedPages, [2])
+        XCTAssertEqual(try store.restorePrevious(paper.id).markedPages, [1, 3])
+    }
+
+    func testRestoringACheckpointThatKeptNoMarksTakesTodaysSheetsOut() throws {
+        let root = try directory(), store = try NotebookStore(root: root)
+        let paper = try store.createNewspaper(date: "2026-10-02", pdf: pdf(in: root), pageCount: 3)
+        let preview = Data([9])
+        let first = try store.checkpoint(paper.id, pages: [Data([1]), Data([2]), Data([3])], marked: [2], preview: preview)
+        // As an older build wrote it: no marks of its own.
+        let folder = root.appendingPathComponent(paper.id).appendingPathComponent(try XCTUnwrap(first.checkpoint))
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("marked.json"))
+        try store.checkpoint(paper.id, pages: [Data([1]), Data([4]), Data([2]), Data([3])],
+                             marked: [1, 3], preview: preview, sheets: [1])
+        XCTAssertEqual(try store.restorePrevious(paper.id).markedPages, [2])
+    }
+
+    func testThePageSummaryCountsHalfPagesApart() throws {
+        let root = try directory(), store = try NotebookStore(root: root)
+        var paper = try store.createNewspaper(date: "2026-10-02", pdf: pdf(in: root), pageCount: 3)
+        XCTAssertEqual(paper.pageSummary, "3 pages")
+        paper.pageCount = 4
+        paper.noteSheets = [1]
+        XCTAssertEqual(paper.pageSummary, "3 pages + 1 note")
+        paper.pageCount = 5
+        paper.noteSheets = [1, 2]
+        XCTAssertEqual(paper.pageSummary, "3 pages + 2 notes")
+        let notes = try store.create()
+        XCTAssertEqual(notes.pageSummary, "1 page")
+    }
+
     func testACheckpointRefusesSheetsThatDoNotFit() throws {
         let root = try directory(), store = try NotebookStore(root: root)
         let paper = try store.createNewspaper(date: "2026-10-02", pdf: pdf(in: root), pageCount: 2)

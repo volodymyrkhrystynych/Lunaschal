@@ -65,6 +65,13 @@ public struct Notebook: Codable, Identifiable, Hashable {
     }
 
     public var sheets: [Int] { noteSheets ?? [] }
+    /// How many pages it has, half pages of notes counted apart: "3 pages",
+    /// "1 page + 2 notes". The one wording every list of notebooks uses.
+    public var pageSummary: String {
+        let pages = pageCount - sheets.count, notes = sheets.count
+        let text = "\(pages) page\(pages == 1 ? "" : "s")"
+        return notes == 0 ? text : "\(text) + \(notes) note\(notes == 1 ? "" : "s")"
+    }
     public var isColumn: Bool { layout == .column }
     public var isForReview: Bool { forReview == true }
 
@@ -271,6 +278,9 @@ public final class NotebookStore: @unchecked Sendable {
                 if !sheets.isEmpty {
                     try JSONEncoder().encode(sheets).write(to: folder.appendingPathComponent("sheets.json"), options: .atomic)
                 }
+                // The marks are positions too, so they go back with the sheets they were counted among.
+                try JSONEncoder().encode(marked.filter { $0 < pageCount }.sorted())
+                    .write(to: folder.appendingPathComponent("marked.json"), options: .atomic)
                 notebook.noteSheets = sheets.isEmpty ? nil : sheets
                 notebook.checkpoint = revision
                 notebook.pageCount = pageCount
@@ -316,8 +326,21 @@ public final class NotebookStore: @unchecked Sendable {
             let count = try fm.contentsOfDirectory(atPath: previous.path).filter { $0.hasSuffix(".markup") }.count
             notebook.checkpoint = previous.lastPathComponent
             let sheetsFile = previous.appendingPathComponent("sheets.json")
-            notebook.noteSheets = fm.fileExists(atPath: sheetsFile.path)
+            let restoredSheets = fm.fileExists(atPath: sheetsFile.path)
                 ? try JSONDecoder().decode([Int].self, from: Data(contentsOf: sheetsFile)) : nil
+            let marksFile = previous.appendingPathComponent("marked.json")
+            if fm.fileExists(atPath: marksFile.path) {
+                notebook.markedPages = Set(try JSONDecoder().decode([Int].self, from: Data(contentsOf: marksFile)))
+            } else {
+                // A checkpoint from before marks were kept with it also has no
+                // sheets: take today's out, and the rest are back at its positions.
+                var marks = notebook.markedPages
+                for sheet in notebook.sheets.sorted(by: >) {
+                    marks = Set(marks.compactMap { $0 == sheet ? nil : ($0 > sheet ? $0 - 1 : $0) })
+                }
+                notebook.markedPages = marks
+            }
+            notebook.noteSheets = restoredSheets
             // A column's one markup holds every page, so its page count is not a
             // file count — unless the previous checkpoint predates the column, in
             // which case the notebook is paged again and converts on next open.
@@ -327,6 +350,7 @@ public final class NotebookStore: @unchecked Sendable {
                 notebook.layout = nil
                 notebook.pageCount = max(count, notebook.pdfPageCount)
             }
+            notebook.markedPages = notebook.markedPages.filter { $0 < notebook.pageCount }
             notebook.updatedAt = Date()
             try write(notebook)
             return notebook

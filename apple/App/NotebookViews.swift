@@ -2071,7 +2071,7 @@ struct NotebookSection: View {
                         preview(notebook)
                         VStack(alignment: .leading) {
                             Text(notebook.title)
-                            Text("\(notebook.pageCount - notebook.sheets.count) page\(notebook.pageCount - notebook.sheets.count == 1 ? "" : "s") · \(notebook.updatedAt.formatted(.dateTime.month().day().hour().minute()))")
+                            Text("\(notebook.pageSummary) · \(notebook.updatedAt.formatted(.dateTime.month().day().hour().minute()))")
                                 .font(.caption)
                             Text(status(notebook)).font(.caption).foregroundStyle(.secondary)
                         }
