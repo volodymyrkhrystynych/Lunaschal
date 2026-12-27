@@ -29,8 +29,8 @@ except Exception:  # pragma: no cover - optional dependency
 HEIC_EXTS = {'heic', 'heif'}
 
 
-def rotate_clockwise(path: Path | str) -> int:
-    """Rotate a stored image 90 degrees clockwise, in place.
+def rotate_clockwise(path: Path | str, turns: int = 1) -> int:
+    """Rotate a stored image `turns` quarter turns clockwise, in place.
 
     The write goes through a sibling temporary file so a failed encoder never
     leaves the journal attachment half-written. EXIF orientation is baked in
@@ -48,9 +48,14 @@ def rotate_clockwise(path: Path | str) -> int:
         with Image.open(path) as source:
             image_format = source.format
             image = ImageOps.exif_transpose(source)
-            rotated = image.transpose(Image.Transpose.ROTATE_270)
+            ops = (None, Image.Transpose.ROTATE_270, Image.Transpose.ROTATE_180,
+                   Image.Transpose.ROTATE_90)
+            rotated = image.transpose(ops[turns % 4]) if turns % 4 else image.copy()
 
             save_kwargs = {}
+            # iPhone photos are Display P3; without the profile they wash out.
+            if source.info.get('icc_profile'):
+                save_kwargs['icc_profile'] = source.info['icc_profile']
             exif = rotated.getexif()
             exif.pop(274, None)  # Orientation: the transform is now in pixels.
             if exif:

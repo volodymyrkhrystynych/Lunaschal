@@ -14,7 +14,7 @@ COLLECTIONS = {
     'journal_entries': 'id content raw_content title tags latitude longitude weather created_at updated_at',
     # `has_thumb`/`has_motion` are derived below: the phone needs to know a poster
     # or a Live Photo clip exists without ever learning where it is stored.
-    'journal_attachments': 'id entry_id kind name mime size position source_url import_status transcript transcript_status description description_status duration_seconds captured_at motion_mime created_at',
+    'journal_attachments': 'id entry_id kind name mime size position source_url import_status transcript transcript_status description description_status duration_seconds captured_at motion_mime created_at image_version auto_rotation',
     'fics': 'id title author source_type source_url site description word_count chapter_count download_status last_read_chapter_id rating review shelf shelved_at last_opened_at created_at updated_at',
     'fic_chapters': 'id fic_id position title category content_html content_text source_url word_count posted_at edited_at created_at updated_at',
     'fic_folders': 'id name position created_at',
@@ -41,10 +41,10 @@ COLLECTIONS = {
     # The food log, so a meal logged anywhere can be read and added to on the
     # phone. `generated_notes` and the weather check time are server bookkeeping.
     'food_entries': 'id raw_content dish place notes rating tags latitude longitude weather created_at updated_at',
-    'food_media': 'id entry_id kind mime position transcript transcript_status description description_status created_at',
+    'food_media': 'id entry_id kind mime position transcript transcript_status description description_status created_at image_version auto_rotation',
     # Purchases, typed or captured as a receipt, for the phone's Journal feed.
     'spending_logs': 'id date category amount_cents merchant raw_content notes latitude longitude created_at updated_at',
-    'spending_media': 'id entry_id kind mime position transcript transcript_status description description_status created_at',
+    'spending_media': 'id entry_id kind mime position transcript transcript_status description description_status created_at image_version auto_rotation',
 }
 COLLECTIONS = {name: tuple(columns.split()) for name, columns in COLLECTIONS.items()}
 # The column a collection's record id comes from, where it is not `id`.

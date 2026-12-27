@@ -26,6 +26,7 @@ import shutil
 import time
 from pathlib import Path
 
+from backend import photo_orientation
 from backend.ai import jobs
 from backend.journal import storage as journal_storage
 
@@ -197,10 +198,12 @@ def _write_rows(db, entry, target: str, plan) -> None:
         transcribed = a['kind'] == 'audio' and a['transcript_status'] == 'done'
         db.execute(
             f'INSERT INTO {table}(id, entry_id, kind, path, mime, position, transcript,'
-            ' transcript_status, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+            ' transcript_status, created_at, image_version, auto_rotation)'
+            ' VALUES (?,?,?,?,?,?,?,?,?,?,?)',
             (a['id'], entry_id, a['kind'], str(dst), a['mime'], position,
              a['transcript'] if transcribed else None,
-             'done' if transcribed else 'idle', a['created_at']),
+             'done' if transcribed else 'idle', a['created_at'],
+             a['image_version'], a['auto_rotation']),
         )
     db.execute(
         'INSERT INTO journal_refiles(entry_id, target_collection, refiled_at) VALUES (?,?,?)',
@@ -209,7 +212,8 @@ def _write_rows(db, entry, target: str, plan) -> None:
     # Work queued for the journal row would run against nothing.
     ids = [entry_id] + [a['id'] for a, _, _ in plan]
     db.execute(
-        "DELETE FROM llm_jobs WHERE status='pending' AND kind LIKE 'journal.%'"
+        "DELETE FROM llm_jobs WHERE status='pending'"
+        " AND (kind LIKE 'journal.%' OR kind='photo.orient')"
         f" AND target_id IN ({','.join('?' * len(ids))})", ids,
     )
     db.execute('DELETE FROM journal_attachments WHERE entry_id=?', (entry_id,))
@@ -222,6 +226,11 @@ def _after_move(db, entry_id: str, target: str, media: list) -> None:
     from backend.weather import entry as entry_weather
 
     images = [dst for a, dst in media if a['kind'] == 'image']
+    # A photo not judged yet is queued again, before anything that reads it.
+    table = 'food_media' if target == 'food' else 'spending_media'
+    for a, _ in media:
+        if a['kind'] == 'image':
+            photo_orientation.queue(table, a['id'], commit=False)
     clips = [(a, dst) for a, dst in media
              if a['kind'] == 'audio' and a['transcript_status'] != 'done']
     if target == 'food':

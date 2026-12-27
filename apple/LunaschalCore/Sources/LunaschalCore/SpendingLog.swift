@@ -80,6 +80,7 @@ extension JournalAttachmentItem {
         self.init(id: record.id, entryID: entryID, kind: kind, mime: data["mime"]?.string ?? "",
                   position: Int(data["position"]?.number ?? 0), transcript: text("transcript"),
                   description: text("description"), collection: "spending_media")
+        readRotation(data)
     }
 
     /// A purchase's media in the order the server shows it.

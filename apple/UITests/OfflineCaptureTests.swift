@@ -3130,6 +3130,47 @@ final class OfflineCaptureTests: XCTestCase {
 
     /// The feed reads like the desktop's: the event's border around what was
     /// written during it, and the entry's photo, clip and video on its card.
+    /// A photo the server turned upright by itself offers Undo in the viewer;
+    /// one it left alone does not. Its rotated copy is the one that shows, and
+    /// with no server the Undo leaves the viewer open rather than pretending.
+    func testAnAutoRotatedPhotoOffersUndoInTheViewer() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-journalFeedFixture")
+        app.launch()
+        selectTab(app, "Journal")
+        let pages = app.segmentedControls["journal-page"]
+        XCTAssertTrue(pages.waitForExistence(timeout: 5))
+        pages.buttons["Journal"].tap()
+
+        let photos = app.buttons.matching(identifier: "journal-photo")
+        let meal = photos.matching(NSPredicate(format: "label == %@", "Photo")).firstMatch
+        XCTAssertTrue(meal.waitForExistence(timeout: 10))
+        meal.tap()
+        let undo = app.buttons["photo-undo-rotation"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), "the rotated meal photo offers Undo")
+        let copy = app.buttons["photo-copy"]
+        let loaded = NSPredicate(format: "enabled == true")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: loaded, object: copy)],
+                                      timeout: 10), .completed, "the rotated version's cached copy shows")
+        attach(app, "auto-rotated photo viewer")
+        undo.tap()
+        let alert = app.alerts["Lunaschal"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5), "offline, Undo says it needs the server")
+        XCTAssertTrue(alert.staticTexts["Sign in to your server to undo."].exists)
+        attach(app, "undo needs the server")
+        alert.buttons["OK"].tap()
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5), "and the viewer stays open")
+        XCTAssertTrue(undo.exists, "with Undo still offered")
+        app.buttons["Done"].tap()
+
+        let river = photos.matching(NSPredicate(format: "label == %@", "River")).firstMatch
+        XCTAssertTrue(river.waitForExistence(timeout: 5))
+        river.tap()
+        XCTAssertTrue(app.buttons["photo-copy"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["photo-undo-rotation"].exists, "a photo the server left alone has no Undo")
+        app.buttons["Done"].tap()
+    }
+
     func testJournalFeedShowsMediaInsideTheCalendarBorder() {
         let app = XCUIApplication()
         app.launchArguments.append("-journalFeedFixture")

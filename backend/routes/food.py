@@ -9,6 +9,7 @@ from backend import authorship
 from backend.ai import jobs
 from backend.ai.food import parse_food_entry
 from backend.capture_time import optional_capture_time
+from backend import photo_orientation
 from backend.db.connection import build_update, get_db, row_to_dict
 from backend.food import location as meal_location, storage
 from backend.food.exif import extract_photo_meta
@@ -33,7 +34,8 @@ def _media_url(media_id: str) -> str:
 def _entry_media(db, entry_id: str) -> list[dict]:
     rows = db.execute(
         'SELECT id, kind, position, transcript, transcript_status, transcript_error,'
-        ' description, description_status, description_error'
+        ' description, description_status, description_error,'
+        ' image_version, auto_rotation'
         ' FROM food_media WHERE entry_id=? ORDER BY position ASC, created_at ASC',
         (entry_id,),
     ).fetchall()
@@ -54,6 +56,8 @@ def _media_dict(r) -> dict:
         d['transcriptStatus'] = r['transcript_status']
         d['transcriptError'] = r['transcript_error']
     if r['kind'] == 'image':
+        d['url'] = photo_orientation.versioned(d['url'], r)
+        d['autoRotation'] = r['auto_rotation']
         d['description'] = r['description']
         d['descriptionStatus'] = r['description_status']
         d['descriptionError'] = r['description_error']
@@ -158,6 +162,8 @@ def _save_media_file(
         (media_id, entry_id, kind, str(path), mime, position, now),
     )
     from backend.ai.images import is_vision_configured
+    # Before the description, so the photo is read the right way up.
+    photo_orientation.queue('food_media', media_id, commit=False)
     if kind == 'image' and is_vision_configured():
         _queue_description(media_id)
     public = {'id': media_id, 'kind': kind, 'position': position, 'url': _media_url(media_id)}
@@ -732,7 +738,8 @@ def add_media(id):
         media_id = media_ids[i] if i < len(media_ids) else None
         existing = media_id and db.execute(
             'SELECT id, kind, position, transcript, transcript_status, transcript_error,'
-            ' description, description_status, description_error FROM food_media WHERE id=?',
+            ' description, description_status, description_error, image_version, auto_rotation'
+            ' FROM food_media WHERE id=?',
             (media_id,),
         ).fetchone()
         if existing:
@@ -779,3 +786,9 @@ def serve_media(media_id):
     if path is None or not path.is_file():
         return jsonify({'error': 'Not found'}), 404
     return send_file(path, mimetype=row['mime'] or None, conditional=True)
+
+
+@bp.post('/media/<media_id>/undo-rotation')
+def undo_media_rotation(media_id):
+    body, status = photo_orientation.undo('food_media', media_id)
+    return jsonify(body), status

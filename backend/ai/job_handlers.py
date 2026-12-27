@@ -20,6 +20,13 @@ participant in the app's import graph rather than a leaf of it.
 from backend.ai import jobs
 
 
+@jobs.handler('photo.orient')
+def _photo_orient(target_id, payload):
+    from backend.photo_orientation import orient
+
+    orient(payload['table'], target_id)
+
+
 @jobs.handler('journal.polish')
 def _journal_polish(target_id, payload):
     from backend.routes.journal import _polish_bg
@@ -62,7 +69,9 @@ def _journal_photo_events(target_id, payload):
 
 @jobs.handler('journal.transcribe_attachment')
 def _journal_transcribe(target_id, payload):
+    from backend.photo_orientation import await_verdict
     from backend.routes.journal import _transcribe_attachment_bg
+    await_verdict(target_id)
     _transcribe_attachment_bg(
         target_id, payload['entry_id'], payload['kind'], payload['path'],
         payload['name'], into_entry=payload.get('into_entry', False), now=True,
@@ -141,7 +150,9 @@ def _food_transcribe_media(target_id, payload):
 
 @jobs.handler('food.describe_media')
 def _food_describe_media(target_id, payload):
+    from backend.photo_orientation import await_verdict
     from backend.routes.food import describe_food_media
+    await_verdict(target_id)
     describe_food_media(target_id)
 
 
@@ -159,7 +170,9 @@ def _spending_transcribe_media(target_id, payload):
 
 @jobs.handler('spending.describe_media')
 def _spending_describe_media(target_id, payload):
+    from backend.photo_orientation import await_verdict
     from backend.routes.spending import describe_spending_media
+    await_verdict(target_id)
     describe_spending_media(target_id)
 
 

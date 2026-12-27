@@ -1,4 +1,5 @@
 import { lazy, memo, Suspense, useEffect, useState } from 'react';
+import { UndoRotation } from './UndoRotation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type JournalAttachment, api } from '../hooks/api';
 import { useAttachmentUpload } from '../hooks/useAttachmentUpload';
@@ -240,6 +241,7 @@ export const JournalAttachments = memo(function JournalAttachments({
   const body =
     list.length === 0 && !editable ? null : (
       <div className="mt-3">
+        <UndoRotation collection="journal" media={list} />
         {list.length > 0 && (
           <div className="text-xs text-[var(--color-text-muted)] mb-2">
             Attachments — {summarizeAttachments(list)}

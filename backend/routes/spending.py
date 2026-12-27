@@ -27,6 +27,7 @@ from backend.ai import jobs
 from backend.ai.spending import MAX_CENTS, parse_spending_entry
 from backend.capture_time import optional_capture_time
 from backend.day_boundary import day_key_for
+from backend import photo_orientation
 from backend.db.connection import build_update, get_db, row_to_dict
 from backend.food.exif import extract_photo_meta
 from backend.geo import parse_coord
@@ -36,7 +37,7 @@ from backend.spending import storage
 bp = Blueprint('spending', __name__, url_prefix='/api/spending')
 
 _MEDIA_COLS = ('id, kind, position, transcript, transcript_status, transcript_error,'
-               ' description, description_status, description_error')
+               ' description, description_status, description_error, image_version, auto_rotation')
 
 # How far back the chart may ask. A year of bars is already unreadable.
 MAX_TREND_DAYS = 366
@@ -53,6 +54,8 @@ def _media_dict(r) -> dict:
         d['transcriptStatus'] = r['transcript_status']
         d['transcriptError'] = r['transcript_error']
     if r['kind'] == 'image':
+        d['url'] = photo_orientation.versioned(d['url'], r)
+        d['autoRotation'] = r['auto_rotation']
         d['description'] = r['description']
         d['descriptionStatus'] = r['description_status']
         d['descriptionError'] = r['description_error']
@@ -160,6 +163,8 @@ def _save_media_file(entry_id, file, position, media_id=None, *, kind=None):
         (media_id, entry_id, kind, str(path), mime, position, int(time.time())),
     )
     from backend.ai.images import is_vision_configured
+    # Before the description, so the photo is read the right way up.
+    photo_orientation.queue('spending_media', media_id, commit=False)
     if kind == 'image' and is_vision_configured():
         _queue_description(media_id)
     public = {'id': media_id, 'kind': kind, 'position': position, 'url': _media_url(media_id)}
@@ -578,3 +583,9 @@ def delete_media(media_id):
     if path is not None and path.is_file():
         path.unlink(missing_ok=True)
     return jsonify({'success': True})
+
+
+@bp.post('/media/<media_id>/undo-rotation')
+def undo_media_rotation(media_id):
+    body, status = photo_orientation.undo('spending_media', media_id)
+    return jsonify(body), status

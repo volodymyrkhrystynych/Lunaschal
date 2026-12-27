@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { UndoRotation } from '../UndoRotation';
 import { MealClips, visualMedia } from './MealClips';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../hooks/api';
@@ -130,6 +131,7 @@ function FoodEntryCard({
       }`}
     >
       <MealClips media={entry.media} />
+      <UndoRotation collection="food" media={entry.media} />
 
       {visualMedia(entry.media).length > 0 && (
         <div className="flex gap-2 overflow-x-auto mb-3 pb-1">

@@ -998,13 +998,16 @@ final class CaptureModel: ObservableObject {
         // A meal's media has no converted copy to ask for.
         let playable = !thumbnail && item.media == .audio && !item.phonePlayable
             && item.collection != "food_media" && item.collection != "spending_media"
-        if !thumbnail, !playable,
-           let saved = try? media.downloaded(collection: item.collection, id: item.id) { return saved }
-        let name = item.id + (thumbnail ? ".poster" : playable ? ".m4a" : "")
+        // A library copy of a rotated photo may predate the rotation, so it is
+        // only the offline fallback for one.
+        var saved: URL?
+        if !thumbnail, !playable { saved = try? media.downloaded(collection: item.collection, id: item.id) }
+        if item.imageVersion == 0, let saved { return saved }
+        let name = item.cacheName + (thumbnail ? ".poster" : playable ? ".m4a" : "")
         let file = journalMediaRoot.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: file.path) { return file }
         if let running = journalMediaFetches[name] { return await running.value }
-        guard let api = chatAPI() else { return nil }
+        guard let api = chatAPI() else { return saved }
         let fetch = Task<URL?, Never> {
             do {
                 try await api.downloadAttachment(item, thumbnail: thumbnail, playable: playable, to: file)
@@ -1013,7 +1016,7 @@ final class CaptureModel: ObservableObject {
         }
         journalMediaFetches[name] = fetch
         defer { journalMediaFetches[name] = nil }
-        return await fetch.value
+        return await fetch.value ?? saved
     }
 
     /// A Live Photo's clip on this device, fetched once and kept with the
@@ -1087,6 +1090,19 @@ final class CaptureModel: ObservableObject {
         } catch {
             message = error.localizedDescription
             return false
+        }
+    }
+
+    /// Puts back a photo the server rotated by itself. Needs the server.
+    /// Returns why it could not, for the viewer to show over itself; nil when done.
+    func undoRotation(_ item: JournalAttachmentItem) async -> String? {
+        guard signedIn, let api = chatAPI() else { return "Sign in to your server to undo." }
+        do {
+            try await api.undoRotation(item)
+            syncOnForeground()
+            return nil
+        } catch {
+            return error.localizedDescription
         }
     }
 

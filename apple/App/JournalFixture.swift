@@ -6,7 +6,7 @@ import UIKit
 /// What the Journal feed's UI test reads, since UI tests run with no server:
 /// launched with `-journalFeedFixture`, the replica gets an entry carrying a
 /// photo, a clip and a watched video, written during a categorised event, plus
-/// a meal with a photo, and the photos, poster and clip are placed where a
+/// a meal with a photo the server rotated, and the photos, poster and clip are placed where a
 /// fetch would have put them.
 /// Debug builds only.
 enum JournalFixture {
@@ -113,7 +113,10 @@ enum JournalFixture {
                                                        "sourceUrl": "https://example.com/members/report"]),
             change("food_entries", meal, ["dish": "Fixture ramen", "place": "Kitchen", "notes": "Rich broth.",
                                           "createdAt": iso.string(from: now.addingTimeInterval(-30 * 60))]),
-            change("food_media", mealPhoto, ["entryId": meal, "kind": "image", "mime": "image/jpeg", "position": 0]),
+            // A photo the server turned upright by itself: its file is cached
+            // under the rotated version's name, and the viewer offers Undo.
+            change("food_media", mealPhoto, ["entryId": meal, "kind": "image", "mime": "image/jpeg", "position": 0,
+                                             "imageVersion": 1, "autoRotation": 1]),
             // Made from the walk's photos, so its page opens the entry. It
             // carries a map day too, which only a trail-made event has, so the
             // one fixture shows both of an event's source sections.
@@ -137,7 +140,7 @@ enum JournalFixture {
             .appendingPathComponent("journal-media", isDirectory: true)
         try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
         try picture(.systemTeal).write(to: media.appendingPathComponent(photo))
-        try picture(.systemOrange).write(to: media.appendingPathComponent(mealPhoto))
+        try picture(.systemOrange).write(to: media.appendingPathComponent(mealPhoto + ".v1"))
         try picture(.systemIndigo).write(to: media.appendingPathComponent(video + ".poster"))
         try picture(.systemGreen).write(to: media.appendingPathComponent(filmed + ".poster"))
         try picture(.systemGray).write(to: media.appendingPathComponent(webPage + ".poster"))

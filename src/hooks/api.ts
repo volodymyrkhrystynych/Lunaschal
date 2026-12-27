@@ -128,7 +128,11 @@ export interface RecordingBackfillStatus {
   progress: RecordingBackfillProgress;
 }
 
+export type PhotoCollection = 'journal' | 'food' | 'spending';
+
 export interface JournalAttachment {
+  /** Quarter turns clockwise the app applied itself; 0 or null if none. */
+  autoRotation?: number | null;
   id: string;
   entryId: string;
   /**
@@ -1002,6 +1006,7 @@ export interface AppSettings {
   llamaChatVision: boolean;
   /** Gemma 4's thinking channel is on or off; there are no graded levels. */
   llmThinking: boolean;
+  autoRotatePhotos: boolean;
   llmMaxTokens: number;
   networkMode: boolean;
   networkCode: string | null;
@@ -2966,6 +2971,7 @@ export interface PaperPageContent {
 }
 
 export interface FoodMedia {
+  autoRotation?: number | null;
   id: string;
   kind: 'image' | 'video' | 'audio';
   position: number;
@@ -4462,6 +4468,15 @@ export const api = {
     },
     deleteMedia: (mediaId: string) =>
       del<{ success: boolean }>(`/api/cookbook/media/${mediaId}`),
+  },
+
+  photos: {
+    undoRotation: (collection: PhotoCollection, id: string) =>
+      post<{ success?: boolean }>(
+        collection === 'journal'
+          ? `/api/journal/attachments/${id}/undo-rotation`
+          : `/api/${collection}/media/${id}/undo-rotation`
+      ),
   },
 
   spending: {
