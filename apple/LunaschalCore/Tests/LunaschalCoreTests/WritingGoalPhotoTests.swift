@@ -7,17 +7,17 @@ final class WritingGoalPhotoTests: XCTestCase {
     func testPhotoMarkersAreNotWordsAndAreFound() {
         XCTAssertEqual(WritingStats.words(text), 2)
         XCTAssertEqual(WritingStats.words("a![](photo:A)b"), 2)
-        XCTAssertEqual(WritingPhotos.find(text), [.init(id: "A", location: 5, length: 13)])
+        XCTAssertEqual(WritingPhotos.find(text), [.init(id: "A", location: 5, length: 12)])
         XCTAssertEqual(WritingPhotos.readable(text), "One.\n[photo]\nTwo.")
     }
 
     func testPositionsTranslateBetweenStoredAndShownText() {
         XCTAssertEqual(WritingPhotos.displayOffset(5, in: text), 5)
-        XCTAssertEqual(WritingPhotos.displayOffset(18, in: text), 6)
+        XCTAssertEqual(WritingPhotos.displayOffset(17, in: text), 6)
         XCTAssertEqual(WritingPhotos.displayOffset(9, in: text), 6)
         XCTAssertEqual(WritingPhotos.storedOffset(5, in: text), 5)
-        XCTAssertEqual(WritingPhotos.storedOffset(6, in: text), 18)
-        XCTAssertEqual(WritingPhotos.storedOffset(8, in: text), 20)
+        XCTAssertEqual(WritingPhotos.storedOffset(6, in: text), 17)
+        XCTAssertEqual(WritingPhotos.storedOffset(8, in: text), 19)
     }
 
     func testAPhotoGoesOnItsOwnLine() {
