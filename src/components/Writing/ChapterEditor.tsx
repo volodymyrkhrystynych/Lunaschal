@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fieldClass } from '@/lib/authorship';
 import { api } from '../../hooks/api';
@@ -13,15 +13,14 @@ import {
 } from '../../lib/fontSize';
 import { ConflictBanner } from './ConflictBanner';
 import { useDocumentConflict } from './useDocumentConflict';
+import { countWords } from '../../lib/writingPhotos';
+import { ProseEditor } from './ProseEditor';
+import { useAutosave } from './useAutosave';
+import { useWritingTime } from './useWritingTime';
+import { TextSizeButtons } from './TextSizeButtons';
 
 interface Props {
   chapterId: string;
-}
-
-const SAVE_DEBOUNCE_MS = 1500;
-
-function countWords(text: string): number {
-  return text.trim() ? text.trim().split(/\s+/).length : 0;
 }
 
 export function ChapterEditor({ chapterId }: Props) {
@@ -32,7 +31,6 @@ export function ChapterEditor({ chapterId }: Props) {
     'saved'
   );
   const [fontSize, setFontSize] = useState(getStoredChapterFontSize);
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveStatusRef = useRef(saveStatus);
   saveStatusRef.current = saveStatus;
 
@@ -82,28 +80,25 @@ export function ChapterEditor({ chapterId }: Props) {
     },
   });
 
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    };
-  }, []);
+  useWritingTime();
+  const autosave = useAutosave(value => {
+    setSaveStatus('saving');
+    updateChapter.mutate({
+      chapterId,
+      content: value,
+      baseRevision: chapter?.revision,
+    });
+  });
 
   const handleContentChange = (value: string) => {
     setContent(value);
     setSaveStatus('unsaved');
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     if (conflict.conflict) {
+      autosave.cancel();
       conflict.holdEdit(value);
       return;
     }
-    saveTimerRef.current = setTimeout(() => {
-      setSaveStatus('saving');
-      updateChapter.mutate({
-        chapterId,
-        content: value,
-        baseRevision: chapter?.revision,
-      });
-    }, SAVE_DEBOUNCE_MS);
+    autosave.schedule(value);
   };
 
   const handleTitleSave = () => {
@@ -168,6 +163,7 @@ export function ChapterEditor({ chapterId }: Props) {
         )}
         <div className="flex items-center gap-3 shrink-0 text-xs text-[var(--color-text-muted)]">
           {fontSize !== getStoredFontSize() && <span>{fontSize}px</span>}
+          <TextSizeButtons onStep={adjustFontSize} />
           <span>
             {wordCount.toLocaleString()} {wordCount === 1 ? 'word' : 'words'}
           </span>
@@ -182,16 +178,17 @@ export function ChapterEditor({ chapterId }: Props) {
         />
       )}
 
-      <textarea
-        data-chapter-editor
+      <ProseEditor
+        kind="chapter"
         value={content}
-        onChange={e => handleContentChange(e.target.value)}
+        onChange={handleContentChange}
+        projectId={chapter?.projectId}
+        documentKey={documentKey('chapter', chapterId)}
         placeholder="Start writing…"
+        fontSize={fontSize}
         // A textarea takes one colour: the saved chapter's author when it has
         // one (src/lib/authorship.ts), the normal colour once it is mixed.
-        className={`flex-1 resize-none bg-transparent ${fieldClass(chapter?.content, chapter?.authorship, 'content', 'u')} placeholder:text-[var(--color-text-muted)] p-6 focus:outline-none leading-relaxed font-serif`}
-        style={{ fontSize: `${fontSize}px` }}
-        spellCheck
+        className={`${fieldClass(chapter?.content, chapter?.authorship, 'content', 'u')} font-serif`}
       />
     </div>
   );

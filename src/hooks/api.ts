@@ -1711,6 +1711,16 @@ export interface WritingProject {
   updatedAt: string;
 }
 
+export interface WritingGoalState {
+  unit: 'words' | 'minutes' | null;
+  amount: number | null;
+  today: string;
+  todayWords: number;
+  todaySeconds: number;
+  streak: number;
+  days: { day: string; words: number; seconds: number; met: boolean }[];
+}
+
 export interface GachaFilters {
   noNsfw: boolean;
   noTech: boolean;
@@ -5692,6 +5702,23 @@ export const api = {
   },
 
   writing: {
+    getGoal: () => get<WritingGoalState>('/api/writing/goal'),
+    setGoal: (unit: 'words' | 'minutes' | null, amount: number | null) =>
+      put<WritingGoalState>('/api/writing/goal', { unit, amount }),
+    reportSession: (id: string, seconds: number, startedAt: number) =>
+      put<{ success: boolean }>(`/api/writing/sessions/${id}`, {
+        seconds,
+        startedAt,
+      }),
+    uploadPhoto: (projectId: string, file: File) => {
+      const form = new FormData();
+      form.append('file', file);
+      return upload<{ id: string }>(
+        `/api/writing/projects/${projectId}/photos`,
+        form
+      );
+    },
+    photoUrl: (id: string) => `/api/writing/photos/${id}`,
     listProjects: () => get<WritingProject[]>('/api/writing/projects'),
     createProject: (data: { title: string; description?: string }) =>
       post<{ id: string }>('/api/writing/projects', data),

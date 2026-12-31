@@ -13,7 +13,10 @@ final class WritingModel: ObservableObject {
     @Published private(set) var projects: [WritingProject] = []
     @Published private(set) var documents: [String: [WritingDocument]] = [:]
     @Published private(set) var discussions: [String: [WritingDiscussion]] = [:]
-    @Published private(set) var stats: [String: WritingWordStats] = [:]
+    /// The goal as the server last said, kept so it shows offline.
+    @Published private(set) var goal: WritingGoalState?
+    /// Reopening the last document happens once, not on every return.
+    var reopened = false
     /// Every imported wiki, and which of them each book is linked to.
     @Published private(set) var canonSources: [WritingCanonSource] = []
     @Published private(set) var linkedCanon: [String: Set<String>] = [:]
@@ -33,6 +36,59 @@ final class WritingModel: ObservableObject {
         self.capture = capture
         fixture = WritingFixture.ifAsked()
         projects = capture.writingStore.projects()
+        goal = fixture == nil
+            ? UserDefaults.standard.data(forKey: Self.goalKey)
+                .flatMap { try? JSONDecoder().decode(WritingGoalState.self, from: $0) }
+            : WritingGoalState(unit: .words, amount: 300, today: DayKey.of(Date()), todayWords: 120)
+    }
+
+    private static let goalKey = "writingGoal"
+    private static let placeKey = "writingLast"
+
+    private func keep(_ state: WritingGoalState) {
+        goal = state
+        UserDefaults.standard.set(try? JSONEncoder().encode(state), forKey: Self.goalKey)
+    }
+
+    /// Today against the goal, counting what the server hasn't seen yet.
+    var goalToday: WritingGoalToday {
+        let day = DayKey.of(Date())
+        let state = goal ?? WritingGoalState(unit: nil, amount: nil, today: day)
+        return state.today(day, unsyncedWords: WritingStats.unsyncedWords(store.allDocuments()),
+                           unsentSeconds: capture.writingTime.unsentSeconds(day: day))
+    }
+
+    func loadGoal() async {
+        guard fixture == nil, let api = api() else { return }
+        await capture.pushWriting()
+        if let state = try? await api.writingGoal() { keep(state) }
+    }
+
+    func setGoal(unit: WritingGoalUnit?, amount: Int?) async -> Bool {
+        if fixture != nil {
+            goal = WritingGoalState(unit: unit, amount: amount, today: DayKey.of(Date()), todayWords: 120)
+            return true
+        }
+        guard let api = api() else { report(needing: "Setting a goal"); return false }
+        do { keep(try await api.setOverallWritingGoal(unit: unit, amount: amount)); return true }
+        catch { report(error); return false }
+    }
+
+    // MARK: Where Writing was left
+
+    func remember(_ key: WritingDocumentKey, project: String) {
+        guard fixture == nil else { return }
+        UserDefaults.standard.set([project, key.kind.rawValue, key.id], forKey: Self.placeKey)
+    }
+
+    /// The last document opened, if this phone still has it.
+    func lastPlace() -> (WritingProject, WritingDocumentKey)? {
+        guard fixture == nil, let parts = UserDefaults.standard.stringArray(forKey: Self.placeKey),
+              parts.count == 3, let kind = WritingDocumentKind(rawValue: parts[1]) else { return nil }
+        let key = WritingDocumentKey(kind, parts[2])
+        guard let project = projects.first(where: { $0.id == parts[0] }),
+              store.document(key, project: project.id) != nil else { return nil }
+        return (project, key)
     }
 
     var store: WritingStore { capture.writingStore }
@@ -115,14 +171,6 @@ final class WritingModel: ObservableObject {
         } catch { report(error) }
     }
 
-    func setGoal(_ project: WritingProject, wordsPerDay: Int?) async {
-        guard let api = api(), fixture == nil else { return report(needing: "Setting a goal") }
-        do {
-            try await api.setWritingGoal(project.id, wordsPerDay: wordsPerDay)
-            stats[project.id] = try await api.writingWordStats(projectID: project.id)
-        } catch { report(error) }
-    }
-
     func load(project id: String) async {
         documents[id] = store.documents(project: id)
         if let fixture {
@@ -132,19 +180,11 @@ final class WritingModel: ObservableObject {
         guard let api = api() else { return }
         do {
             async let fetchedDiscussions = api.writingDiscussions(projectID: id)
-            async let fetchedStats = api.writingWordStats(projectID: id)
             discussions[id] = try await fetchedDiscussions
-            stats[id] = try await fetchedStats
             problem = nil
         } catch {
             // The book is on the phone; only the talk and the counts wait for the server.
         }
-    }
-
-    /// Today's words: what the server counted plus what it hasn't seen yet.
-    func wordsToday(_ project: String) -> Int {
-        WritingStats.wordsToday(serverWords: stats[project]?.todayWords ?? 0,
-                                unsynced: WritingStats.unsyncedWords(documents[project] ?? []))
     }
 
     /// A new chapter or note, on the phone first so that it works offline.

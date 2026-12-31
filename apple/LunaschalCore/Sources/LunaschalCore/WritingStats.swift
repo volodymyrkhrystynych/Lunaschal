@@ -2,8 +2,9 @@ import Foundation
 
 public enum WritingStats {
     /// Whitespace-separated words, the count the server and the web agree on.
+    /// A photo's marker is not one of them.
     public static func words(_ text: String) -> Int {
-        text.split(whereSeparator: \.isWhitespace).count
+        WritingPhotos.readable(text, as: " ").split(whereSeparator: \.isWhitespace).count
     }
 
     /// Net words in chapters typed here that the server hasn't counted yet.

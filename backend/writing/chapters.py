@@ -16,7 +16,7 @@ from ulid import ULID
 
 from backend import authorship
 from backend.day_boundary import day_key_for
-from backend.writing import revisioned
+from backend.writing import photos, revisioned
 
 EDIT_COALESCE_SECONDS = 300
 
@@ -26,8 +26,9 @@ class ChapterRejected(ValueError):
 
 
 def word_count(text: str | None) -> int:
-    """Whitespace-separated words, the count every client shows."""
-    return len((text or '').split())
+    """Whitespace-separated words, the count every client shows. A photo's
+    marker is not one of them."""
+    return len(photos.MARKER.sub(' ', text or '').split())
 
 
 def snapshot(db, chapter_id: str, *, source: str, message_id: str | None = None,

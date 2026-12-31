@@ -319,19 +319,6 @@ extension JournalAPI {
         try await writingPatch("api/writing/projects/\(try Self.pathID(id))", body)
     }
 
-    /// nil clears the goal, so this one always sends the field.
-    public func setWritingGoal(_ id: String, wordsPerDay: Int?) async throws {
-        struct Body: Encodable {
-            let goal: Int?
-            enum CodingKeys: String, CodingKey { case goal = "dailyWordGoal" }
-            func encode(to encoder: Encoder) throws {
-                var c = encoder.container(keyedBy: CodingKeys.self)
-                try c.encode(goal, forKey: .goal)
-            }
-        }
-        try await writingPatch("api/writing/projects/\(try Self.pathID(id))", Body(goal: wordsPerDay))
-    }
-
     /// A discussion is a chat conversation, so it is renamed and deleted there.
     public func renameWritingDiscussion(_ id: String, title: String) async throws {
         try await writingPatch("api/chat/conversations/\(try Self.pathID(id))/title", ["title": title])

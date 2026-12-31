@@ -21,9 +21,12 @@ private struct WritingProjectsView: View {
     @State private var opened: WritingProject?
     @State private var editing: WritingProject?
     @State private var deleting: WritingProject?
+    /// The document to open again inside `opened`.
+    @State private var reopening: WritingDocumentKey?
 
     var body: some View {
         List {
+            WritingGoalCard(writing: writing)
             if let problem = writing.problem {
                 Label(problem, systemImage: "wifi.slash").font(.footnote).foregroundStyle(.secondary)
             }
@@ -71,9 +74,18 @@ private struct WritingProjectsView: View {
             Text("Every chapter, note and discussion in it goes too. This can't be undone.")
         }
         .navigationDestination(item: $opened) { project in
-            WritingProjectView(writing: writing, project: project)
+            WritingProjectView(writing: writing, project: project, reopening: $reopening)
         }
-        .task { await writing.loadProjects() }
+        .task {
+            if !writing.reopened {
+                writing.reopened = true
+                if let (project, key) = writing.lastPlace() {
+                    reopening = key
+                    opened = project
+                }
+            }
+            await writing.loadProjects()
+        }
         .refreshable { await writing.loadProjects() }
     }
 }
@@ -211,11 +223,10 @@ struct WritingProjectView: View {
 
     @ObservedObject var writing: WritingModel
     let project: WritingProject
+    var reopening: Binding<WritingDocumentKey?> = .constant(nil)
     @State private var section = Section.chapters
     @State private var newTitle = ""
     @State private var adding = false
-    @State private var settingGoal = false
-    @State private var goalText = ""
     @State private var deleting: WritingDocument?
     @State private var renaming: WritingDocument?
     @State private var renamingDiscussion: WritingDiscussion?
@@ -229,7 +240,6 @@ struct WritingProjectView: View {
     private var chapters: [WritingDocument] { writing.chapters(project.id) }
     private var notes: [WritingDocument] { writing.notes(project.id) }
     private var discussions: [WritingDiscussion] { writing.discussions[project.id] ?? [] }
-    private var goal: Int? { writing.stats[project.id]?.dailyWordGoal ?? project.dailyWordGoal }
     /// The book as the list now has it: its roll toggles change under this view.
     private var current: WritingProject { writing.project(project.id) ?? project }
     private var sections: [Section] {
@@ -328,14 +338,6 @@ struct WritingProjectView: View {
             }
             Button("Cancel", role: .cancel) { newTitle = "" }
         }
-        .alert("Daily goal", isPresented: $settingGoal) {
-            TextField("Words a day", text: $goalText).keyboardType(.numberPad)
-            Button("Save") {
-                let words = Int(goalText.trimmingCharacters(in: .whitespaces))
-                Task { await writing.setGoal(project, wordsPerDay: words.flatMap { $0 > 0 ? $0 : nil }) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("Leave it empty for no goal.") }
         .confirmationDialog("Delete this?", isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } }
         ), titleVisibility: .visible, presenting: deleting) { document in
@@ -365,7 +367,13 @@ struct WritingProjectView: View {
                 Task { await writing.deleteDiscussion(discussion, project: project.id) }
             }
         } message: { _ in Text("Its messages go too. Notes and chapters it changed stay as they are.") }
-        .task { await writing.load(project: project.id) }
+        .task {
+            await writing.load(project: project.id)
+            if let key = reopening.wrappedValue {
+                reopening.wrappedValue = nil
+                opened = writing.store.document(key, project: project.id)
+            }
+        }
         .refreshable {
             await writing.loadProjects()
             await writing.load(project: project.id)
@@ -374,7 +382,7 @@ struct WritingProjectView: View {
     }
 
     @ViewBuilder private var chapterRows: some View {
-        wordsToday
+        WritingGoalCard(writing: writing)
         ForEach(chapters) { chapter in
             NavigationLink { WritingEditorView(writing: writing, document: chapter) } label: {
                 HStack {
@@ -458,29 +466,6 @@ struct WritingProjectView: View {
 
     private func renameButton(_ action: @escaping () -> Void) -> some View {
         Button("Rename", action: action).tint(.blue).accessibilityIdentifier("writing-rename")
-    }
-
-    /// Today across every device, and how far along the goal that is.
-    private var wordsToday: some View {
-        let words = writing.wordsToday(project.id)
-        return Button {
-            goalText = goal.map(String.init) ?? ""
-            settingGoal = true
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Today").foregroundStyle(.primary)
-                    Spacer()
-                    Text(goal.map { "\(words.formatted()) of \($0.formatted()) words" } ?? "\(words.formatted()) words")
-                        .foregroundStyle(.secondary).monospacedDigit()
-                }
-                .font(.subheadline)
-                if let progress = WritingStats.goalProgress(words: words, goal: goal) {
-                    ProgressView(value: progress)
-                }
-            }
-        }
-        .accessibilityIdentifier("writing-words-today")
     }
 
     @ViewBuilder private func documentState(_ document: WritingDocument) -> some View {

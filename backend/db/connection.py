@@ -306,6 +306,7 @@ def init_db() -> None:
     _ensure_writing_note_pinned(db)
     _ensure_writing_editor_columns(db)
     _ensure_writing_overhaul_columns(db)
+    _ensure_writing_goal_columns(db)
     _ensure_conversation_day_key(db)
     _ensure_conversation_mode(db)
     _ensure_websearch_settings(db)
@@ -3208,6 +3209,20 @@ def _ensure_writing_overhaul_columns(db: sqlite3.Connection) -> None:
         cols = {r[1] for r in db.execute(f'PRAGMA table_info({table})')}
         if column not in cols:
             db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {definition}')
+    db.commit()
+
+
+def _ensure_writing_goal_columns(db: sqlite3.Connection) -> None:
+    """The one writing goal (backend/writing/goal.py). The first time, the
+    largest per-book word goal becomes it, so an existing goal isn't lost."""
+    cols = {r[1] for r in db.execute('PRAGMA table_info(settings)')}
+    if 'writing_goal_unit' in cols:
+        return
+    db.execute('ALTER TABLE settings ADD COLUMN writing_goal_unit TEXT')
+    db.execute('ALTER TABLE settings ADD COLUMN writing_goal_amount INTEGER')
+    row = db.execute('SELECT MAX(daily_word_goal) AS goal FROM writing_projects').fetchone()
+    if row['goal']:
+        db.execute("UPDATE settings SET writing_goal_unit='words', writing_goal_amount=?", (row['goal'],))
     db.commit()
 
 

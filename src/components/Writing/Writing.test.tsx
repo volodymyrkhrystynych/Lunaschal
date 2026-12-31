@@ -21,6 +21,8 @@ vi.mock('../../hooks/api', () => ({
       createProject: vi.fn(),
       deleteProject: vi.fn(),
       listChapters: vi.fn().mockResolvedValue([]),
+      reportSession: vi.fn().mockResolvedValue({ success: true }),
+      getGoal: vi.fn().mockResolvedValue(null),
       getChapter: vi.fn().mockResolvedValue({
         id: 'ch1',
         title: 'Chapter One',
