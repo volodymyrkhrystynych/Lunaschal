@@ -118,6 +118,8 @@ final class CaptureModel: ObservableObject {
     private let todoSyncer: TodoSync
     let writingStore: WritingStore
     let writingClips: WritingDictationStore
+    let writingPhotos: WritingPhotoStore
+    let writingTime: WritingTimeStore
     private let writingSyncer: WritingSync
     private let writingDictationSyncer: WritingDictationSync
     /// Moves when a pass may have changed a book, for screens showing one.
@@ -247,6 +249,8 @@ final class CaptureModel: ObservableObject {
         writingSyncer = WritingSync(store: writingStore)
         writingClips = try WritingDictationStore(root: writingRoot.appendingPathComponent("clips", isDirectory: true))
         writingDictationSyncer = WritingDictationSync(clips: writingClips)
+        writingPhotos = try WritingPhotoStore(root: writingRoot.appendingPathComponent("photos", isDirectory: true))
+        writingTime = WritingTimeStore(file: writingRoot.appendingPathComponent("time.json"))
         jobStore = try JobStore(root: store.root.appendingPathComponent("jobs", isDirectory: true))
         emailStore = try EmailStore(root: store.root.appendingPathComponent("email", isDirectory: true))
         jobSyncer = JobSync(store: jobStore)
@@ -1156,6 +1160,8 @@ final class CaptureModel: ObservableObject {
             }
             writingRefusals += refused
             writingRefusals += try await writingSyncer.push(using: api)
+            writingRefusals += try await writingPhotos.push(using: api)
+            try await writingTime.push(using: api)
             if pull { try await writingSyncer.pull(using: api) }
         } catch {
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { throw error }

@@ -7,6 +7,16 @@ import { useWritingNoteUpdate } from '../../offline/mutationDefaults';
 import { DOC_TYPE_LABELS, type DocType } from './WritingNav';
 import { NoteHistory } from './NoteHistory';
 import { ConflictBanner } from './ConflictBanner';
+import { ProseEditor } from './ProseEditor';
+import { useAutosave } from './useAutosave';
+import { useWritingTime } from './useWritingTime';
+import { TextSizeButtons } from './TextSizeButtons';
+import {
+  CHAPTER_FONT_SIZE_STEP,
+  getStoredChapterFontSize,
+  setStoredChapterFontSize,
+} from '../../lib/fontSize';
+import { useShortcutScope } from '../../shortcuts/ShortcutProvider';
 import { useDocumentConflict } from './useDocumentConflict';
 
 interface Props {
@@ -23,7 +33,13 @@ export function NoteEditor({ noteId }: Props) {
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'unsaved'>(
     'saved'
   );
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [fontSize, setFontSize] = useState(getStoredChapterFontSize);
+  const adjustFontSize = (delta: number) =>
+    setFontSize(px => setStoredChapterFontSize(px + delta));
+  useShortcutScope(1, {
+    fontUp: () => adjustFontSize(CHAPTER_FONT_SIZE_STEP),
+    fontDown: () => adjustFontSize(-CHAPTER_FONT_SIZE_STEP),
+  });
   const saveStatusRef = useRef(saveStatus);
   saveStatusRef.current = saveStatus;
 
@@ -63,28 +79,25 @@ export function NoteEditor({ noteId }: Props) {
     },
   });
 
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    };
-  }, []);
+  useWritingTime();
+  const autosave = useAutosave(value => {
+    setSaveStatus('saving');
+    updateNote.mutate({
+      noteId,
+      content: value,
+      baseRevision: note?.revision,
+    });
+  });
 
   const handleContentChange = (value: string) => {
     setContent(value);
     setSaveStatus('unsaved');
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     if (conflict.conflict) {
+      autosave.cancel();
       conflict.holdEdit(value);
       return;
     }
-    saveTimerRef.current = setTimeout(() => {
-      setSaveStatus('saving');
-      updateNote.mutate({
-        noteId,
-        content: value,
-        baseRevision: note?.revision,
-      });
-    }, SAVE_DEBOUNCE_MS);
+    autosave.schedule(value);
   };
 
   const handleTitleSave = () => {
@@ -143,6 +156,7 @@ export function NoteEditor({ noteId }: Props) {
           </button>
         )}
         <div className="flex items-center gap-3 shrink-0 text-xs text-[var(--color-text-muted)]">
+          <TextSizeButtons onStep={adjustFontSize} />
           <select
             value={note?.docType ?? 'note'}
             onChange={e =>
@@ -180,7 +194,7 @@ export function NoteEditor({ noteId }: Props) {
           <NoteHistory
             noteId={noteId}
             onRestored={restored => {
-              if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+              autosave.cancel();
               resetRevision(documentKey('note', noteId), restored.revision);
               setContent(restored.content);
               setTitle(restored.title);
@@ -197,15 +211,17 @@ export function NoteEditor({ noteId }: Props) {
         />
       )}
 
-      <textarea
-        data-note-editor
+      <ProseEditor
+        kind="note"
         value={content}
-        onChange={e => handleContentChange(e.target.value)}
+        onChange={handleContentChange}
+        projectId={note?.projectId}
+        documentKey={documentKey('note', noteId)}
         placeholder="Write your note…"
+        fontSize={fontSize}
         // One colour, as ChapterEditor: a note the discussion wrote is the
         // normal colour, one typed by hand blue.
-        className={`flex-1 resize-none bg-transparent ${fieldClass(note?.content, note?.authorship, 'content', 'u')} placeholder:text-[var(--color-text-muted)] p-6 focus:outline-none leading-relaxed`}
-        spellCheck
+        className={fieldClass(note?.content, note?.authorship, 'content', 'u')}
       />
     </div>
   );

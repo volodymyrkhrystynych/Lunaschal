@@ -29,7 +29,7 @@ from pathlib import Path
 REQUIRED_ENV_VARS = [
     'DATABASE_URL', 'FANFIC_ROOT', 'MEETINGS_ROOT', 'JOURNAL_ROOT',
     'JOURNAL_DRAFTS_ROOT', 'LIFESTYLE_ROOT', 'FOOD_ROOT', 'CALENDAR_ROOT', 'SPENDING_ROOT', 'RECIPE_ROOT',
-    'CHAT_ROOT', 'PAPER_ROOT', 'JOBS_ROOT', 'NEWSPAPERS_ROOT', 'NEWSPAPERS_ARCHIVE_ROOT',
+    'CHAT_ROOT', 'PAPER_ROOT', 'WRITING_ROOT', 'JOBS_ROOT', 'NEWSPAPERS_ROOT', 'NEWSPAPERS_ARCHIVE_ROOT',
     'NOTEBOOK_ROOT', 'EMAIL_MEDIA_ROOT', 'PIANO_ROOT', 'PIANO_ARCHIVE_ROOT',
     'FILES_ROOT', 'TORRENT_ROOT', 'STUDY_ROOT', 'STUDY_ARCHIVE_ROOT',
     'DOCPACKS_ROOT', 'SHORTCUTS_PATH',
@@ -1596,6 +1596,21 @@ def seed_writing(db):
         'INSERT INTO writing_daily_words (project_id, day, words) VALUES (?, ?, ?)',
         (project_id, today_key(), 120),
     )
+    # The writing goal, a stretch of time towards it, and a photo in a note.
+    db.execute("UPDATE settings SET writing_goal_unit='words', writing_goal_amount=300")
+    db.execute('INSERT INTO writing_sessions (id, day, seconds, updated_at) VALUES (?, ?, 900, ?)',
+               (new_id(), today_key(), ts(0)))
+    from PIL import Image
+    from backend.writing.photos import photo_path
+    photo_id = new_id()
+    photo = photo_path(project_id, photo_id, 'jpg')
+    photo.parent.mkdir(parents=True, exist_ok=True)
+    Image.new('RGB', (640, 420), (70, 100, 140)).save(photo)
+    db.execute('INSERT INTO writing_photos (id, project_id, path, created_at) VALUES (?, ?, ?, ?)',
+               (photo_id, project_id, str(photo), ts(3)))
+    db.execute('INSERT INTO writing_context_docs (id, project_id, title, content, doc_type, pinned, created_at, updated_at) '
+               "VALUES (?, ?, 'The lighthouse', ?, 'worldbuilding', 0, ?, ?)",
+               (new_id(), project_id, f'What it looks like:\n\n![](photo:{photo_id})', ts(3), ts(3)))
     # A discussion opened from a highlighted sentence of that chapter, the way
     # the phone's "Discuss rewrite" starts one.
     db.execute(

@@ -2,13 +2,16 @@ import json
 import re
 import time
 from urllib.parse import urlparse
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, send_file
 from ulid import ULID
 from backend import authorship
 from backend.ai.provider import is_ai_configured
 from backend.ai.writing import summarize_discussion
 from backend.day_boundary import day_key_for
 from backend.db.connection import build_update, get_db, row_to_dict
+from backend.imaging import HEIC_EXTS, transcode_to_jpeg
+from backend.writing import goal as writing_goal
+from backend.writing import photos as writing_photos
 from backend.writing import canon_browser, canon_import, canon_tools, gacha, grimoire_import, revisioned
 from backend.writing import rolls as writing_rolls
 from backend.writing import chapters as writing_chapters
@@ -174,7 +177,83 @@ def delete_project(project_id):
     db.execute('DELETE FROM conversations WHERE writing_project_id=?', (project_id,))
     db.execute('DELETE FROM writing_projects WHERE id=?', (project_id,))
     db.commit()
+    writing_photos.delete_project_dir(project_id)
     return jsonify({'success': True})
+
+
+# --- The writing goal ---
+
+@bp.get('/goal')
+def get_goal():
+    days = max(1, min(request.args.get('days', default=14, type=int), MAX_STATS_DAYS))
+    return jsonify(writing_goal.state(get_db(), days))
+
+
+@bp.put('/goal')
+def put_goal():
+    body = request.json or {}
+    try:
+        writing_goal.set_goal(get_db(), body.get('unit'), body.get('amount'))
+    except writing_goal.GoalRejected as e:
+        return jsonify({'error': str(e)}), 400
+    return jsonify(writing_goal.state(get_db()))
+
+
+@bp.put('/sessions/<session_id>')
+def put_session(session_id):
+    body = request.json or {}
+    if _client_or_new_id({'id': session_id}) is None:
+        return jsonify({'error': 'id must be a ULID'}), 400
+    try:
+        writing_goal.record_session(get_db(), session_id, body.get('seconds'), body.get('startedAt'))
+    except writing_goal.GoalRejected as e:
+        return jsonify({'error': str(e)}), 400
+    return jsonify({'success': True})
+
+
+# --- Photos ---
+
+@bp.post('/projects/<project_id>/photos')
+def upload_photo(project_id):
+    db = get_db()
+    if not db.execute('SELECT 1 FROM writing_projects WHERE id=?', (project_id,)).fetchone():
+        return jsonify({'error': 'Not found'}), 404
+    photo_id = _client_or_new_id(request.form)
+    if photo_id is None:
+        return jsonify({'error': 'id must be a ULID'}), 400
+    # A replay after a lost reply: checked before the file is read.
+    if db.execute('SELECT 1 FROM writing_photos WHERE id=?', (photo_id,)).fetchone():
+        return jsonify({'id': photo_id})
+    file = request.files.get('file')
+    ext = writing_photos.upload_ext(file.mimetype, file.filename) if file else None
+    if ext is None:
+        return jsonify({'error': 'An image file is required'}), 400
+    stored = 'jpg' if ext in HEIC_EXTS else ext
+    path = writing_photos.photo_path(project_id, photo_id, stored)
+    if path is None:
+        return jsonify({'error': 'Not found'}), 404
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if ext in HEIC_EXTS:
+        if not transcode_to_jpeg(file, path):
+            return jsonify({'error': "Couldn't read that image"}), 400
+    else:
+        file.save(path)
+    if path.stat().st_size > writing_photos.MAX_BYTES:
+        path.unlink()
+        return jsonify({'error': 'That image is too large'}), 400
+    db.execute('INSERT INTO writing_photos(id, project_id, path, created_at) VALUES (?,?,?,?)',
+               (photo_id, project_id, str(path), int(time.time())))
+    db.commit()
+    return jsonify({'id': photo_id})
+
+
+@bp.get('/photos/<photo_id>')
+def get_photo(photo_id):
+    row = get_db().execute('SELECT path FROM writing_photos WHERE id=?', (photo_id,)).fetchone()
+    path = writing_photos.resolve_stored_path(row['path']) if row else None
+    if path is None or not path.exists():
+        return jsonify({'error': 'Not found'}), 404
+    return send_file(path.resolve(), mimetype=writing_photos.MIMETYPES.get(path.suffix[1:]), max_age=31536000)
 
 
 # --- Chapters ---

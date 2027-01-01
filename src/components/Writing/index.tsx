@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../hooks/api';
 import { useShortcutScope } from '../../shortcuts/ShortcutProvider';
@@ -9,12 +9,18 @@ import { NoteEditor } from './NoteEditor';
 import { DiscussionView } from './DiscussionView';
 import { GachaPanel } from './GachaPanel';
 import { GrimoirePanel } from './GrimoirePanel';
+import { GoalCard } from './GoalCard';
+import { readPlace, savePlace } from '../../lib/writingLast';
 import { useMasterDetail } from '@/hooks/useMasterDetail';
 import { MasterDetailBack } from '@/components/MasterDetailBack';
 
 export function Writing() {
-  const [selectedProjectId, setSelectedProjectId] = useState<string>('');
-  const [selection, setSelection] = useState<Selection>(null);
+  const [place] = useState(readPlace);
+  const [selectedProjectId, setSelectedProjectId] = useState(place.projectId);
+  const [selection, setSelection] = useState<Selection>(place.selection);
+  useEffect(() => {
+    savePlace({ projectId: selectedProjectId, selection });
+  }, [selectedProjectId, selection]);
   const [navVisible, setNavVisible] = useState(true);
   const { isMobile, showList, showDetail, openDetail, openList } =
     useMasterDetail();
@@ -28,11 +34,19 @@ export function Writing() {
   const navShown = isMobile ? showList : navVisible;
   const centerShown = isMobile ? showDetail : true;
 
-  const { data: project } = useQuery({
+  const { data: project, error: projectError } = useQuery({
     queryKey: ['writing', 'project', selectedProjectId],
     queryFn: () => api.writing.getProject(selectedProjectId),
     enabled: !!selectedProjectId,
   });
+
+  // The book it was left on may have been deleted since.
+  useEffect(() => {
+    if (!projectError || (projectError as { status?: number }).status !== 404)
+      return;
+    setSelectedProjectId('');
+    setSelection(null);
+  }, [projectError]);
 
   const handleSelectProject = (id: string) => {
     setSelectedProjectId(id);
@@ -47,6 +61,7 @@ export function Writing() {
           data-writing-nav
           className={`${isMobile ? 'w-full' : 'w-64 shrink-0'} border-r border-white/10 bg-[var(--color-surface)] flex flex-col overflow-hidden`}
         >
+          <GoalCard />
           <div
             className={`${selectedProjectId ? 'h-2/5' : 'flex-1'} border-b border-white/10 overflow-hidden flex flex-col`}
           >
@@ -75,9 +90,9 @@ export function Writing() {
         <div className="flex-1 flex flex-col overflow-hidden">
           <MasterDetailBack onClick={openList} label="Writing" />
           {selection?.kind === 'chapter' ? (
-            <ChapterEditor chapterId={selection.id} />
+            <ChapterEditor key={selection.id} chapterId={selection.id} />
           ) : selection?.kind === 'note' ? (
-            <NoteEditor noteId={selection.id} />
+            <NoteEditor key={selection.id} noteId={selection.id} />
           ) : selection?.kind === 'gacha' ? (
             <GachaPanel projectId={selectedProjectId} />
           ) : selection?.kind === 'grimoire' ? (

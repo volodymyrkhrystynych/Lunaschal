@@ -30,6 +30,9 @@ vi.mock('../../hooks/api', () => {
         updateChapter: vi.fn(),
         getNote: vi.fn(),
         updateNote: vi.fn(),
+        reportSession: vi.fn().mockResolvedValue({ success: true }),
+        uploadPhoto: vi.fn(),
+        photoUrl: (id: string) => `/api/writing/photos/${id}`,
       },
     },
   };
@@ -73,6 +76,56 @@ beforeEach(() => {
   vi.mocked(api.writing.getChapter).mockReset();
   vi.mocked(api.writing.updateNote).mockReset();
   vi.mocked(api.writing.getNote).mockReset();
+});
+
+describe('the chapter page', () => {
+  beforeEach(() => {
+    vi.mocked(api.writing.updateChapter).mockResolvedValue({
+      success: true,
+      revision: 2,
+    });
+  });
+
+  it('saves what was typed when the editor closes inside the pause', async () => {
+    vi.mocked(api.writing.getChapter).mockResolvedValue(
+      chapter('closing', 'Old.', 1)
+    );
+    const view = renderEditor(<ChapterEditor chapterId="closing" />);
+    await screen.findByDisplayValue('Old.');
+    await typeAndWaitForSave('Start writing…', 'Last words.');
+    expect(api.writing.updateChapter).not.toHaveBeenCalled();
+    view.unmount();
+    await waitFor(() =>
+      expect(api.writing.updateChapter).toHaveBeenCalledWith('closing', {
+        title: undefined,
+        content: 'Last words.',
+        baseRevision: 1,
+      })
+    );
+  });
+
+  it('puts a pasted photo where the cursor was', async () => {
+    vi.mocked(api.writing.getChapter).mockResolvedValue(
+      chapter('pasting', 'One.Two.', 1)
+    );
+    vi.mocked(api.writing.uploadPhoto).mockResolvedValue({ id: 'PHOTO' });
+    renderEditor(<ChapterEditor chapterId="pasting" />);
+    const box = (await screen.findByDisplayValue(
+      'One.Two.'
+    )) as HTMLTextAreaElement;
+    box.setSelectionRange(4, 4);
+    fireEvent.paste(box, {
+      clipboardData: {
+        files: [new File(['x'], 'a.png', { type: 'image/png' })],
+      },
+    });
+    const picture = await screen.findByAltText('Pasted');
+    expect(picture.getAttribute('src')).toBe('/api/writing/photos/PHOTO');
+    expect(screen.getByDisplayValue(/One\./)).toBeTruthy();
+    expect(screen.getByText('2 words')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Remove photo'));
+    expect(screen.queryByAltText('Pasted')).toBeNull();
+  });
 });
 
 describe('saving a chapter another device changed', () => {

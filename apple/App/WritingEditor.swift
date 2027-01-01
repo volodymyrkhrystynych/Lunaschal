@@ -1,4 +1,5 @@
 import LunaschalCore
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -27,8 +28,16 @@ final class WritingEditorModel: ObservableObject {
     /// A highlighted passage the author asked to talk through.
     @Published var discussing: WritingPassageRequest?
     @Published var problem: String?
+    @Published var pickingPhoto = false
+    /// Moves when a picture arrives, so the page is drawn again.
+    @Published private(set) var photoTick = 0
 
     weak var textView: UITextView?
+    /// When the author last typed, touched or scrolled; time stops counting
+    /// a while after it.
+    var lastActivity = Date()
+    private var timeSession: String?
+    private var untold = 0
     private(set) var cursor = 0
     private var persistedText = ""
     private var persistedTitle = ""
@@ -46,6 +55,53 @@ final class WritingEditorModel: ObservableObject {
         adopt(store.document(key, project: projectID) ?? document)
         cursor = self.document?.cursor ?? 0
         waitingClips = clips.clips(for: key).count
+    }
+
+    var photos: WritingPhotoStore { writing.capture.writingPhotos }
+
+    /// One second of the editor being open.
+    func tick() {
+        if dictation.status == .recording { lastActivity = Date() }
+        guard Date().timeIntervalSince(lastActivity) <= WritingTimeStore.idleAfter else { return }
+        timeSession = writing.capture.writingTime.count(into: timeSession)
+        untold += 1
+        if untold >= 30 { reportTime() }
+    }
+
+    func reportTime() {
+        untold = 0
+        writing.capture.writingTime.save()
+        Task { await writing.capture.pushWriting() }
+    }
+
+    /// Pictures added elsewhere, fetched once and kept.
+    func loadPhotos() async {
+        guard let api = writing.api() else { return }
+        var fetched = false
+        for photo in WritingPhotos.find(text) where photos.data(photo.id) == nil {
+            guard let data = try? await api.writingPhoto(photo.id), (try? photos.keep(data, id: photo.id)) != nil
+            else { continue }
+            fetched = true
+        }
+        if fetched { photoTick += 1 }
+    }
+
+    /// Pasted or picked pictures, put in at the cursor.
+    func addPhotos(_ images: [UIImage]) {
+        do {
+            let ids = try images.compactMap(WritingPhotoText.jpeg).map { try photos.add($0, project: projectID) }
+            guard !ids.isEmpty else { return }
+            let at = min(cursor, text.utf16.count)
+            let inserted = WritingPhotos.insertion(ids, at: at, in: text)
+            if let view = textView as? WritingUITextView {
+                view.replaceShown(NSRange(location: WritingPhotos.displayOffset(at, in: text), length: 0),
+                                  with: view.shown(inserted))
+            } else {
+                textChanged((text as NSString).replacingCharacters(in: NSRange(location: at, length: 0), with: inserted))
+            }
+            persist()
+            Task { await writing.capture.pushWriting() }
+        } catch { problem = "Couldn't keep that photo: \(error.localizedDescription)" }
     }
 
     var hasUnsavedTyping: Bool { text != persistedText || title != persistedTitle }
@@ -94,7 +150,10 @@ final class WritingEditorModel: ObservableObject {
     func passage(in view: UITextView) -> String? {
         guard key.kind == .chapter else { return nil }
         let range = view.selectedRange
-        return WritingPassage.selection(in: view.text ?? "", location: range.location, length: range.length)
+        let stored = WritingPhotoText.markup(view.attributedText)
+        let start = WritingPhotos.storedOffset(range.location, in: stored)
+        let end = WritingPhotos.storedOffset(NSMaxRange(range), in: stored)
+        return WritingPassage.selection(in: stored, location: start, length: end - start)
     }
 
     private func scheduleSave() {
@@ -157,7 +216,8 @@ final class WritingEditorModel: ObservableObject {
     func insertDictation(_ clip: WritingClip, _ spoken: String) throws {
         let insertion = clip.anchor.inserting(spoken, into: text)
         if let view = textView,
-           let start = view.position(from: view.beginningOfDocument, offset: insertion.location),
+           let start = view.position(from: view.beginningOfDocument,
+                                     offset: WritingPhotos.displayOffset(insertion.location, in: text)),
            let range = view.textRange(from: start, to: start) {
             // Reaches textChanged through the delegate, which moves any later clips.
             view.replace(range, withText: insertion.inserted)
@@ -217,6 +277,7 @@ struct WritingTextEditor: UIViewRepresentable {
     @ObservedObject var model: WritingEditorModel
     let serif: Bool
     let isRecording: Bool
+    let textSize: Double
 
     func makeCoordinator() -> Coordinator { Coordinator(model) }
 
@@ -235,11 +296,15 @@ struct WritingTextEditor: UIViewRepresentable {
         view.keyboardDismissMode = .interactive
         view.accessibilityIdentifier = "writing-editor"
         view.onSave = { [weak model] in Task { await model?.sync() } }
-        view.text = model.text
+        view.onImages = { [weak model] images in MainActor.assumeIsolated { model?.addPhotos(images) } }
+        view.photos = model.photos
+        view.font = Self.sized(view.font, by: textSize)
+        context.coordinator.textSize = textSize
+        context.coordinator.photoTick = model.photoTick
         Self.paint(view, model)
         view.inputAccessoryView = context.coordinator.makeBar(for: view)
         model.textView = view
-        let cursor = min(model.cursor, view.text.utf16.count)
+        let cursor = min(WritingPhotos.displayOffset(model.cursor, in: model.text), view.text.utf16.count)
         view.selectedRange = NSRange(location: cursor, length: 0)
         DispatchQueue.main.async { view.scrollRangeToVisible(view.selectedRange) }
         return view
@@ -247,10 +312,16 @@ struct WritingTextEditor: UIViewRepresentable {
 
     func updateUIView(_ view: WritingUITextView, context: Context) {
         context.coordinator.model = model
-        if view.text != model.text {
-            // Only a change that came from elsewhere: a sync, or a restore.
+        let coordinator = context.coordinator
+        let restyle = coordinator.textSize != textSize || coordinator.photoTick != model.photoTick
+        if restyle || WritingPhotoText.markup(view.attributedText) != model.text {
+            // Only a change from elsewhere (a sync, a restore) or of looks.
             let selection = view.selectedRange
-            view.text = model.text
+            if coordinator.textSize != textSize {
+                view.font = Self.sized(view.font, by: textSize - coordinator.textSize)
+            }
+            coordinator.textSize = textSize
+            coordinator.photoTick = model.photoTick
             Self.paint(view, model)
             view.selectedRange = NSRange(location: min(selection.location, view.text.utf16.count), length: 0)
         }
@@ -263,17 +334,24 @@ struct WritingTextEditor: UIViewRepresentable {
     /// spans for it here and starts as typed. Either way, whatever is typed
     /// from now on is blue, because `typingAttributes` says so and UIKit keeps
     /// each character's colour through later edits around it.
+    static func sized(_ font: UIFont?, by change: Double) -> UIFont {
+        let font = font ?? .preferredFont(forTextStyle: .body)
+        return font.withSize(max(10, font.pointSize + change))
+    }
+
     static func paint(_ view: UITextView, _ model: WritingEditorModel) {
         let font = view.font ?? .preferredFont(forTextStyle: .body)
         let typed = UIColor(Color.userText)
-        let painted = NSMutableAttributedString(string: view.text ?? "",
-                                                attributes: [.font: font, .foregroundColor: typed])
-        if let authored = model.document?.authoredServerContent, authored.text == view.text {
+        let painted = WritingPhotoText.attributed(model.text, attributes: [.font: font, .foregroundColor: typed],
+                                                  store: model.photos)
+        if let authored = model.document?.authoredServerContent, authored.text == model.text {
             var location = 0
             for run in authored.runs {
                 let length = run.text.utf16.count
+                let start = WritingPhotos.displayOffset(location, in: model.text)
+                let end = WritingPhotos.displayOffset(location + length, in: model.text)
                 painted.addAttribute(.foregroundColor, value: UIColor(run.author.color),
-                                     range: NSRange(location: location, length: length))
+                                     range: NSRange(location: start, length: max(0, end - start)))
                 location += length
             }
         }
@@ -287,21 +365,31 @@ struct WritingTextEditor: UIViewRepresentable {
         private weak var discuss: UIBarButtonItem?
         private weak var count: UILabel?
         private var shownRecording = false
+        var textSize = 0.0
+        var photoTick = 0
 
         init(_ model: WritingEditorModel) { self.model = model }
 
         func textViewDidChange(_ textView: UITextView) {
-            let value = textView.text ?? ""
-            let cursor = textView.selectedRange.location
+            let value = WritingPhotoText.markup(textView.attributedText)
+            let cursor = WritingPhotos.storedOffset(textView.selectedRange.location, in: value)
             MainActor.assumeIsolated {
+                model.lastActivity = Date()
                 model.cursorMoved(to: cursor)
                 model.textChanged(value)
             }
         }
 
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            guard scrollView.isDragging else { return }
+            MainActor.assumeIsolated { model.lastActivity = Date() }
+        }
+
         func textViewDidChangeSelection(_ textView: UITextView) {
-            let cursor = textView.selectedRange.location
+            let cursor = WritingPhotos.storedOffset(textView.selectedRange.location,
+                                                    in: WritingPhotoText.markup(textView.attributedText))
             MainActor.assumeIsolated {
+                model.lastActivity = Date()
                 model.cursorMoved(to: cursor)
                 // Only when it changes: see `update` for why the bar is touched sparingly.
                 let canDiscuss = model.passage(in: textView) != nil
@@ -349,7 +437,11 @@ struct WritingTextEditor: UIViewRepresentable {
             label.textColor = .secondaryLabel
             label.accessibilityIdentifier = "writing-word-count"
             let done = button("keyboard.chevron.compact.down", "Hide keyboard") { [weak view] in view?.resignFirstResponder() }
-            var items = [undo, redo, mic]
+            let photo = button("photo", "Add photo") { [weak self] in
+                MainActor.assumeIsolated { self?.model.pickingPhoto = true }
+            }
+            photo.accessibilityIdentifier = "writing-add-photo"
+            var items = [undo, redo, mic, photo]
             if MainActor.assumeIsolated({ model.key.kind == .chapter }) {
                 let discuss = button("text.bubble", "Discuss rewrite") { [weak self, weak view] in
                     if let view { self?.discussSelection(in: view) }
@@ -386,6 +478,60 @@ struct WritingTextEditor: UIViewRepresentable {
 final class WritingUITextView: UITextView {
     private static let readableWidth: CGFloat = 720
     var onSave: (() -> Void)?
+    var onImages: (([UIImage]) -> Void)?
+    var photos: WritingPhotoStore?
+
+    /// Stored text as it looks here, in the colour of typing.
+    func shown(_ stored: String) -> NSAttributedString {
+        guard let photos else { return NSAttributedString(string: stored, attributes: typingAttributes) }
+        return WritingPhotoText.attributed(stored, attributes: typingAttributes, store: photos)
+    }
+
+    /// An edit that carries pictures, which `replace(_:withText:)` can't, and
+    /// that undo can take back.
+    func replaceShown(_ range: NSRange, with new: NSAttributedString) {
+        let attributes = typingAttributes
+        let old = textStorage.attributedSubstring(from: range)
+        textStorage.replaceCharacters(in: range, with: new)
+        selectedRange = NSRange(location: range.location + new.length, length: 0)
+        typingAttributes = attributes
+        undoManager?.registerUndo(withTarget: self) { view in
+            view.replaceShown(NSRange(location: range.location, length: new.length), with: old)
+        }
+        delegate?.textViewDidChange?(self)
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(paste(_:)), UIPasteboard.general.hasImages { return true }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        let clipboard = UIPasteboard.general
+        if clipboard.hasImages, let images = clipboard.images, !images.isEmpty {
+            onImages?(images)
+        } else if let text = clipboard.string, !WritingPhotos.find(text).isEmpty {
+            replaceShown(selectedRange, with: shown(text))
+        } else {
+            super.paste(sender)
+        }
+    }
+
+    /// The selection as stored text, when it has a picture in it.
+    private var selectedMarkup: String? {
+        let stored = WritingPhotoText.markup(textStorage.attributedSubstring(from: selectedRange))
+        return WritingPhotos.find(stored).isEmpty ? nil : stored
+    }
+
+    override func copy(_ sender: Any?) {
+        if let stored = selectedMarkup { UIPasteboard.general.string = stored } else { super.copy(sender) }
+    }
+
+    override func cut(_ sender: Any?) {
+        guard let stored = selectedMarkup else { return super.cut(sender) }
+        UIPasteboard.general.string = stored
+        replaceShown(selectedRange, with: NSAttributedString())
+    }
 
     /// Long lines are hard to read, so a wide window gets margins, not wider text.
     override func layoutSubviews() {
@@ -409,6 +555,9 @@ struct WritingEditorView: View {
     @State private var showHistory = false
     @State private var showConflict = false
     @State private var showPanel = false
+    @State private var picked: [PhotosPickerItem] = []
+    /// Points added to the body size, kept for every chapter and note.
+    @AppStorage("writingTextSize") private var textSize = 0.0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
 
@@ -440,7 +589,8 @@ struct WritingEditorView: View {
             if let problem = model.problem ?? writing.problem {
                 Text(problem).font(.caption).foregroundStyle(.red).padding(.horizontal)
             }
-            WritingTextEditor(model: model, serif: isChapter, isRecording: model.dictation.status == .recording)
+            WritingTextEditor(model: model, serif: isChapter, isRecording: model.dictation.status == .recording,
+                              textSize: textSize)
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -450,6 +600,13 @@ struct WritingEditorView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showPanel.toggle() } label: { Label("Notes and discussion", systemImage: "sidebar.right") }
                     .accessibilityIdentifier("writing-panel")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Larger text") { textSize = min(16, textSize + 2) }
+                    Button("Smaller text") { textSize = max(-4, textSize - 2) }
+                } label: { Label("Text size", systemImage: "textformat.size") }
+                .accessibilityIdentifier("writing-text-size")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { model.persist(); showHistory = true } label: {
@@ -480,17 +637,42 @@ struct WritingEditorView: View {
                 WritingPassageSheet(writing: writing, chapter: chapter, passage: request.passage)
             }
         }
+        .photosPicker(isPresented: $model.pickingPhoto, selection: $picked, matching: .images)
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            picked = []
+            Task {
+                var images: [UIImage] = []
+                for item in items {
+                    if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
+                        images.append(image)
+                    }
+                }
+                if images.count < items.count { model.problem = "Couldn't load some of those pictures." }
+                model.addPhotos(images)
+            }
+        }
         .onAppear {
             writing.capture.openWritingEditor = model
+            model.lastActivity = Date()
+            writing.remember(model.key, project: model.projectID)
             Task {
                 await writing.capture.pushWriting(pull: true)
                 model.reload()
+            }
+        }
+        .task(id: model.text.utf16.count) { await model.loadPhotos() }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                if UIApplication.shared.applicationState == .active { model.tick() }
             }
         }
         // Anything not yet on disk is flushed rather than dropped when the screen goes.
         .onDisappear {
             if model.dictation.status == .recording { model.dictation.stop() }
             model.persist()
+            model.reportTime()
             if writing.capture.openWritingEditor === model { writing.capture.openWritingEditor = nil }
             writing.reloadDocuments()
             Task { await writing.capture.pushWriting() }
@@ -548,12 +730,12 @@ private struct WritingConflictView: View {
     var body: some View {
         List {
             Section("On this phone") {
-                Text(model.text.isEmpty ? "(empty)" : model.text).textSelection(.enabled)
+                Text(model.text.isEmpty ? "(empty)" : WritingPhotos.readable(model.text)).textSelection(.enabled)
                     .accessibilityIdentifier("writing-conflict-mine")
             }
             if let latest {
                 Section("On the server") {
-                    Text(latest.content.isEmpty ? "(empty)" : latest.content).textSelection(.enabled)
+                    Text(latest.content.isEmpty ? "(empty)" : WritingPhotos.readable(latest.content)).textSelection(.enabled)
                         .accessibilityIdentifier("writing-conflict-theirs")
                 }
                 Section {
@@ -612,7 +794,7 @@ private struct WritingHistoryView: View {
                             }
                             .buttonStyle(.bordered)
                         }
-                        Text(revision.content.isEmpty ? "(empty)" : revision.content).lineLimit(5)
+                        Text(revision.content.isEmpty ? "(empty)" : WritingPhotos.readable(revision.content)).lineLimit(5)
                     }
                 }
             } else {
@@ -668,7 +850,7 @@ private struct WritingSidePanel: View {
         List(notes) { note in
             NavigationLink {
                 ScrollView {
-                    Text(note.content.isEmpty ? "(empty)" : note.content).textSelection(.enabled)
+                    Text(note.content.isEmpty ? "(empty)" : WritingPhotos.readable(note.content)).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading).padding()
                 }
                 .navigationTitle(note.title)

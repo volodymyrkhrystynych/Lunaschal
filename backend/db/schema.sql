@@ -900,6 +900,25 @@ CREATE TABLE IF NOT EXISTS writing_chapter_revisions (
 
 CREATE INDEX IF NOT EXISTS idx_writing_chapter_revisions_chapter ON writing_chapter_revisions(chapter_id, created_at DESC);
 
+-- Time spent in a chapter or note editor, one row per stretch of writing. The
+-- client mints the id and resends the running total (backend/writing/goal.py).
+CREATE TABLE IF NOT EXISTS writing_sessions (
+    id TEXT PRIMARY KEY,
+    day TEXT NOT NULL,
+    seconds INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_writing_sessions_day ON writing_sessions(day);
+
+-- A photo inside a chapter or note; the text holds `![](photo:<id>)`.
+CREATE TABLE IF NOT EXISTS writing_photos (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES writing_projects(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
 -- Net words added to a project's chapters per 4am day, across every device.
 -- Kept rather than derived because no record of old text survives a save, and
 -- signed because a day of cutting really does end below where it started.

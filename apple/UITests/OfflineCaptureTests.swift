@@ -1679,6 +1679,26 @@ final class OfflineCaptureTests: XCTestCase {
         waitForExpectations(timeout: 5)
     }
 
+    // One goal for every book, on the Writing screen itself.
+    func testWritingSetsOneGoalForEveryBook() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-writingFixture")
+        app.launch()
+        openMore(app, "Writing")
+        let goal = app.buttons["writing-goal"]
+        XCTAssertTrue(goal.waitForExistence(timeout: 5))
+        goal.tap()
+        let amount = app.textFields["writing-goal-amount"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        amount.tap()
+        amount.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue
+                        + XCUIKeyboardKey.delete.rawValue + "200")
+        app.buttons["writing-goal-save"].tap()
+        let shows = NSPredicate(format: "label CONTAINS %@", "of 200 words")
+        expectation(for: shows, evaluatedWith: goal)
+        waitForExpectations(timeout: 5)
+    }
+
     func testWritingMakesAChapterOfflineAndOpensIt() {
         let app = XCUIApplication()
         app.launchArguments.append("-writingFixture")
